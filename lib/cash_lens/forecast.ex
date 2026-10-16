@@ -443,13 +443,16 @@ defmodule CashLens.Forecast do
     starting_balance = current_balance(user, accounts, opts)
     horizon_end = Date.add(today, horizon_days)
 
+    settled = settled_categories(user, Date.beginning_of_month(today), today)
+
     recurring_occurrences =
       list_recurring_items(user)
       |> Enum.filter(& &1.active)
       |> Enum.flat_map(&future_occurrences(&1, today, horizon_end))
+      |> Enum.reject(&paid_this_month?(&1, today, settled))
 
     occurrences =
-      (overdue_occurrences(user, today) ++
+      (overdue_occurrences(user, today, settled) ++
          recurring_occurrences ++
          card_occurrences(user, today, horizon_end, accounts: accounts) ++
          commitment_occurrences(user, today, horizon_end) ++
@@ -954,9 +957,11 @@ defmodule CashLens.Forecast do
   and nothing on any screen said so. Late in a month that has not been imported
   the gap reaches five figures.
 
-  So the ledger is asked. A bill whose category has no transaction this month is
-  still owed, and is projected on the day it was due -- in the past, where the
-  dashboard already reads a past date as "venceu há N dias", in red.
+  So the ledger is asked. A bill whose category has no outflow this month, on a
+  cash account or a credit card, is still owed, and is projected on the day it
+  was due -- in the past, where the
+  dashboard already reads a past date as "venceu há N dias", in red. A bill paid
+  early or on a card is settled: neither overdue nor projected again this month.
 
   Two guards keep this from inventing debts:
 
@@ -967,16 +972,18 @@ defmodule CashLens.Forecast do
     predates the bill's due date, the month simply has not been imported, and
     every bill in it would look unpaid. Nothing is claimed past that date.
   """
-  def overdue_occurrences(%User{} = user, today \\ Date.utc_today()) do
+  def overdue_occurrences(%User{} = user, today \\ Date.utc_today(), settled \\ nil) do
     case CashLens.Transactions.get_latest_transaction_date(user) do
-      nil -> []
-      latest -> overdue_for(user, today, latest)
+      nil ->
+        []
+
+      latest ->
+        settled = settled || settled_categories(user, Date.beginning_of_month(today), today)
+        overdue_for(today, latest, settled, user)
     end
   end
 
-  defp overdue_for(user, today, latest) do
-    settled = settled_categories(user, Date.beginning_of_month(today), today)
-
+  defp overdue_for(today, latest, settled, user) do
     list_recurring_items(user)
     |> Enum.filter(&overdue?(&1, today, latest, settled))
     |> Enum.map(fn item ->
@@ -999,13 +1006,23 @@ defmodule CashLens.Forecast do
       not MapSet.member?(settled, item.category_id)
   end
 
-  # Which categories already have something on them this month. One row is
-  # enough: this answers "did this bill happen", not "how much of it".
+  # An outflow bill whose category is settled has already happened this month,
+  # whether its day is past, today or still ahead: the occurrence in the current
+  # month is dropped and later months project normally.
+  defp paid_this_month?(%{date: date, item: item}, today, settled) do
+    Decimal.negative?(item.amount) and
+      date.year == today.year and date.month == today.month and
+      MapSet.member?(settled, item.category_id)
+  end
+
+  # Which categories already have an outflow on them this month, on any account
+  # (a card payment counts). One row is enough: this answers "did this bill
+  # happen", not "how much of it". Money coming in does not pay a bill.
   defp settled_categories(user, from, to) do
     Transaction
     |> Ownership.scope(user)
-    |> Scopes.cash_accounts_only(user)
     |> where([t], t.date >= ^from and t.date <= ^to)
+    |> where([t], t.amount < 0)
     |> where([t], not is_nil(t.category_id))
     |> select([t], t.category_id)
     |> distinct(true)

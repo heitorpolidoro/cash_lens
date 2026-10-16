@@ -1663,3 +1663,10 @@ commit claimed none were added. Fixed; back to 23.
 - Spec review: Last expected result bundles new tests and the `mix test`/`mix precommit` commands; acceptable but borderline.
 - Code review: index.ex ~1180: `Decimal.negate(@selected.amount) |> Decimal.positive?()` is clearer as `Decimal.negative?(@selected.amount)`.
 - Code review: the comment above `editable_total?/1` still describes the old rule; it could mention the settled exception.
+
+## [CL-64] Conta recorrente paga antes do vencimento conta como paga na previsão e no dashboard — 2026-10-16
+- Spec review: Spec says "current calendar month" but the existing query bounds dates at `today` (`t.date <= ^to`). State whether a transaction dated later this month (future-dated/scheduled) settles the item; pick one and test it.
+- Spec review: Settling is by category only, so an unrelated outflow in a shared category (e.g. a card purchase) clears the bill. This is accepted by the spec's design, but worth a line noting the trade-off.
+- Spec review: Consider a test for an item with nil category_id (never settled) to lock behavior.
+- Code review: the `@doc` paragraph in `overdue_occurrences` has an awkwardly wrapped line ("was due -- in the past, where the"); reflow.
+- Code review: `overdue_for/4` argument order (today, latest, settled, user) differs from the module's user-first style; consider user first.

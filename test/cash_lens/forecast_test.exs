@@ -2537,6 +2537,99 @@ defmodule CashLens.ForecastTest do
     end
   end
 
+  describe "a bill paid before its due date" do
+    import CashLens.AccountsFixtures
+    import CashLens.TransactionsFixtures
+
+    @today ~D[2026-05-15]
+
+    setup do
+      %{account: account_fixture(%{balance: "1000.00"})}
+    end
+
+    defp paid_bill(day, amount, account, paid_on, paid_amount) do
+      item = bill_due(day, "Condominio", amount)
+
+      transaction_fixture(%{
+        account_id: account.id,
+        category_id: item.category_id,
+        date: paid_on,
+        amount: paid_amount
+      })
+
+      item
+    end
+
+    defp item_dates(item, projection) do
+      for occ <- projection.occurrences, occ.item.id == item.id, do: occ.date
+    end
+
+    defp project_at_today, do: Forecast.project(CashLens.Tenancy.current_user(), 45, @today)
+
+    test "is not projected this month, only the next", %{account: account} do
+      item = paid_bill(25, "-300.00", account, ~D[2026-05-10], "-300.00")
+
+      assert item_dates(item, project_at_today()) == [~D[2026-06-25]]
+    end
+
+    test "due today is not projected this month", %{account: account} do
+      item = paid_bill(15, "-300.00", account, ~D[2026-05-10], "-300.00")
+
+      assert item_dates(item, project_at_today()) == [~D[2026-06-15]]
+    end
+
+    test "past its day is neither overdue nor projected this month", %{account: account} do
+      item = paid_bill(5, "-300.00", account, ~D[2026-05-03], "-300.00")
+      projection = project_at_today()
+
+      assert item_dates(item, projection) == [~D[2026-06-05]]
+      assert Forecast.overdue_occurrences(CashLens.Tenancy.current_user(), @today) == []
+    end
+
+    test "a payment on a credit-card account settles it" do
+      card = account_fixture(%{is_credit_card: true, closing_day: 3, due_day: 10})
+      cash = account_fixture(%{balance: "10.00"})
+      item = paid_bill(5, "-300.00", card, ~D[2026-05-03], "-300.00")
+      transaction_fixture(%{account_id: cash.id, date: ~D[2026-05-14], amount: "-1.00"})
+
+      assert Forecast.overdue_occurrences(CashLens.Tenancy.current_user(), @today) == []
+      assert item_dates(item, project_at_today()) == [~D[2026-06-05]]
+    end
+
+    test "an unpaid bill still ahead is projected this month", %{account: account} do
+      item = bill_due(25, "Condominio", "-300.00")
+      transaction_fixture(%{account_id: account.id, date: ~D[2026-05-10], amount: "-1.00"})
+
+      assert item_dates(item, project_at_today()) == [~D[2026-05-25], ~D[2026-06-25]]
+    end
+
+    test "an unpaid bill past its day is still overdue", %{account: account} do
+      bill_due(5, "Condominio", "-300.00")
+      transaction_fixture(%{account_id: account.id, date: ~D[2026-05-14], amount: "-1.00"})
+
+      assert [%{overdue: true}] =
+               Forecast.overdue_occurrences(CashLens.Tenancy.current_user(), @today)
+    end
+
+    test "only a positive transaction in the category does not settle it", %{account: account} do
+      item = paid_bill(25, "-300.00", account, ~D[2026-05-10], "50.00")
+
+      assert item_dates(item, project_at_today()) == [~D[2026-05-25], ~D[2026-06-25]]
+    end
+
+    test "upcoming_bills omits the paid bill", %{account: account} do
+      paid_bill(25, "-300.00", account, ~D[2026-05-10], "-300.00")
+      projection = project_at_today()
+
+      # The window is read from the real clock, so it is wide; only the settled
+      # month is asserted.
+      bills = Forecast.upcoming_bills(projection, 400, 14, @today)
+
+      refute Enum.any?(bills.shown, &(&1.label == "Condominio" and &1.date.month == 5))
+      assert Enum.any?(bills.shown, &(&1.label == "Condominio" and &1.date == ~D[2026-06-25]))
+    end
+  end
+
   describe "upcoming_bills/2" do
     import CashLens.AccountsFixtures
     import CashLens.CreditCardsFixtures
