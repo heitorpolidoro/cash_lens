@@ -68,6 +68,38 @@ defmodule CashLens.CreditCards.MatcherTest do
     assert CashLens.CreditCards.get_statement!(user(), s.id).payment_transaction_id == pay.id
   end
 
+  for {label, total, pay_amount} <- [
+        {"negative", "-112.28", "-112.28"},
+        {"zero", "0.00", "0.00"}
+      ] do
+    @total total
+    @pay_amount pay_amount
+
+    test "auto_link answers :no_match for a #{label} total even with a matching payment" do
+      card = CashLens.AccountsFixtures.account_fixture(%{is_credit_card: true})
+      bank = CashLens.AccountsFixtures.account_fixture(%{})
+
+      cat =
+        CashLens.Categories.get_category_by_slug(
+          CashLens.Tenancy.current_user(),
+          "cartao-de-credito"
+        )
+
+      s =
+        statement_fixture(%{
+          account: card,
+          total_a_pagar: Decimal.new(@total),
+          due_date: ~D[2026-06-15]
+        })
+
+      pay = payment(bank, cat, Decimal.new(@pay_amount), ~D[2026-06-16])
+
+      assert Matcher.auto_link(user(), s, Decimal.new(@total)) == :no_match
+      assert CashLens.CreditCards.get_statement!(user(), s.id).payment_transaction_id == nil
+      assert pay.id
+    end
+  end
+
   test "auto_link matches a payment categorized under a descendant category" do
     card = CashLens.AccountsFixtures.account_fixture(%{is_credit_card: true})
     bank = CashLens.AccountsFixtures.account_fixture(%{})

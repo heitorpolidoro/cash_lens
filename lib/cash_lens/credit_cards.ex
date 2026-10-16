@@ -286,6 +286,7 @@ defmodule CashLens.CreditCards do
 
   @doc """
   :absorbed — absorbed by another statement (highest priority).
+  :settled — nothing to pay: see `settled?/1` (zero or negative total, no payment).
   :pending — no due date, no payment linked, not absorbed.
   :open  — no payment linked (but has due date).
   :divergent — payment linked but its amount differs from the statement's
@@ -295,6 +296,16 @@ defmodule CashLens.CreditCards do
   def statement_status(%Statement{absorbed_by_statement_id: id}, _line_total)
       when not is_nil(id),
       do: :absorbed
+
+  def statement_status(%Statement{} = statement, _line_total)
+      when is_nil(statement.payment_transaction_id) and
+             is_struct(statement.total_a_pagar, Decimal) do
+    cond do
+      settled?(statement) -> :settled
+      is_nil(statement.due_date) -> :pending
+      true -> :open
+    end
+  end
 
   def statement_status(%Statement{due_date: nil, payment_transaction_id: nil}, _line_total),
     do: :pending
@@ -403,7 +414,8 @@ defmodule CashLens.CreditCards do
   Presentation-level lifecycle of a statement, on top of `statement_status/2`:
 
     * `:absorbed` — absorbed by another statement (wins over everything else).
-    * `:paid` — a payment transaction is linked.
+    * `:paid` — a payment transaction is linked, or the statement is settled
+      (see `settled?/1`): a zero or negative total has nothing to pay.
     * `:closed` — no payment and a consolidated `total_a_pagar`.
     * `:open` — no payment and no consolidated total (cycle still accumulating).
   """
@@ -412,7 +424,23 @@ defmodule CashLens.CreditCards do
 
   def lifecycle_status(%Statement{payment_transaction_id: id}) when not is_nil(id), do: :paid
   def lifecycle_status(%Statement{total_a_pagar: nil}), do: :open
-  def lifecycle_status(%Statement{}), do: :closed
+
+  def lifecycle_status(%Statement{} = statement),
+    do: if(settled?(statement), do: :paid, else: :closed)
+
+  @doc """
+  True when a statement has nothing to pay: not absorbed, no payment linked and
+  a `total_a_pagar` that is zero or negative (a negative total is a credit
+  carried into the next bill). A nil total is never settled.
+  """
+  def settled?(%Statement{
+        absorbed_by_statement_id: nil,
+        payment_transaction_id: nil,
+        total_a_pagar: %Decimal{} = total
+      }),
+      do: not Decimal.positive?(total)
+
+  def settled?(%Statement{}), do: false
 
   @doc """
   A row for every card that has no statement for the current cycle yet.

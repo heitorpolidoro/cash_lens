@@ -1657,3 +1657,9 @@ commit claimed none were added. Fixed; back to 23.
 ## [CL-51] Scope all queries by the current user — 2026-10-14
 - QA: Compiler warnings in tests (unused `user` variables in test/cash_lens/categories_test.exs lines 149/180/196/237/241, unused alias `Index` in a ForecastLive test, one near credit_cards_test.exs:7) appear in precommit output; not failing.
 - QA: Repo.ex still defines insert/2 etc. overrides (for RLS binding); the wording of result 3 ("no insert override") is satisfied in spirit (no owner assignment), not literally.
+
+## [CL-63] Faturas com total negativo ou zero contam como pagas — 2026-10-16
+- Spec review: State what the `:settled` status renders in the /statements detail pane (lines ~1170-1200 branch on `:divergent`/`:pending`).
+- Spec review: Last expected result bundles new tests and the `mix test`/`mix precommit` commands; acceptable but borderline.
+- Code review: index.ex ~1180: `Decimal.negate(@selected.amount) |> Decimal.positive?()` is clearer as `Decimal.negative?(@selected.amount)`.
+- Code review: the comment above `editable_total?/1` still describes the old rule; it could mention the settled exception.

@@ -343,11 +343,18 @@ defmodule CashLensWeb.CreditCardStatementLive.Index do
   # Only a live cycle adopts loose purchases: an absorbed or already-paid
   # statement is settled history, and moving spend into it would change a total
   # that has been reconciled against the bank.
-  defp attachable_for(user, %{lifecycle: lifecycle, statement: statement})
-       when lifecycle in [:open, :closed],
-       do: CreditCards.attachable_transactions(user, statement)
+  defp attachable_for(user, %{statement: statement} = detail) do
+    if correctable?(detail), do: CreditCards.attachable_transactions(user, statement), else: []
+  end
 
-  defp attachable_for(_user, _detail), do: []
+  # A live cycle, or a bill settled only by a zero or negative total: with no
+  # payment reconciled against it, a wrongly read total must stay fixable.
+  defp correctable?(%{lifecycle: lifecycle}) when lifecycle in @unpaid, do: true
+
+  defp correctable?(%{lifecycle: :paid, statement: statement}),
+    do: CreditCards.settled?(statement)
+
+  defp correctable?(_detail), do: false
 
   defp load_statements(socket) do
     user = socket.assigns.current_user
@@ -473,7 +480,7 @@ defmodule CashLensWeb.CreditCardStatementLive.Index do
   # Editing the total of a settled statement would move a number already
   # reconciled against the bank, the same reason absorption and attachment are
   # refused there.
-  defp editable_total?(%{lifecycle: lifecycle}), do: lifecycle in [:open, :closed]
+  defp editable_total?(detail), do: correctable?(detail)
 
   defp parse_decimal(value) when value in [nil, ""], do: nil
 
@@ -1164,7 +1171,22 @@ defmodule CashLensWeb.CreditCardStatementLive.Index do
           </div>
 
           <div
-            :if={@selected.lifecycle == :paid}
+            :if={@selected.lifecycle == :paid and is_nil(@selected.statement.payment_transaction_id)}
+            id="no-payment-needed"
+            class="px-6 py-4 bg-success/10"
+          >
+            <p class="text-xs font-bold uppercase opacity-60">Sem pagamento necessário</p>
+            <p class="text-sm opacity-60 mt-1">
+              {if Decimal.negate(@selected.amount) |> Decimal.positive?(),
+                do: "Crédito levado para a próxima fatura.",
+                else: "Nada a pagar nesta fatura."}
+            </p>
+          </div>
+
+          <div
+            :if={
+              @selected.lifecycle == :paid and not is_nil(@selected.statement.payment_transaction_id)
+            }
             class={[
               "px-6 py-4 flex flex-wrap items-center justify-between gap-3",
               if(@selected.status == :divergent, do: "bg-error/10", else: "bg-success/10")

@@ -985,6 +985,27 @@ defmodule CashLens.ForecastTest do
       refute Decimal.positive?(occ.item.amount)
     end
 
+    test "a zero-total bill, settled without a payment, projects no outflow", %{card: card} do
+      s =
+        CashLens.CreditCardsFixtures.statement_fixture(%{
+          account: card,
+          due_date: ~D[2026-08-10],
+          competencia: ~D[2026-08-01],
+          total_a_pagar: Decimal.new("0.00")
+        })
+
+      assert CashLens.CreditCards.lifecycle_status(s) == :paid
+
+      [occ] =
+        CashLens.Forecast.card_occurrences(
+          CashLens.Tenancy.current_user(),
+          ~D[2026-08-01],
+          ~D[2026-08-31]
+        )
+
+      assert Decimal.equal?(occ.item.amount, Decimal.new("0"))
+    end
+
     test "a bill without a total adds up its own lines, and still never pays in", %{card: card} do
       # The fallback for a bill whose total was never read: it sums the lines.
       # A statement holding only a refund sums positive, and the same rule has

@@ -1345,4 +1345,119 @@ defmodule CashLensWeb.CreditCardStatementLiveTest do
       assert Repo.get!(Statement, mine.id) == mine_before
     end
   end
+
+  describe "statements with nothing to pay" do
+    for {label, total} <- [{"negative", "-112.28"}, {"zero", "0.00"}] do
+      @total total
+
+      test "a #{label} total renders as paid, with no reconcile or unlink controls", %{conn: conn} do
+        payment_category()
+        account = card_account("Amazon")
+
+        statement =
+          statement_fixture(%{
+            account: account,
+            competencia: ~D[2026-09-01],
+            due_date: ~D[2026-09-10],
+            total_a_pagar: Decimal.new(@total)
+          })
+
+        {:ok, _live, html} = live(conn, ~p"/statements")
+        assert html =~ "Paga e conciliada"
+        refute html =~ "Aguardando pagamento"
+
+        {:ok, live2, _} = live(conn, ~p"/statements?id=#{statement.id}")
+        html = render(live2)
+        assert html =~ "Sem pagamento necessário"
+        refute html =~ "Aguardando pagamento"
+        refute html =~ "Desvincular"
+        refute html =~ "Pagamento vinculado"
+        refute has_element?(live2, "#reconcile-#{statement.id}")
+        refute html =~ "Vincular pagamento manualmente"
+      end
+
+      test "a #{label} total can still be corrected and takes attachable purchases", %{conn: conn} do
+        account = card_account("Amazon")
+
+        statement =
+          statement_fixture(%{
+            account: account,
+            competencia: ~D[2026-09-01],
+            due_date: ~D[2026-09-10],
+            total_a_pagar: Decimal.new(@total)
+          })
+
+        loose = transaction_fixture(%{account_id: account.id, amount: "-30.00"})
+
+        {:ok, live, _html} = live(conn, ~p"/statements?id=#{statement.id}")
+
+        assert has_element?(live, "#edit-total")
+        assert has_element?(live, "#attachable-#{loose.id}")
+
+        live |> element("#edit-total") |> render_click()
+        live |> form("#total-form", %{"total_a_pagar" => "30,00"}) |> render_submit()
+
+        html = render(live)
+        assert html =~ "Aguardando pagamento"
+        refute html =~ "Sem pagamento necessário"
+        assert has_element?(live, "#edit-total")
+      end
+    end
+
+    test "a payment-linked paid statement is neither editable nor attachable", %{conn: conn} do
+      account = card_account("Amazon")
+      payment_category()
+
+      statement =
+        statement_fixture(%{
+          account: account,
+          competencia: ~D[2026-09-01],
+          due_date: ~D[2026-09-10],
+          total_a_pagar: Decimal.new("50.00")
+        })
+
+      loose = transaction_fixture(%{account_id: account.id, amount: "-30.00"})
+
+      payment =
+        transaction_fixture(%{
+          account_id: account_fixture(%{name: "Conta"}).id,
+          amount: "-50.00",
+          date: ~D[2026-09-10]
+        })
+
+      {:ok, _} =
+        CreditCards.update_statement(user(), statement, %{payment_transaction_id: payment.id})
+
+      {:ok, live, html} = live(conn, ~p"/statements?id=#{statement.id}")
+
+      refute has_element?(live, "#edit-total")
+      refute has_element?(live, "#attachable-#{loose.id}")
+      assert html =~ "Desvincular"
+      refute html =~ "Sem pagamento necessário"
+    end
+
+    test "a settled bill beside a positive one leaves only the positive one counted", %{
+      conn: conn
+    } do
+      due = Date.end_of_month(Date.utc_today())
+
+      statement_fixture(%{
+        account: card_account("Credito"),
+        due_date: due,
+        competencia: Date.beginning_of_month(due),
+        total_a_pagar: Decimal.new("-10.00")
+      })
+
+      statement_fixture(%{
+        account: card_account("Devida"),
+        due_date: due,
+        competencia: Date.beginning_of_month(due),
+        total_a_pagar: Decimal.new("70.00")
+      })
+
+      {:ok, _live, html} = live(conn, ~p"/statements")
+      assert html =~ "1 fatura"
+      assert html =~ "R$ 70,00"
+    end
+  end
 end

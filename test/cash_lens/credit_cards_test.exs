@@ -1227,4 +1227,79 @@ defmodule CashLens.CreditCardsTest do
       assert CreditCards.pending_cycles(user(), [], @today) == []
     end
   end
+
+  describe "statements with nothing to pay" do
+    for {label, total} <- [{"negative", "-112.28"}, {"zero", "0.00"}] do
+      @total total
+
+      test "#{label} total: lifecycle is :paid and status is :settled without a due date" do
+        s = statement_fixture(%{total_a_pagar: Decimal.new(@total), due_date: nil})
+
+        assert CreditCards.lifecycle_status(s) == :paid
+        assert CreditCards.statement_status(s, Decimal.new("10")) == :settled
+
+        assert CreditCards.statement_status(%{s | due_date: ~D[2026-06-15]}, Decimal.new("10")) ==
+                 :settled
+
+        assert CreditCards.settled?(s)
+      end
+
+      test "#{label} total: hub_metrics and statement_gaps ignore the bill" do
+        statement_fixture(%{
+          account: CashLens.AccountsFixtures.account_fixture(%{is_credit_card: true}),
+          total_a_pagar: Decimal.new(@total),
+          due_date: ~D[2026-06-10]
+        })
+
+        statement_fixture(%{
+          account: CashLens.AccountsFixtures.account_fixture(%{is_credit_card: true}),
+          total_a_pagar: Decimal.new("40.00"),
+          due_date: ~D[2026-06-20],
+          competencia: ~D[2026-06-01]
+        })
+
+        entries = CreditCards.list_statements(user())
+        today = ~D[2026-06-05]
+
+        metrics = CreditCards.hub_metrics(entries, today)
+        assert metrics.awaiting_count == 1
+        assert Decimal.equal?(metrics.total_due, Decimal.new("40.00"))
+        assert metrics.next_due.due_date == ~D[2026-06-20]
+
+        assert CreditCards.statement_gaps(entries, ~D[2026-07-01]).overdue
+               |> Enum.map(& &1.statement.due_date) == [~D[2026-06-20]]
+      end
+    end
+
+    test "positive stays :closed, nil stays :open, absorbed still wins" do
+      assert CreditCards.lifecycle_status(statement_fixture(%{total_a_pagar: Decimal.new("1")})) ==
+               :closed
+
+      assert CreditCards.lifecycle_status(statement_fixture(%{total_a_pagar: nil})) == :open
+      refute CreditCards.settled?(statement_fixture(%{total_a_pagar: nil}))
+
+      other = statement_fixture(%{competencia: ~D[2026-07-01]})
+      s = statement_fixture(%{total_a_pagar: Decimal.new("0")})
+      absorbed = %{s | absorbed_by_statement_id: other.id}
+      assert CreditCards.lifecycle_status(absorbed) == :absorbed
+      assert CreditCards.statement_status(absorbed, Decimal.new("0")) == :absorbed
+      refute CreditCards.settled?(absorbed)
+    end
+
+    test "a settled total with a linked payment keeps the payment logic" do
+      s = statement_fixture(%{total_a_pagar: Decimal.new("0")})
+
+      payment =
+        CashLens.TransactionsFixtures.transaction_fixture(%{
+          account_id: CashLens.AccountsFixtures.account_fixture(%{name: "Conta"}).id,
+          amount: "-50.00",
+          date: ~D[2026-06-15]
+        })
+
+      {:ok, s} = CreditCards.update_statement(user(), s, %{payment_transaction_id: payment.id})
+      refute CreditCards.settled?(s)
+      assert CreditCards.lifecycle_status(s) == :paid
+      assert CreditCards.statement_status(s, Decimal.new("0")) == :divergent
+    end
+  end
 end

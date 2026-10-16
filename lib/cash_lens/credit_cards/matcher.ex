@@ -18,14 +18,19 @@ defmodule CashLens.CreditCards.Matcher do
   @window_days 15
 
   def auto_link(%User{} = user, statement, line_total) do
-    case credit_card_category_ids(user) do
-      [] ->
-        :no_match
+    if CreditCards.settled?(statement) do
+      # Nothing to pay: a payment of the same amount is someone else's.
+      :no_match
+    else
+      case credit_card_category_ids(user) do
+        [] ->
+          :no_match
 
-      category_ids ->
-        user
-        |> exact_amount_payments(category_ids, statement, line_total)
-        |> link_single_candidate(user, statement)
+        category_ids ->
+          user
+          |> exact_amount_payments(category_ids, statement, line_total)
+          |> link_single_candidate(user, statement)
+      end
     end
   end
 
