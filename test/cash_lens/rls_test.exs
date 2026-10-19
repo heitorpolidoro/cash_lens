@@ -12,6 +12,7 @@ defmodule CashLens.RlsTest do
     accounts categories installment_groups transactions balances
     bulk_ignore_patterns transfer_rules rejected_reimbursement_pairs
     recurring_items credit_card_statements imported_files import_runs
+    pending_import_rows
   )
 
   @moduletag :no_current_user
@@ -77,6 +78,16 @@ defmodule CashLens.RlsTest do
       })
 
       insert("credit_card_statements", user_id, %{account_id: account})
+
+      insert("pending_import_rows", user_id, %{
+        account_id: account,
+        matched_transaction_id: tx_a,
+        date: ~D[2026-01-01],
+        description: "x",
+        amount: Decimal.new("1.00"),
+        fingerprint: "x-#{user_id}"
+      })
+
       insert("imported_files", user_id, %{path: "/x-#{user_id}"})
       insert("import_runs", user_id, %{ran_at: now(), file_path: "/x-#{user_id}", status: "ok"})
     end)

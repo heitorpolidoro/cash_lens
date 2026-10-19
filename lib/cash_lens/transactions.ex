@@ -18,10 +18,12 @@ defmodule CashLens.Transactions do
   alias CashLens.CreditCards.Matcher, as: CreditCardMatcher
   alias CashLens.Installments.InstallmentGroup
   alias CashLens.Ownership
+  alias CashLens.Parsers.Ingestor
   alias CashLens.Repo
   alias CashLens.Transactions.AutoCategorizer
   alias CashLens.Transactions.BulkIgnorePattern
   alias CashLens.Transactions.CategorySuggester
+  alias CashLens.Transactions.PendingImportRow
   alias CashLens.Transactions.RejectedReimbursementPair
   alias CashLens.Transactions.Transaction
   alias CashLens.Transactions.TransferMatcher
@@ -2211,6 +2213,144 @@ defmodule CashLens.Transactions do
     |> where([t], t.date >= ^first and t.date <= ^today)
     |> select([t], max(t.date))
     |> Repo.one()
+  end
+
+  ## Possible duplicates parked by the importer (CL-65)
+
+  @doc """
+  Number of imported rows waiting for the user to decide.
+  """
+  def count_pending_rows(%User{} = user) do
+    PendingImportRow |> Ownership.scope(user) |> Repo.aggregate(:count)
+  end
+
+  @doc """
+  The user's pending rows, oldest first, each with its `matched_transaction`
+  (and that one's category) and `account` loaded.
+
+  A row whose matched transaction no longer exists has nothing left to be a
+  duplicate of, so it is first inserted as a separate charge and does not show.
+  """
+  def list_pending_rows(%User{} = user) do
+    PendingImportRow
+    |> Ownership.scope(user)
+    |> where([p], is_nil(p.matched_transaction_id))
+    |> Repo.all()
+    |> Enum.each(&resolve_pending(user, &1, :keep_separate))
+
+    PendingImportRow
+    |> Ownership.scope(user)
+    |> order_by([p], asc: p.inserted_at, asc: p.id)
+    |> preload([:account, matched_transaction: :category])
+    |> Repo.all()
+  end
+
+  @doc """
+  Resolves one pending row for `user`:
+
+    * `:discard` — the row is a duplicate: it is deleted, nothing else changes.
+    * `:replace` — the row is the real version: the matched transaction takes its
+      description, time, source, fingerprint, dedup key and statement link while
+      keeping its category and every link the user set; balances are rebuilt.
+    * `:keep_separate` — a genuine repeated charge: it is inserted as a new
+      transaction through the importer's insert path; balances are rebuilt.
+
+  A row whose matched transaction is gone is inserted whatever the action.
+  Returns `{:ok, transaction | nil}` or `{:error, :not_found | :invalid_action |
+  :already_imported}`; on an error the pending row is left intact.
+  """
+  def resolve_pending_row(%User{} = user, id, action) do
+    cond do
+      action not in [:discard, :replace, :keep_separate] ->
+        {:error, :invalid_action}
+
+      row = Repo.one(Ownership.scope(from(p in PendingImportRow, where: p.id == ^id), user)) ->
+        resolve_pending(user, row, action)
+
+      true ->
+        {:error, :not_found}
+    end
+  end
+
+  defp resolve_pending(user, %PendingImportRow{matched_transaction_id: nil} = row, _action),
+    do: resolve_pending(user, row, :keep_separate, nil)
+
+  defp resolve_pending(user, row, action) do
+    matched =
+      Transaction |> Ownership.scope(user) |> where([t], t.id == ^row.matched_transaction_id)
+
+    resolve_pending(user, row, action, Repo.one(matched))
+  end
+
+  defp resolve_pending(_user, row, :discard, %Transaction{}) do
+    Repo.delete!(row)
+    {:ok, nil}
+  end
+
+  defp resolve_pending(user, row, :replace, %Transaction{} = matched) do
+    if fingerprint_taken?(user, row.fingerprint) do
+      {:error, :already_imported}
+    else
+      attrs =
+        %{
+          description: row.description,
+          time: row.time,
+          source: row.source || matched.source,
+          fingerprint: row.fingerprint,
+          dedup_key: row.dedup_key || matched.dedup_key
+        }
+        |> maybe_put_statement(row.statement_id)
+
+      Repo.transaction(fn ->
+        {:ok, updated} = matched |> Ecto.Changeset.change(attrs) |> Repo.update()
+        Repo.delete!(row)
+        rebuild_balances(user, updated.account_id)
+        updated
+      end)
+    end
+  end
+
+  defp resolve_pending(user, row, _keep_separate, _matched) do
+    now = DateTime.utc_now() |> DateTime.truncate(:second)
+    id = Ecto.UUID.generate()
+
+    entry = %{
+      id: id,
+      account_id: row.account_id,
+      category_id: row.category_id,
+      date: row.date,
+      time: row.time,
+      description: row.description,
+      amount: row.amount,
+      fingerprint: row.fingerprint,
+      dedup_key: row.dedup_key,
+      source: row.source || "file",
+      import_batch_id: row.statement_id,
+      inserted_at: now,
+      updated_at: now
+    }
+
+    Repo.transaction(fn ->
+      case Ingestor.insert_prepared_entries(user, [entry]) do
+        {0, _} ->
+          Repo.rollback(:already_imported)
+
+        {_count, account_ids} ->
+          Repo.delete!(row)
+          Enum.each(Enum.uniq([row.account_id | account_ids]), &rebuild_balances(user, &1))
+          Transaction |> Ownership.scope(user) |> where([t], t.id == ^id) |> Repo.one!()
+      end
+    end)
+  end
+
+  defp maybe_put_statement(attrs, nil), do: attrs
+  defp maybe_put_statement(attrs, id), do: Map.put(attrs, :import_batch_id, id)
+
+  defp fingerprint_taken?(user, fingerprint) do
+    Transaction
+    |> Ownership.scope(user)
+    |> where([t], t.fingerprint == ^fingerprint)
+    |> Repo.exists?()
   end
 
   # Rebuilds the balances of one of the user's accounts.

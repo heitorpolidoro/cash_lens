@@ -14,6 +14,13 @@ defmodule CashLensWeb.ImportLive.Index do
   alias CashLens.Imports
   alias CashLens.Installments
   alias CashLens.Parsers.Ingestor
+  alias CashLens.Transactions
+
+  @pending_actions %{
+    "discard" => :discard,
+    "replace" => :replace,
+    "keep_separate" => :keep_separate
+  }
 
   @drop_accept ~w(.csv .pdf .ofx .txt)
   @drop_max_size 10_000_000
@@ -56,6 +63,16 @@ defmodule CashLensWeb.ImportLive.Index do
           Acompanhe a pasta de extratos sincronizada e veja o que ainda não foi ingerido.
         </:subtitle>
       </.header>
+
+      <a
+        :if={@import_pending_count > 0}
+        id="pending-summary"
+        href="#possible-duplicates"
+        class="alert alert-warning rounded-2xl text-xs font-bold"
+      >
+        <.icon name="hero-exclamation-triangle" class="size-4 shrink-0" />
+        {@import_pending_count} possible duplicates need review
+      </a>
 
       <section class="card bg-base-100 shadow-sm border border-base-300">
         <div class="card-body p-5 gap-3">
@@ -255,6 +272,92 @@ defmodule CashLensWeb.ImportLive.Index do
         </table>
       </section>
       <section
+        id="possible-duplicates"
+        class="card bg-base-100 shadow-sm border border-base-300 overflow-hidden"
+      >
+        <div class="px-5 py-4 border-b border-base-300">
+          <h2 class="text-sm font-black uppercase opacity-50">Possible duplicates</h2>
+          <p class="text-[11px] font-bold opacity-40 mt-0.5">
+            Imported rows with the same account, date and amount as a stored transaction were not
+            saved. Decide what each one is.
+          </p>
+        </div>
+
+        <div :if={@pending_rows != []} class="p-5 space-y-4">
+          <div
+            :for={row <- @pending_rows}
+            id={"pending-#{row.id}"}
+            data-role="pending-row"
+            class="rounded-2xl border border-base-300 p-4 space-y-3"
+          >
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+              <div data-role="pending-new" class="rounded-xl bg-amber-50 border border-amber-200 p-3">
+                <p class="text-[10px] font-black uppercase tracking-wider text-amber-700">
+                  New (from the import)
+                </p>
+                <p class="mt-1 font-semibold break-all">{row.description}</p>
+                <p class="font-mono">{format_date(row.date)} · {format_currency(row.amount)}</p>
+                <p class="opacity-60">File: {row.source_file || "—"}</p>
+              </div>
+              <div data-role="pending-existing" class="rounded-xl bg-base-200/50 border p-3">
+                <p class="text-[10px] font-black uppercase tracking-wider opacity-50">
+                  Existing
+                </p>
+                <p class="mt-1 font-semibold break-all">{row.matched_transaction.description}</p>
+                <p class="font-mono">
+                  {format_date(row.matched_transaction.date)} · {format_currency(
+                    row.matched_transaction.amount
+                  )}
+                </p>
+                <p class="opacity-60">
+                  Category: {(row.matched_transaction.category &&
+                                row.matched_transaction.category.name) ||
+                    "—"}
+                </p>
+                <p class="opacity-60">Import: {row.matched_transaction.source || "—"}</p>
+              </div>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                data-role="resolve-discard"
+                phx-click="resolve_pending"
+                phx-value-id={row.id}
+                phx-value-action="discard"
+                class="btn btn-sm rounded-xl"
+              >
+                Duplicate
+              </button>
+              <button
+                type="button"
+                data-role="resolve-replace"
+                phx-click="resolve_pending"
+                phx-value-id={row.id}
+                phx-value-action="replace"
+                class="btn btn-sm btn-primary rounded-xl"
+              >
+                Real
+              </button>
+              <button
+                type="button"
+                data-role="resolve-keep-separate"
+                phx-click="resolve_pending"
+                phx-value-id={row.id}
+                phx-value-action="keep_separate"
+                class="btn btn-sm rounded-xl"
+              >
+                Separate charge
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div :if={@pending_rows == []} id="pending-empty" class="px-5 py-8 text-center">
+          <p class="text-sm font-bold opacity-60">No possible duplicates to review.</p>
+        </div>
+      </section>
+
+      <section
         id="import-history"
         class="card bg-base-100 shadow-sm border border-base-300 overflow-hidden"
       >
@@ -448,6 +551,17 @@ defmodule CashLensWeb.ImportLive.Index do
 
           <div :if={@inspect.summary} class="space-y-4">
             <div class="grid grid-cols-2 gap-4">
+              <div
+                :if={Map.get(@inspect.summary, :pending, 0) > 0}
+                class="col-span-2 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3"
+              >
+                <p class="text-[10px] font-black uppercase tracking-wider text-amber-700">
+                  Possible duplicates (need review)
+                </p>
+                <p id="preview-pending-count" class="text-3xl font-black text-amber-700 mt-0.5">
+                  {@inspect.summary.pending}
+                </p>
+              </div>
               <div class="rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3">
                 <p class="text-[10px] font-black uppercase tracking-wider text-emerald-600">
                   Novas transações
@@ -586,6 +700,8 @@ defmodule CashLensWeb.ImportLive.Index do
       |> assign(:session_id, session_id)
       |> assign(:drop, nil)
       |> assign(:drop_error, nil)
+      |> assign(:import_pending_count, 0)
+      |> assign_pending()
       |> allow_upload(:drop,
         accept: @drop_accept,
         max_entries: 1,
@@ -755,6 +871,29 @@ defmodule CashLensWeb.ImportLive.Index do
   end
 
   @impl true
+  def handle_event("resolve_pending", %{"id" => id, "action" => action}, socket) do
+    result =
+      case Map.fetch(@pending_actions, action) do
+        {:ok, atom} -> Transactions.resolve_pending_row(socket.assigns.current_user, id, atom)
+        :error -> {:error, :invalid_action}
+      end
+
+    socket = assign_pending(socket)
+
+    socket =
+      assign(
+        socket,
+        :import_pending_count,
+        min(socket.assigns.import_pending_count, length(socket.assigns.pending_rows))
+      )
+
+    case resolve_message(result, action) do
+      nil -> {:noreply, socket}
+      message -> {:noreply, put_flash(socket, :error, message)}
+    end
+  end
+
+  @impl true
   def handle_event("rescan", _params, socket) do
     {:noreply,
      socket
@@ -836,12 +975,29 @@ defmodule CashLensWeb.ImportLive.Index do
          |> assign(:inspect, nil)
          |> assign_scan(root)
          |> assign_history()
+         |> note_import(summary)
          |> put_flash(:info, imported_message(summary, grouped))}
 
       {:error, reason} ->
         {:noreply, put_flash(socket, :error, "Falha ao importar: #{reason}")}
     end
   end
+
+  # What an import parked for review: the count its summary reported (shown as a
+  # link to the review section) and the refreshed list itself.
+  defp note_import(socket, summary) do
+    socket
+    |> assign(:import_pending_count, Map.get(summary, :pending, 0))
+    |> assign_pending()
+  end
+
+  defp assign_pending(socket) do
+    assign(socket, :pending_rows, Transactions.list_pending_rows(socket.assigns.current_user))
+  end
+
+  defp resolve_message({:ok, _}, _action), do: nil
+  defp resolve_message({:error, :already_imported}, _action), do: "Essa linha já foi importada."
+  defp resolve_message({:error, _reason}, _action), do: "Não foi possível resolver a linha."
 
   # The file changed between opening the drawer and confirming: nothing is
   # imported and the drawer immediately shows the preview of the new bytes, so
@@ -1010,6 +1166,7 @@ defmodule CashLensWeb.ImportLive.Index do
          socket
          |> assign_scan(socket.assigns.root)
          |> assign_history()
+         |> note_import(summary)
          |> put_flash(:info, imported_message(summary, grouped))}
 
       {:error, reason} ->
@@ -1120,9 +1277,11 @@ defmodule CashLensWeb.ImportLive.Index do
 
   defp row_badge_label(:new), do: "Nova"
   defp row_badge_label(:duplicate), do: "Duplicada"
+  defp row_badge_label(:possible_duplicate), do: "Possível duplicada"
 
   defp row_badge_class(:new), do: "bg-emerald-50 text-emerald-700 border-emerald-200"
   defp row_badge_class(:duplicate), do: "bg-base-200 opacity-60 border-base-300"
+  defp row_badge_class(:possible_duplicate), do: "bg-amber-50 text-amber-700 border-amber-200"
 
   # The single scanning path: `mount/3` and `"rescan"` both go through it so
   # the two can never drift.

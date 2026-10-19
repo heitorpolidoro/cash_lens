@@ -13,6 +13,7 @@ defmodule CashLens.Parsers.Ingestor do
   alias CashLens.Parsers.OurocardTXTParser
   alias CashLens.Parsers.PDFParser
   alias CashLens.Transactions.AutoCategorizer
+  alias CashLens.Transactions.PendingImportRow
   alias CashLens.Transactions.Transaction
   alias CashLens.Transactions.TransferMatcher
   alias CashLens.Transactions.TransferRuleApplier
@@ -154,10 +155,19 @@ defmodule CashLens.Parsers.Ingestor do
     total_skipped =
       successes |> Enum.map(fn {:ok, s} -> Map.get(s, :skipped, 0) end) |> Enum.sum()
 
+    total_pending =
+      successes |> Enum.map(fn {:ok, s} -> Map.get(s, :pending, 0) end) |> Enum.sum()
+
     all_failed = successes |> Enum.flat_map(fn {:ok, %{failed: f}} -> f end)
 
     if Enum.empty?(errors) do
-      {:ok, %{imported: total_imported, skipped: total_skipped, failed: all_failed}}
+      {:ok,
+       %{
+         imported: total_imported,
+         skipped: total_skipped,
+         pending: total_pending,
+         failed: all_failed
+       }}
     else
       {:error,
        "#{length(errors)} files failed to import. Total transactions from successful files: #{total_imported}"}
@@ -191,7 +201,8 @@ defmodule CashLens.Parsers.Ingestor do
             maybe_create_statement(user, account, content, file_path, transactions_data)
 
           {:ok, summary} =
-            result = finalize_import(user, transactions_data, account.id, statement_id)
+            result =
+            finalize_import(user, transactions_data, account.id, statement_id, file_path)
 
           record_import(user, account, file_path, opts, {:ok, summary}, raw_content)
           result
@@ -262,13 +273,19 @@ defmodule CashLens.Parsers.Ingestor do
       else: :unicode.characters_to_binary(content, :latin1, :utf8)
   end
 
-  defp finalize_import(user, transactions_data, account_id, statement_id) do
+  defp finalize_import(user, transactions_data, account_id, statement_id, file_path) do
     transactions_data = reject_future_dated(transactions_data)
 
     {entries, failed} = prepare_entries(user, transactions_data, account_id, statement_id)
 
+    # Rows that look like a stored transaction (same date and amount) are parked
+    # for review instead of inserted; this runs before any insert, so rows of
+    # this very file never count as "stored".
+    {insertable, parked} = split_possible_duplicates(user, entries, account_id)
+    pending_count = park_rows(user, parked, account_id, statement_id, file_path)
+
     {inserted_count, affected_account_ids} =
-      process_entries(user, entries, transactions_data, account_id, statement_id)
+      process_entries(user, insertable, transactions_data, account_id, statement_id)
 
     # Rebuild balances for all affected accounts up to the current month/year
 
@@ -280,9 +297,114 @@ defmodule CashLens.Parsers.Ingestor do
     # input rows the unique index rejected as already-present (or in-batch dups),
     # i.e. entries that did not result in an insert. A future regression that lets
     # duplicates back in would surface as a non-zero `skipped` on re-import.
-    skipped = length(entries) - inserted_count
+    skipped = length(entries) - inserted_count - pending_count
 
-    {:ok, %{imported: inserted_count, skipped: skipped, failed: failed}}
+    {:ok, %{imported: inserted_count, skipped: skipped, pending: pending_count, failed: failed}}
+  end
+
+  # Splits prepared entries into `{insertable, parked}`. Entries whose
+  # fingerprint is already stored (or already waiting as a pending row) stay on
+  # the insertable side when stored — the unique index skips them as before —
+  # and are dropped when pending (they are skipped too). `parked` pairs each
+  # remaining entry that matches a stored transaction with that transaction.
+  defp split_possible_duplicates(_user, [], _account_id), do: {[], []}
+
+  defp split_possible_duplicates(user, entries, account_id) do
+    fingerprints = Enum.map(entries, & &1.fingerprint)
+    stored = existing_fingerprints(user, fingerprints)
+    waiting = existing_pending_fingerprints(user, fingerprints)
+
+    candidates =
+      Enum.reject(
+        entries,
+        &(MapSet.member?(stored, &1.fingerprint) or waiting_entry?(waiting, &1))
+      )
+
+    matches = find_matches(user, account_id, candidates)
+
+    {parked, kept} =
+      entries
+      |> Enum.reject(&waiting_entry?(waiting, &1))
+      |> Enum.split_with(fn entry ->
+        not MapSet.member?(stored, entry.fingerprint) and
+          Map.has_key?(matches, match_key(entry.date, entry.amount))
+      end)
+
+    {kept, Enum.map(parked, &{&1, Map.fetch!(matches, match_key(&1.date, &1.amount))})}
+  end
+
+  defp waiting_entry?(waiting, entry), do: MapSet.member?(waiting, entry.fingerprint)
+
+  defp match_key(date, amount),
+    do: {date, amount |> Decimal.normalize() |> Decimal.to_string(:normal)}
+
+  # Oldest stored transaction of the account for each (date, amount) of the
+  # candidates, as `%{match_key => transaction}`.
+  defp find_matches(_user, _account_id, []), do: %{}
+
+  defp find_matches(user, account_id, candidates) do
+    dates = candidates |> Enum.map(& &1.date) |> Enum.uniq()
+    amounts = candidates |> Enum.map(& &1.amount) |> Enum.uniq()
+    wanted = MapSet.new(candidates, &match_key(&1.date, &1.amount))
+
+    from(t in Transaction,
+      where: t.account_id == ^account_id and t.date in ^dates and t.amount in ^amounts,
+      order_by: [asc: t.inserted_at, asc: t.id]
+    )
+    |> Ownership.scope(user)
+    |> CashLens.Repo.all()
+    |> Enum.reduce(%{}, fn transaction, acc ->
+      key = match_key(transaction.date, transaction.amount)
+
+      if MapSet.member?(wanted, key), do: Map.put_new(acc, key, transaction), else: acc
+    end)
+  end
+
+  defp existing_pending_fingerprints(_user, []), do: MapSet.new()
+
+  defp existing_pending_fingerprints(user, fingerprints) do
+    from(p in PendingImportRow, where: p.fingerprint in ^fingerprints, select: p.fingerprint)
+    |> Ownership.scope(user)
+    |> CashLens.Repo.all()
+    |> MapSet.new()
+  end
+
+  # Stores the parked rows; returns how many were actually stored (a pending
+  # row with the same fingerprint is never duplicated).
+  defp park_rows(_user, [], _account_id, _statement_id, _file_path), do: 0
+
+  defp park_rows(user, parked, account_id, statement_id, file_path) do
+    now = DateTime.utc_now() |> DateTime.truncate(:second)
+
+    rows =
+      Enum.map(parked, fn {entry, matched} ->
+        %{
+          id: UUID.generate(),
+          user_id: user.id,
+          account_id: account_id,
+          matched_transaction_id: matched.id,
+          statement_id: statement_id,
+          category_id: Map.get(entry, :category_id),
+          date: entry.date,
+          time: Map.get(entry, :time),
+          description: entry.description,
+          amount: entry.amount,
+          fingerprint: entry.fingerprint,
+          dedup_key: Map.get(entry, :dedup_key),
+          source: Map.get(entry, :source),
+          source_file: Path.basename(file_path),
+          inserted_at: now,
+          updated_at: now
+        }
+      end)
+
+    {count, _} =
+      CashLens.Repo.insert_all(PendingImportRow, rows,
+        on_conflict: :nothing,
+        conflict_target: [:user_id, :fingerprint]
+      )
+
+    count
   end
 
   @doc """
@@ -336,23 +458,54 @@ defmodule CashLens.Parsers.Ingestor do
 
     {entries, failed} = prepare_entries(user, transactions_data, account_id, nil)
 
-    already_present = existing_fingerprints(user, Enum.map(entries, & &1.fingerprint))
+    fingerprints = Enum.map(entries, & &1.fingerprint)
 
-    {new_count, skipped_count, updated_claimed, reversed_preview} =
-      Enum.reduce(entries, {0, 0, claimed_fingerprints, []}, fn entry,
-                                                                {new, skipped, claimed, rows} ->
-        if MapSet.member?(already_present, entry.fingerprint) or
-             MapSet.member?(claimed, entry.fingerprint) do
-          {new, skipped + 1, claimed, [preview_row(entry, :duplicate) | rows]}
-        else
-          {new + 1, skipped, MapSet.put(claimed, entry.fingerprint),
-           [preview_row(entry, :new) | rows]}
+    already_present =
+      MapSet.union(
+        existing_fingerprints(user, fingerprints),
+        existing_pending_fingerprints(user, fingerprints)
+      )
+
+    candidates =
+      Enum.reject(entries, fn entry ->
+        MapSet.member?(already_present, entry.fingerprint) or
+          MapSet.member?(claimed_fingerprints, entry.fingerprint)
+      end)
+
+    matches = find_matches(user, account_id, candidates)
+
+    # `claimed` carries fingerprints and, as `{:date_amount, key}` tuples, the
+    # date/amount of rows earlier files of this run would have inserted. The
+    # latter are only added once the file is done: rows of one file never
+    # count against each other.
+    {new_count, skipped_count, pending_count, claimed, new_keys, reversed_preview} =
+      Enum.reduce(entries, {0, 0, 0, claimed_fingerprints, [], []}, fn entry,
+                                                                       {new, skipped, pending,
+                                                                        claimed, keys, rows} ->
+        key = match_key(entry.date, entry.amount)
+
+        cond do
+          MapSet.member?(already_present, entry.fingerprint) or
+              MapSet.member?(claimed, entry.fingerprint) ->
+            {new, skipped + 1, pending, claimed, keys, [preview_row(entry, :duplicate) | rows]}
+
+          Map.has_key?(matches, key) or MapSet.member?(claimed_fingerprints, {:date_amount, key}) ->
+            {new, skipped, pending + 1, MapSet.put(claimed, entry.fingerprint), keys,
+             [preview_row(entry, :possible_duplicate) | rows]}
+
+          true ->
+            {new + 1, skipped, pending, MapSet.put(claimed, entry.fingerprint), [key | keys],
+             [preview_row(entry, :new) | rows]}
         end
       end)
+
+    updated_claimed =
+      Enum.reduce(new_keys, claimed, &MapSet.put(&2, {:date_amount, &1}))
 
     summary = %{
       imported: new_count,
       skipped: skipped_count,
+      pending: pending_count,
       failed: failed,
       preview: Enum.reverse(reversed_preview)
     }
@@ -448,6 +601,25 @@ defmodule CashLens.Parsers.Ingestor do
     data
     |> Map.put(:account_id, account_id)
     |> Transaction.dedup_key()
+  end
+
+  @doc """
+  Inserts already prepared entries through the importer's own path (unique
+  fingerprint, transfer rules with their mirrors, transfer matching) and returns
+  `{inserted_count, affected_account_ids}`. Used when a pending possible
+  duplicate is accepted as a separate charge. The caller rebuilds the balances.
+  """
+  def insert_prepared_entries(%User{} = user, entries) do
+    {count, inserted} = batch_insert_transactions(user, entries)
+    mirrors = TransferRuleApplier.apply_rules(user, inserted)
+    matched = TransferMatcher.match_transfers(user, inserted ++ mirrors) || []
+
+    account_ids =
+      Enum.uniq(
+        Enum.map(inserted, & &1.account_id) ++ Enum.map(mirrors, & &1.account_id) ++ matched
+      )
+
+    {count, account_ids}
   end
 
   defp process_entries(user, entries, _transactions_data, account_id, statement_id) do

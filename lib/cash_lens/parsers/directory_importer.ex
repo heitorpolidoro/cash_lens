@@ -222,40 +222,43 @@ defmodule CashLens.Parsers.DirectoryImporter do
     emit.({:account_start, label, length(matching)})
 
     {summary, _claimed_fingerprints} =
-      Enum.reduce(matching, {%{imported: 0, skipped: 0, failed: []}, MapSet.new()}, fn file,
-                                                                                       {acc,
-                                                                                        claimed} ->
-        # In a dry run, `claimed` threads the set of fingerprints already counted
-        # as "would be newly imported" by earlier files in this same account
-        # folder, so overlapping rows between two files in one folder aren't
-        # double-counted (a real import wouldn't double-count them either,
-        # since file 1's rows are actually on disk by the time file 2 inserts).
-        {result, claimed} =
-          if dry_run do
-            Ingestor.preview_file(user, account, file, claimed)
-          else
-            {Ingestor.import_file(user, account, file,
-               dry_run: dry_run,
-               import_root: root_path
-             ), claimed}
-          end
+      Enum.reduce(
+        matching,
+        {%{imported: 0, skipped: 0, pending: 0, failed: []}, MapSet.new()},
+        fn file, {acc, claimed} ->
+          # In a dry run, `claimed` threads the set of fingerprints already counted
+          # as "would be newly imported" by earlier files in this same account
+          # folder, so overlapping rows between two files in one folder aren't
+          # double-counted (a real import wouldn't double-count them either,
+          # since file 1's rows are actually on disk by the time file 2 inserts).
+          {result, claimed} =
+            if dry_run do
+              Ingestor.preview_file(user, account, file, claimed)
+            else
+              {Ingestor.import_file(user, account, file,
+                 dry_run: dry_run,
+                 import_root: root_path
+               ), claimed}
+            end
 
-        acc =
-          case result do
-            {:ok, s} ->
-              %{
-                imported: acc.imported + s.imported,
-                skipped: acc.skipped + Map.get(s, :skipped, 0),
-                failed: acc.failed ++ Map.get(s, :failed, [])
-              }
+          acc =
+            case result do
+              {:ok, s} ->
+                %{
+                  imported: acc.imported + s.imported,
+                  skipped: acc.skipped + Map.get(s, :skipped, 0),
+                  pending: acc.pending + Map.get(s, :pending, 0),
+                  failed: acc.failed ++ Map.get(s, :failed, [])
+                }
 
-            {:error, reason} ->
-              %{acc | failed: acc.failed ++ [{Path.basename(file), reason}]}
-          end
+              {:error, reason} ->
+                %{acc | failed: acc.failed ++ [{Path.basename(file), reason}]}
+            end
 
-        emit.({:file_done, label})
-        {acc, claimed}
-      end)
+          emit.({:file_done, label})
+          {acc, claimed}
+        end
+      )
 
     emit.({:account_done, summary})
 

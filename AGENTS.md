@@ -294,6 +294,16 @@ audit exceptions. Migrations are reviewed against [`docs/migration-checklist.md`
   genuinely identical same-day charges are preserved while re-importing the same statement
   produces zero duplicates. See the extensive doc comments in
   `lib/cash_lens/transactions/transaction.ex`.
+- **Possible duplicate (pending import row)** — a second dedup stage (CL-65) after the
+  fingerprint check. A row of a file import whose account, date and amount equal a transaction
+  already stored *before the run began* (description may differ) is not inserted: it is parked in
+  `pending_import_rows` (`PendingImportRow`, unique per `(user_id, fingerprint)`, linked to the oldest
+  matching transaction). The import summary carries `pending`, a dry run marks such rows
+  `:possible_duplicate`, and `/imports` ("Possible duplicates") lets the user resolve each one via
+  `Transactions.resolve_pending_row/3`: `:discard` (it was a duplicate), `:replace` (the new data
+  replaces the stored row's description/fingerprint, keeping its category and links) or
+  `:keep_separate` (insert it as its own transaction). Rows of the same file never match each other;
+  a pending row whose matched transaction was deleted is inserted as a separate charge.
 - **Category** — hierarchical (parent/child via `parent_id`) classification of spending, with a
   `type` of `"fixed"` or `"variable"` and an auto-generated hierarchical `slug`. Used for
   reporting, forecasting, and auto-categorization rules.

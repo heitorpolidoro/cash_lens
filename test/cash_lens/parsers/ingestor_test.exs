@@ -496,7 +496,7 @@ defmodule CashLens.Parsers.IngestorTest do
                Ingestor.preview_file(user(), account, @bb_sample, MapSet.new())
 
       assert length(summary.preview) == 3
-      assert MapSet.size(claimed) == 3
+      assert Enum.count(claimed, &is_binary/1) == 3
     end
   end
 
@@ -691,9 +691,196 @@ defmodule CashLens.Parsers.IngestorTest do
       assert {:ok, %{imported: 1, skipped: 0}} = Ingestor.import_file(user(), account, p1)
 
       # Second import has two identical lines: the first matches the stored index
-      # 0 (skipped), the second takes index 1 (a genuine new repeat, inserted).
-      assert {:ok, %{imported: 1, skipped: 1}} = Ingestor.import_file(user(), account, p2)
+      # 0 (skipped), the second takes index 1 but repeats the stored row's date and
+      # amount from an earlier import, so it waits for review instead of inserting.
+      assert {:ok, %{imported: 0, skipped: 1, pending: 1}} =
+               Ingestor.import_file(user(), account, p2)
+
+      assert Repo.aggregate(Transaction, :count) == 1
+    end
+  end
+
+  describe "possible duplicates (same account, date and amount from an earlier import)" do
+    import CashLens.AccountsFixtures
+    import Ecto.Query
+    alias CashLens.Transactions.PendingImportRow
+    alias CashLens.Transactions.Transaction
+
+    defp ofx_file(account, name, lines) do
+      body =
+        Enum.map_join(lines, "\n", fn {date, amount, memo} ->
+          "<STMTTRN><DTPOSTED>#{date}</DTPOSTED><TRNAMT>#{amount}</TRNAMT><MEMO>#{memo}</MEMO></STMTTRN>"
+        end)
+
+      path = "test/support/fixtures/files/#{name}_#{account.id}.ofx"
+      File.write!(path, body)
+      on_exit(fn -> File.rm(path) end)
+      path
+    end
+
+    setup do
+      %{account: account_fixture(parser_type: "ourocard_ofx")}
+    end
+
+    test "a row repeating date and amount with another description is parked, not inserted",
+         %{account: account} do
+      first = ofx_file(account, "pd1", [{"20260416", "-3273.10", "PROVISAO GASTO CART CRED"}])
+      second = ofx_file(account, "pd2", [{"20260416", "-3273.10", "GASTOS CARTAO DE CREDITO"}])
+
+      assert {:ok, %{imported: 1, pending: 0}} = Ingestor.import_file(user(), account, first)
+
+      assert {:ok, %{imported: 0, skipped: 0, pending: 1, failed: []}} =
+               Ingestor.import_file(user(), account, second)
+
+      assert Repo.aggregate(Transaction, :count) == 1
+      [pending] = Repo.all(PendingImportRow)
+      [existing] = Repo.all(Transaction)
+      assert pending.matched_transaction_id == existing.id
+      assert pending.description == "GASTOS CARTAO DE CREDITO"
+      assert pending.account_id == account.id
+      assert pending.source_file == Path.basename(second)
+    end
+
+    test "re-importing a file that has a pending row flags nothing new", %{account: account} do
+      first = ofx_file(account, "pd1", [{"20260416", "-10.00", "A"}])
+      second = ofx_file(account, "pd2", [{"20260416", "-10.00", "B"}])
+
+      Ingestor.import_file(user(), account, first)
+      assert {:ok, %{pending: 1}} = Ingestor.import_file(user(), account, second)
+
+      assert {:ok, %{imported: 0, skipped: 1, pending: 0}} =
+               Ingestor.import_file(user(), account, second)
+
+      assert Repo.aggregate(PendingImportRow, :count) == 1
+    end
+
+    test "an identical re-import creates no pending rows", %{account: account} do
+      path = ofx_file(account, "same", [{"20260416", "-10.00", "A"}, {"20260417", "-5.00", "B"}])
+
+      assert {:ok, %{imported: 2, pending: 0}} = Ingestor.import_file(user(), account, path)
+
+      assert {:ok, %{imported: 0, skipped: 2, pending: 0}} =
+               Ingestor.import_file(user(), account, path)
+
+      assert Repo.aggregate(PendingImportRow, :count) == 0
       assert Repo.aggregate(Transaction, :count) == 2
+    end
+
+    test "repeated identical lines inside one new file import together", %{account: account} do
+      path = ofx_file(account, "twins", [{"20260416", "-7.00", "X"}, {"20260416", "-7.00", "X"}])
+
+      assert {:ok, %{imported: 2, pending: 0}} = Ingestor.import_file(user(), account, path)
+      assert Repo.aggregate(PendingImportRow, :count) == 0
+    end
+
+    test "same date and amount with different descriptions in one new file import together",
+         %{account: account} do
+      path = ofx_file(account, "mix", [{"20260416", "-7.00", "X"}, {"20260416", "-7.00", "Y"}])
+
+      assert {:ok, %{imported: 2, pending: 0}} = Ingestor.import_file(user(), account, path)
+    end
+
+    test "unmatched rows still import; a different amount or date is not a match",
+         %{account: account} do
+      first = ofx_file(account, "pd1", [{"20260416", "-10.00", "A"}])
+
+      second =
+        ofx_file(account, "pd2", [
+          {"20260416", "-11.00", "A"},
+          {"20260417", "-10.00", "A"},
+          {"20260416", "-10.00", "A2"}
+        ])
+
+      Ingestor.import_file(user(), account, first)
+
+      assert {:ok, %{imported: 2, pending: 1}} = Ingestor.import_file(user(), account, second)
+    end
+
+    test "another account's transaction is not a match", %{account: account} do
+      other = account_fixture(parser_type: "ourocard_ofx")
+      first = ofx_file(other, "pd1", [{"20260416", "-10.00", "A"}])
+      second = ofx_file(account, "pd2", [{"20260416", "-10.00", "B"}])
+
+      Ingestor.import_file(user(), other, first)
+
+      assert {:ok, %{imported: 1, pending: 0}} = Ingestor.import_file(user(), account, second)
+    end
+
+    test "the oldest matching transaction is the recorded match", %{account: account} do
+      one = ofx_file(account, "pd1", [{"20260416", "-10.00", "A"}])
+      two = ofx_file(account, "pd2", [{"20260416", "-10.00", "Z"}])
+      three = ofx_file(account, "pd3", [{"20260416", "-10.00", "C"}])
+
+      Ingestor.import_file(user(), account, one)
+      [oldest] = Repo.all(Transaction)
+      Repo.update_all(Transaction, set: [inserted_at: ~U[2026-01-01 00:00:00Z]])
+
+      # Add a second, newer stored row with the same date and amount.
+      CashLens.TransactionsFixtures.transaction_fixture(%{
+        account_id: account.id,
+        date: ~D[2026-04-16],
+        amount: "-10.00",
+        description: "NEWER"
+      })
+
+      assert {:ok, %{pending: 1}} = Ingestor.import_file(user(), account, two)
+      Ingestor.import_file(user(), account, three)
+
+      for description <- ["Z", "C"] do
+        pending = Repo.get_by!(PendingImportRow, description: description)
+        assert pending.matched_transaction_id == oldest.id
+      end
+    end
+
+    test "dry run marks the row :possible_duplicate, counts it and writes nothing",
+         %{account: account} do
+      first = ofx_file(account, "pd1", [{"20260416", "-10.00", "A"}])
+
+      second =
+        ofx_file(account, "pd2", [
+          {"20260416", "-10.00", "B"},
+          {"20260418", "-1.00", "N"},
+          {"20260416", "-10.00", "A"}
+        ])
+
+      Ingestor.import_file(user(), account, first)
+
+      assert {:ok, summary} = Ingestor.import_file(user(), account, second, dry_run: true)
+
+      assert %{imported: 1, skipped: 1, pending: 1} = summary
+      assert Enum.map(summary.preview, & &1.status) == [:possible_duplicate, :new, :duplicate]
+      assert Repo.aggregate(PendingImportRow, :count) == 0
+      assert Repo.aggregate(Transaction, :count) == 1
+    end
+
+    test "preview_file flags a row repeating an earlier file of the same run",
+         %{account: account} do
+      one = ofx_file(account, "pd1", [{"20260416", "-10.00", "A"}])
+      two = ofx_file(account, "pd2", [{"20260416", "-10.00", "B"}])
+
+      assert {{:ok, %{pending: 0}}, claimed} =
+               Ingestor.preview_file(user(), account, one, MapSet.new())
+
+      assert {{:ok, %{imported: 0, pending: 1} = s}, _} =
+               Ingestor.preview_file(user(), account, two, claimed)
+
+      assert [%{status: :possible_duplicate}] = s.preview
+    end
+
+    test "import_directory sums the pending count", %{account: account} do
+      dir = Path.join(System.tmp_dir!(), "pd_dir_#{account.id}")
+      File.mkdir_p!(dir)
+      on_exit(fn -> File.rm_rf(dir) end)
+
+      File.write!(
+        Path.join(dir, "a.ofx"),
+        "<STMTTRN><DTPOSTED>20260416</DTPOSTED><TRNAMT>-10.00</TRNAMT><MEMO>A</MEMO></STMTTRN>"
+      )
+
+      first = ofx_file(account, "seed", [{"20260416", "-10.00", "S"}])
+      Ingestor.import_file(user(), account, first)
+
+      assert {:ok, %{imported: 0, pending: 1}} = Ingestor.import_directory(user(), account, dir)
     end
   end
 
