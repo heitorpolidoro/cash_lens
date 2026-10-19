@@ -61,6 +61,7 @@ defmodule CashLensWeb.PageController do
 
         %{
           id: account.id,
+          account: account,
           name: account.name,
           bank: account.bank,
           color: account.color,
@@ -95,6 +96,7 @@ defmodule CashLensWeb.PageController do
         Transactions.spend_rate(user, summary.month, summary.expenses, today, summary_opts),
       monthly_balance: Decimal.sub(total_balance, initial_balance_total),
       accounts: accounts_with_data,
+      account_entries: account_entries(accounts_with_data),
       summary_month: month_name,
       chart_data: chart_data,
       historical: historical,
@@ -103,6 +105,24 @@ defmodule CashLensWeb.PageController do
       bankruptcy_card: BankruptcyCard.assigns_from(user, projection, @forecast_horizon_days),
       today: Date.utc_today()
     )
+  end
+
+  # Display-only grouping: linked accounts collapse into one row with their
+  # summed balance. `total_balance` is computed from the flat list above, so
+  # nothing is counted twice.
+  defp account_entries(accounts) do
+    accounts
+    |> Accounts.group_rows(& &1.account)
+    |> Enum.map(fn
+      {:single, account} ->
+        {:single, account}
+
+      {:group, group} ->
+        total =
+          Enum.reduce(group.members, Decimal.new("0"), &Decimal.add(&2, &1.display_balance))
+
+        {:group, Map.put(group, :total, total)}
+    end)
   end
 
   def chrome_devtools(conn, _params) do

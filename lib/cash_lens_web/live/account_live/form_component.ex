@@ -63,6 +63,7 @@ defmodule CashLensWeb.AccountLive.FormComponent do
      |> assign(assigns)
      |> assign(:parser_options, @parser_options)
      |> assign(:color_presets, @color_presets)
+     |> assign(:link_candidates, Accounts.link_candidates(assigns.current_user, account))
      |> assign(:current_balance_on_load, current_balance)
      |> assign(:form, to_form(Accounts.change_account(account, %{})))
      |> assign(:current_balance_value, current_balance)}
@@ -214,6 +215,27 @@ defmodule CashLensWeb.AccountLive.FormComponent do
             />
           </div>
 
+          <%!--
+            Display-only grouping (CL-66): a linked account is listed under its
+            main account with a summed row. The group name belongs to the main
+            account, so it is only offered while this account is not linked.
+          --%>
+          <div :if={!credit_card?(@form)} id="account-link-fields" class="space-y-1">
+            <.input
+              field={@form[:linked_to_account_id]}
+              type="select"
+              label="Vincular à conta"
+              options={link_options(@link_candidates)}
+              prompt="Nenhuma"
+            />
+            <.input
+              :if={blank?(@form[:linked_to_account_id].value)}
+              field={@form[:group_name]}
+              type="text"
+              label="Nome do grupo"
+            />
+          </div>
+
           <div :if={credit_card?(@form)} class="space-y-2 border-t border-base-200 pt-4">
             <h4 class="text-xs font-black uppercase tracking-wider opacity-40">Ciclo de Fatura</h4>
             <div class="flex flex-wrap items-end gap-4">
@@ -263,6 +285,10 @@ defmodule CashLensWeb.AccountLive.FormComponent do
 
   defp modal_title(:new), do: "Nova Conta / Cartão"
   defp modal_title(:edit), do: "Editar Conta"
+
+  defp link_options(accounts), do: Enum.map(accounts, &{&1.name, &1.id})
+
+  defp blank?(value), do: value in [nil, ""]
 
   defp filled?(value), do: is_binary(value) and value != ""
 

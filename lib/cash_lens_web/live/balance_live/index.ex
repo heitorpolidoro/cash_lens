@@ -80,7 +80,7 @@ defmodule CashLensWeb.BalanceLive.Index do
         icon="hero-banknotes"
         total_label="TOTAL EM CONTAS"
         total_noun="contas"
-        balances={@cash_balances}
+        entries={@cash_entries}
         totals={@totals.cash}
       />
 
@@ -91,7 +91,7 @@ defmodule CashLensWeb.BalanceLive.Index do
         icon="hero-credit-card"
         total_label="TOTAL EM CARTÕES"
         total_noun="cartões"
-        balances={@card_balances}
+        entries={@card_entries}
         totals={@totals.cards}
       />
 
@@ -234,67 +234,15 @@ defmodule CashLensWeb.BalanceLive.Index do
             </tr>
           </thead>
           <tbody id={"balances-#{@group}-rows"}>
-            <tr
-              :for={balance <- @balances}
-              id={"balances-#{balance.id}"}
-              phx-click="open_statement"
-              phx-value-account_id={balance.account_id}
-              phx-value-year={balance.year}
-              phx-value-month={balance.month}
-              class="hover group border-b border-base-200 cursor-pointer"
-            >
-              <td>
-                <div class="flex items-center gap-3">
-                  <div class="avatar placeholder text-[10px]">
-                    <div class="w-8 rounded-full bg-base-300">
-                      <%= if balance.account && balance.account.icon && balance.account.icon != "" do %>
-                        <img src={balance.account.icon} />
-                      <% else %>
-                        <div class="flex items-center justify-center h-full w-full bg-primary text-primary-content font-bold uppercase">
-                          {account_initials(balance.account)}
-                        </div>
-                      <% end %>
-                    </div>
-                  </div>
-                  <span class="font-bold truncate max-w-[120px]">
-                    {if balance.account, do: balance.account.name, else: "Conta excluída"}
-                  </span>
-                </div>
-              </td>
-              <td class="font-semibold opacity-70">
-                {month_abbreviation(balance.month)} / {balance.year}
-              </td>
-              <td class="text-right opacity-70">{format_currency(balance.initial_balance)}</td>
-              <td class="text-right text-success font-medium">{format_currency(balance.income)}</td>
-              <td class="text-right text-error font-medium">-{format_currency(balance.expenses)}</td>
-              <td class="text-right text-info/80">
-                {format_transfer(balance.transfers_in)}
-              </td>
-              <td class="text-right text-warning/80">
-                {format_transfer(balance.transfers_out)}
-              </td>
-              <td class="text-right font-black bg-base-200/30">
-                <div class="flex items-center justify-end gap-2">
-                  <span>{format_currency(balance.final_balance)}</span>
-                  <%!-- LiveView dispatches only the innermost phx-click binding, so this button
-                        never triggers the row's "open_statement" navigation. --%>
-                  <button
-                    type="button"
-                    phx-click="open_adjust"
-                    phx-value-account_id={balance.account_id}
-                    phx-value-year={balance.year}
-                    phx-value-month={balance.month}
-                    class="btn btn-ghost btn-xs px-1"
-                    title="Ajustar saldo desta conta"
-                  >
-                    <.icon name="hero-pencil" class="size-3.5" />
-                  </button>
-                </div>
-              </td>
-              <td class="text-right opacity-30 group-hover:opacity-100">
-                <.icon name="hero-chevron-right" class="size-4" />
-              </td>
-            </tr>
+            <%= for entry <- @entries do %>
+              <%= case entry do %>
+                <% {:single, balance} -> %>
+                  <.balance_row balance={balance} />
+                <% {:group, group} -> %>
+                  <.group_row group={group} />
+                  <.balance_row :for={balance <- group.members} balance={balance} indent />
+              <% end %>
+            <% end %>
           </tbody>
           <tfoot class="bg-primary/5 border-t-2 border-base-300 font-black">
             <tr id={"balances-totals-#{@group}"}>
@@ -318,6 +266,103 @@ defmodule CashLensWeb.BalanceLive.Index do
     </div>
     """
   end
+
+  attr :balance, :map, required: true
+  attr :indent, :boolean, default: false
+
+  defp balance_row(assigns) do
+    ~H"""
+    <tr
+      id={"balances-#{@balance.id}"}
+      phx-click="open_statement"
+      phx-value-account_id={@balance.account_id}
+      phx-value-year={@balance.year}
+      phx-value-month={@balance.month}
+      class="hover group border-b border-base-200 cursor-pointer"
+    >
+      <td>
+        <div class={["flex items-center gap-3", @indent && "pl-6"]}>
+          <div class="avatar placeholder text-[10px]">
+            <div class="w-8 rounded-full bg-base-300">
+              <%= if @balance.account && @balance.account.icon && @balance.account.icon != "" do %>
+                <img src={@balance.account.icon} />
+              <% else %>
+                <div class="flex items-center justify-center h-full w-full bg-primary text-primary-content font-bold uppercase">
+                  {account_initials(@balance.account)}
+                </div>
+              <% end %>
+            </div>
+          </div>
+          <span class="font-bold truncate max-w-[120px]">
+            {if @balance.account, do: @balance.account.name, else: "Conta excluída"}
+          </span>
+        </div>
+      </td>
+      <td class="font-semibold opacity-70">
+        {month_abbreviation(@balance.month)} / {@balance.year}
+      </td>
+      <td class="text-right opacity-70">{format_currency(@balance.initial_balance)}</td>
+      <td class="text-right text-success font-medium">{format_currency(@balance.income)}</td>
+      <td class="text-right text-error font-medium">-{format_currency(@balance.expenses)}</td>
+      <td class="text-right text-info/80">
+        {format_transfer(@balance.transfers_in)}
+      </td>
+      <td class="text-right text-warning/80">
+        {format_transfer(@balance.transfers_out)}
+      </td>
+      <td class="text-right font-black bg-base-200/30">
+        <div class="flex items-center justify-end gap-2">
+          <span>{format_currency(@balance.final_balance)}</span>
+          <%!-- LiveView dispatches only the innermost phx-click binding, so this button
+                        never triggers the row's "open_statement" navigation. --%>
+          <button
+            type="button"
+            phx-click="open_adjust"
+            phx-value-account_id={@balance.account_id}
+            phx-value-year={@balance.year}
+            phx-value-month={@balance.month}
+            class="btn btn-ghost btn-xs px-1"
+            title="Ajustar saldo desta conta"
+          >
+            <.icon name="hero-pencil" class="size-3.5" />
+          </button>
+        </div>
+      </td>
+      <td class="text-right opacity-30 group-hover:opacity-100">
+        <.icon name="hero-chevron-right" class="size-4" />
+      </td>
+    </tr>
+    """
+  end
+
+  attr :group, :map, required: true
+
+  # The group's line: each column summed as it stands (internal transfers
+  # included), no adjust button -- a group is not an account.
+  defp group_row(assigns) do
+    assigns = assign(assigns, :sums, group_sums(assigns.group.members))
+
+    ~H"""
+    <tr
+      id={"balances-group-#{@group.main.account_id}-#{@group.main.year}-#{@group.main.month}"}
+      class="border-b border-base-200 bg-base-200/40"
+    >
+      <td class="font-black truncate">{@group.name}</td>
+      <td class="font-semibold opacity-70">
+        {month_abbreviation(@group.main.month)} / {@group.main.year}
+      </td>
+      <td class="text-right opacity-70">{format_currency(@sums.initial_balance)}</td>
+      <td class="text-right text-success font-medium">{format_currency(@sums.income)}</td>
+      <td class="text-right text-error font-medium">-{format_currency(@sums.expenses)}</td>
+      <td class="text-right text-info/80">{format_transfer(@sums.transfers_in)}</td>
+      <td class="text-right text-warning/80">{format_transfer(@sums.transfers_out)}</td>
+      <td class="text-right font-black bg-base-200/30">{format_currency(@sums.final_balance)}</td>
+      <td></td>
+    </tr>
+    """
+  end
+
+  defp group_sums(balances), do: calculate_totals(balances)
 
   @impl true
   def mount(_params, _session, socket) do
@@ -515,10 +560,18 @@ defmodule CashLensWeb.BalanceLive.Index do
     socket
     |> assign(:cash_balances, cash_balances)
     |> assign(:card_balances, card_balances)
+    |> assign(:cash_entries, group_entries(cash_balances))
+    |> assign(:card_entries, Enum.map(card_balances, &{:single, &1}))
     |> assign(:totals, %{
       cash: calculate_totals(cash_balances),
       cards: calculate_totals(card_balances)
     })
+  end
+
+  # Rows only; the totals below keep summing the flat list, so a group is never
+  # counted twice. Month by month: a group exists per period.
+  defp group_entries(balances) do
+    Accounts.group_rows(balances, & &1.account, &{&1.year, &1.month})
   end
 
   # A balance whose account was deleted is listed with the cash accounts: there

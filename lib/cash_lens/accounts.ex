@@ -289,4 +289,83 @@ defmodule CashLens.Accounts do
   def change_account(%Account{} = account, attrs \\ %{}) do
     Account.changeset(account, attrs)
   end
+
+  @doc """
+  The accounts `account` may be linked to: the user's own non-card accounts that
+  are not themselves linked, other than `account`. A main account that already
+  has members cannot be linked, so it has no candidates.
+  """
+  def link_candidates(%User{} = user, %Account{} = account) do
+    if account.is_credit_card or Account.has_members?(account.id, user.id) do
+      []
+    else
+      from(a in Account,
+        where:
+          a.is_credit_card == false and is_nil(a.linked_to_account_id) and
+            a.id != ^(account.id || Ecto.UUID.generate())
+      )
+      |> Ownership.scope(user)
+      |> in_display_order()
+      |> Repo.all()
+    end
+  end
+
+  @doc """
+  Arranges `items` (anything carrying an account) into display entries, keeping
+  the order of the first appearance of each entry.
+
+  Returns `{:single, item}` or `{:group, %{name: name, main: item, members:
+  items}}`. A group needs the main account and at least one linked account among
+  `items` (and, when `period_fun` is given, in the same period); otherwise the
+  items stay singles. The name is the main account's `group_name` when filled,
+  else the main account's name; the main comes first among the members.
+  """
+  def group_rows(items, account_fun, period_fun \\ fn _ -> nil end) do
+    key = fn item ->
+      account = account_fun.(item)
+      {account && (account.linked_to_account_id || account.id), period_fun.(item)}
+    end
+
+    buckets = Enum.group_by(items, key)
+
+    {entries, _seen} =
+      Enum.reduce(items, {[], MapSet.new()}, fn item, {acc, seen} ->
+        k = key.(item)
+
+        case group_for(Map.fetch!(buckets, k), k, account_fun) do
+          nil ->
+            {[{:single, item} | acc], seen}
+
+          group ->
+            if MapSet.member?(seen, k),
+              do: {acc, seen},
+              else: {[{:group, group} | acc], MapSet.put(seen, k)}
+        end
+      end)
+
+    Enum.reverse(entries)
+  end
+
+  defp group_for([_, _ | _] = bucket, {main_id, _}, account_fun) when not is_nil(main_id) do
+    case Enum.find(bucket, &(account_id(account_fun.(&1)) == main_id)) do
+      nil ->
+        nil
+
+      main ->
+        %{
+          name: group_name(account_fun.(main)),
+          main: main,
+          members: [main | List.delete(bucket, main)]
+        }
+    end
+  end
+
+  defp group_for(_bucket, _key, _account_fun), do: nil
+
+  defp account_id(nil), do: nil
+  defp account_id(account), do: account.id
+
+  defp group_name(%Account{group_name: name, name: fallback}) do
+    if is_binary(name) and String.trim(name) != "", do: String.trim(name), else: fallback
+  end
 end

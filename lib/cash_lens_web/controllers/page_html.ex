@@ -12,6 +12,60 @@ defmodule CashLensWeb.PageHTML do
 
   @due_soon_days 7
 
+  attr :account, :map, required: true
+
+  # One account in "Minhas Contas": a plain row, or a member under a group row.
+  defp account_row(assigns) do
+    ~H"""
+    <.link
+      id={"account-row-#{@account.id}"}
+      navigate={~p"/transactions?account_id=#{@account.id}&return_to=dashboard"}
+      class="flex items-center justify-between p-3.5 rounded-xl bg-slate-50/70 border border-slate-200 hover:bg-slate-100 transition gap-3"
+    >
+      <div class="flex items-center gap-3 min-w-0">
+        <div class="w-10 h-10 rounded-xl overflow-hidden flex-shrink-0 shadow-sm">
+          <img
+            :if={@account.icon && @account.icon != ""}
+            src={@account.icon}
+            alt={@account.name}
+            class="w-full h-full object-cover"
+          />
+          <div
+            :if={!(@account.icon && @account.icon != "")}
+            class={[
+              "flex items-center justify-center h-full w-full font-bold text-white text-sm",
+              if(@account.color, do: "bg-[#{@account.color}]", else: "bg-blue-600")
+            ]}
+          >
+            {String.slice(@account.bank || @account.name, 0..1)}
+          </div>
+        </div>
+        <div class="min-w-0">
+          <p class="font-bold text-sm text-slate-900 truncate">
+            {@account.name}
+            <%!--
+              Marked, not moved or subtracted: an investment's balance is
+              part of every total on this screen, exactly as before. The
+              tag only says which money is not sitting in a current
+              account.
+            --%>
+            <span
+              :if={@account.is_investment}
+              class="align-middle text-[9px] font-black uppercase tracking-wide bg-slate-200 text-slate-600 rounded px-1.5 py-0.5"
+            >
+              investimento
+            </span>
+          </p>
+          <p class="text-xs text-slate-500 truncate">{@account.bank}</p>
+        </div>
+      </div>
+      <p class="font-extrabold text-sm text-slate-900 whitespace-nowrap text-right">
+        {format_currency(@account.display_balance)}
+      </p>
+    </.link>
+    """
+  end
+
   @doc """
   How a statement's due date reads against today: overdue, due soon, or ahead.
 
