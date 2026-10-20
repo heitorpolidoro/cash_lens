@@ -1,0 +1,116 @@
+# Behavior registry
+
+What Cash Lens does today, one short line per observable behavior, each with a `lib/` or `test/` reference. Read it with `node scripts/behavior.js area [name]`.
+
+## Accounts
+- Accounts are listed as cards, and create/edit open as a modal over the list. (`lib/cash_lens_web/live/account_live/index.ex`)
+- An account has an `is_credit_card` flag; "cash accounts only" queries exclude credit-card accounts. (`lib/cash_lens/accounts/scopes.ex`)
+- Accounts can be linked to each other (for example a card to the account that pays it). (`test/cash_lens/account_links_test.exs`)
+- An account detail page shows one account at `/accounts/:id`. (`lib/cash_lens_web/live/account_live/show.ex`)
+- Another user's account is never read or changed. (`test/cash_lens/accounts_tenancy_test.exs`)
+
+## Transactions
+- The statement is a filterable, infinite-scroll list; new, detail and edit open as modals over it. (`lib/cash_lens_web/live/transaction_live/index.ex`)
+- A manual transaction is created from a signed amount input. (`lib/cash_lens/transactions/amount_input.ex`)
+- Changing a transaction's category inline saves immediately. (`lib/cash_lens_web/live/transaction_live/quick_category_component.ex`)
+- An uncategorized transaction gets a category suggestion from how identical descriptions were categorized before. (`lib/cash_lens/transactions/category_suggester.ex`)
+- Auto-categorization rules classify transactions by their description. (`lib/cash_lens/transactions/auto_categorizer.ex`)
+- Bulk ignore patterns exclude matching transactions from the data. (`lib/cash_lens/transactions/bulk_ignore_pattern.ex`)
+- Summaries of income and expenses leave transfers out. (`test/cash_lens/transactions_test.exs`)
+- An imported row with the same account, date and amount as a stored transaction is parked as pending for the user to decide. (`lib/cash_lens/transactions/pending_import_row.ex`)
+- Another user's transaction is never read or changed; writes return `{:error, :not_found}`. (`test/cash_lens/transactions_tenancy_test.exs`)
+- The dashboard page lists a limited number of recent transactions within a query budget. (`test/cash_lens_web/controllers/dashboard_query_budget_test.exs`)
+
+## Categories
+- Categories form a tree and are managed from a list with create/edit modals. (`lib/cash_lens_web/live/category_live/index.ex`)
+- A category detail page is served at `/categories/:id`. (`lib/cash_lens_web/live/category_live/show.ex`)
+- Categories are looked up by slug, for example `transfer` and `rendimento`. (`lib/cash_lens/categories.ex`)
+- Another user's category is never read or changed. (`test/cash_lens/categories_tenancy_test.exs`)
+
+## Imports and parsers
+- Statement format is detected from the file content, which also yields the parser and the owning account. (`lib/cash_lens/parsers/format_detector.ex`)
+- The ingestor dispatches a file to the CSV, OFX, PDF, Mercado Pago PDF or Ourocard TXT parser. (`lib/cash_lens/parsers/ingestor.ex`)
+- A `.account` marker file declares which account a folder belongs to. (`lib/cash_lens/parsers/account_file.ex`)
+- A directory import routes each folder to the account in its `.account` file. (`lib/cash_lens/parsers/directory_importer.ex`)
+- Files already ingested are remembered so they are not imported twice. (`lib/cash_lens/imports.ex`)
+- Every executed import writes a history row, even when it imports zero transactions. (`lib/cash_lens/imports/import_run.ex`)
+- The import screen uploads files and reviews pending duplicate rows. (`lib/cash_lens_web/live/import_live/index.ex`)
+- The `mix cash_lens.import` task imports from the command line. (`test/mix/tasks/cash_lens_import_test.exs`)
+- Imports are stored per user. (`test/cash_lens/parsers/import_per_user_test.exs`)
+
+## Credit-card statements
+- A statement (fatura) is created for an account and cycle, or the existing one for that cycle is updated. (`lib/cash_lens/credit_cards.ex`)
+- On import, a statement is auto-linked to its exact-amount payment. (`lib/cash_lens/credit_cards/matcher.ex`)
+- A statement can be absorbed by another statement, by hand or automatically, and the absorption can be undone. (`lib/cash_lens/credit_cards.ex`)
+- The statements screen lists statements per card with their lifecycle. (`lib/cash_lens_web/live/credit_card_statement_live/index.ex`)
+- `/credit_card_links` redirects to the statements screen. (`lib/cash_lens_web/controllers/redirect_controller.ex`)
+- `mix cash_lens.backfill_statements` creates statements from already-imported files. (`lib/mix/tasks/cash_lens.backfill_statements.ex`)
+- Another user's statement is never read or changed. (`test/cash_lens/credit_cards_tenancy_test.exs`)
+
+## Installments
+- Installment markers such as "PARC X/Y" are detected in transaction descriptions. (`lib/cash_lens/transactions/installment_detector.ex`)
+- An installment group tracks a multi-month commitment with its calculated progress and final date. (`lib/cash_lens/installments.ex`)
+- Unlinked transactions matching a group's description pattern are associated with the group. (`test/cash_lens/installments_apply_test.exs`)
+- The installments screen shows commitments and the monthly burden projection. (`lib/cash_lens_web/live/installment_live/index.ex`)
+- Another user's installment group is never read or changed. (`test/cash_lens/installments_tenancy_test.exs`)
+
+## Transfers
+- Transactions in the `transfer` category with opposite amounts on different accounts are matched into a pair by a shared transfer key. (`lib/cash_lens/transactions/transfer_matcher.ex`)
+- A transfer rule creates the mirrored transaction in its destination account. (`lib/cash_lens/transactions/transfer_rule_applier.ex`)
+- Transfer pairs can be linked and unlinked by hand from a transaction. (`lib/cash_lens_web/live/transaction_live/transfer_link_component.ex`)
+- The transfers screen lists suggested, unmatched and linked pairs. (`lib/cash_lens_web/live/transfer_live/index.ex`)
+- `/admin/transfer_rules` redirects to the transfer-rules tab of the Automation Center. (`lib/cash_lens_web/controllers/redirect_controller.ex`)
+
+## Reimbursements
+- Reimbursement pairs are suggested for expenses and credits of the same absolute amount within 15 days. (`lib/cash_lens/transactions.ex`)
+- An expense and a credit, or a group of them, can be linked under one reimbursement key. (`lib/cash_lens_web/live/transaction_live/reimbursement_link_component.ex`)
+- A rejected pair is stored so it is not suggested again. (`lib/cash_lens/transactions/rejected_reimbursement_pair.ex`)
+- The reimbursements screen lists pending, suggested and linked reimbursements. (`lib/cash_lens_web/live/reimbursement_live/index.ex`)
+
+## Recurring items and forecast
+- Recurring items (registered monthly accounts) are derived from transaction history and can be created by hand. (`lib/cash_lens/forecast.ex`)
+- Recurring items are re-synced in the background after imports. (`lib/cash_lens/workers/sync_recurring_worker.ex`)
+- The recurring items screen lists items with create/edit modals. (`lib/cash_lens_web/live/recurring_item_live/index.ex`)
+- The forecast projects non-credit-card cash flow forward from today, with a daily balance curve. (`lib/cash_lens/forecast.ex`)
+- The forecast screen shows the projection, upcoming bills and the lowest balance point. (`lib/cash_lens_web/live/forecast_live/index.ex`)
+- A flash message tells the user when a recurring sync has run. (`lib/cash_lens_web/live/hooks/recurring_sync_flash.ex`)
+- Another user's recurring items are never read or changed. (`test/cash_lens/forecast_tenancy_test.exs`)
+
+## Balances and accounting
+- A balance row is kept per account and month, each chained from the previous month. (`lib/cash_lens/accounting.ex`)
+- All of an account's balances can be rebuilt from scratch. (`lib/cash_lens/accounting.ex`)
+- Balance recalculation runs as a background job for one user. (`lib/cash_lens/workers/recalculate_balance_worker.ex`)
+- A balance gap against the bank is booked as `rendimento` income or as a `correcao` of the opening balance. (`lib/cash_lens/accounting/balance_adjuster.ex`)
+- The balances screen lists the balance history. (`lib/cash_lens_web/live/balance_live/index.ex`)
+- The month screen at `/months/:year/:month` shows one month's panel. (`lib/cash_lens_web/live/month_live/show.ex`)
+
+## Automation Center
+- The Automation Center at `/automation` has a transfers tab (default) and an exclusions tab, chosen by the `tab` query param. (`lib/cash_lens_web/live/automation_live/index.ex`)
+- `/admin/exclusion_rules` and `/admin/transfer_rules` redirect to their tab of the Automation Center. (`lib/cash_lens_web/controllers/redirect_controller.ex`)
+
+## Auth, users and ownership
+- A new user is created disabled and sees no data until the operator enables it. (`lib/cash_lens/users/user.ex`)
+- A visitor must be logged in and enabled to reach the app; the user is re-read on every request. (`lib/cash_lens_web/user_auth.ex`)
+- Logging out rotates the session nonce. (`lib/cash_lens_web/user_auth.ex`)
+- Registration, login, confirmation and password reset use single-use emailed tokens stored as SHA-256 hashes. (`lib/cash_lens/users/user_token.ex`)
+- A disabled user is sent to the pending page. (`lib/cash_lens_web/controllers/user_pending_controller.ex`)
+- The credential endpoints are rate limited per client IP, and login also per email, answering `429` with `retry-after`. (`lib/cash_lens_web/plugs/rate_limit.ex`)
+- Login attempts are recorded in an audit table. (`lib/cash_lens/audit.ex`)
+- Every domain table is owned by a user and queries are filtered through `Ownership.scope/2`. (`lib/cash_lens/ownership.ex`)
+- The runtime repo connects as an unprivileged role so PostgreSQL row-level security applies. (`lib/cash_lens/repo.ex`)
+- RLS isolates each user's rows. (`test/cash_lens/rls_test.exs`)
+- In local development, `CASH_LENS_DEV_LOGIN_AS` signs a visitor in as that user. (`lib/cash_lens_web/plugs/dev_login_as.ex`)
+
+## Settings and privacy
+- A user can download an export of all their rows as JSON. (`lib/cash_lens/privacy.ex`)
+- A user can delete their account and all their data. (`lib/cash_lens_web/controllers/user_account_controller.ex`)
+- Export leaves out password hash, session nonce and token values. (`lib/cash_lens/privacy.ex`)
+- A public privacy page is served at `/privacy`. (`lib/cash_lens_web/controllers/privacy_controller.ex`)
+- UI preferences, such as the last import folder, persist in a JSON file. (`lib/cash_lens/settings.ex`)
+- Responses carry a nonce-based Content-Security-Policy and other security headers. (`lib/cash_lens_web/plugs/security_headers.ex`)
+- The admin database browser lists tables and rows at `/admin/db`. (`lib/cash_lens_web/live/admin_database_live.ex`)
+
+## JSON API and health
+- `/api` serves accounts, categories, transactions (no create), balances (read-only) and installment groups (no create). (`lib/cash_lens_web/router.ex`)
+- API requests require an enabled signed-in user and are scoped to that user's data. (`test/cash_lens_web/controllers/api/transaction_controller_tenancy_test.exs`)
+- `/health` answers `200` when the database responds and `503` otherwise, with no login. (`lib/cash_lens_web/controllers/health_controller.ex`)
