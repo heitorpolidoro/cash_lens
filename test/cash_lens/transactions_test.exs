@@ -1016,7 +1016,7 @@ defmodule CashLens.TransactionsTest do
     defp cc_category2,
       do: category_fixture(%{name: "Cartão de Crédito", slug: "cartao-de-credito"})
 
-    test "get_month_category_breakdown/2 keeps a parent whose only children sit on card accounts" do
+    test "get_month_category_breakdown/3 opens a parent whose only children sit on card accounts" do
       cc = cc_category2()
       uber_cat = category_fixture(%{name: "Transporte", slug: "transporte"})
       checking = account_fixture(%{is_credit_card: false})
@@ -1044,10 +1044,10 @@ defmodule CashLens.TransactionsTest do
 
       breakdown = Transactions.get_month_category_breakdown(user(), 2026, 2)
 
-      # The bill payment is the only cash movement of the pair, so it is the one
-      # that must be reported; its card-side child is invisible on this screen.
-      assert Enum.any?(breakdown, &(&1.category_id == cc.id))
-      refute Enum.any?(breakdown, &(&1.category_id == uber_cat.id))
+      # The payment is replaced by its card child, fully explained: no residual.
+      refute Enum.any?(breakdown, &(&1.category_id == cc.id))
+      assert [row] = Enum.filter(breakdown, &(&1.category_id == uber_cat.id))
+      assert Decimal.equal?(row.total, Decimal.new("100.00"))
     end
 
     test "a Cartão de Crédito transaction with no children is reported as a cash expense" do
@@ -1097,6 +1097,138 @@ defmodule CashLens.TransactionsTest do
 
       refute "Cartão de Crédito" in category_names
       assert "Transporte" in category_names
+    end
+  end
+
+  describe "card bill opened into purchase categories (CL-69)" do
+    import CashLens.AccountsFixtures
+    import CashLens.CategoriesFixtures
+
+    setup do
+      checking = account_fixture(%{is_credit_card: false})
+      card = account_fixture(%{is_credit_card: true})
+      cc = category_fixture(%{name: "Cartão de Crédito", slug: "cartao-de-credito"})
+      food = category_fixture(%{name: "Alimentação", slug: "alimentacao"})
+      transport = category_fixture(%{name: "Transporte", slug: "transporte"})
+      %{checking: checking, card: card, cc: cc, food: food, transport: transport}
+    end
+
+    defp pay(ctx, amount, children, date \\ ~D[2026-02-10]) do
+      payment =
+        transaction_fixture(%{
+          account_id: ctx.checking.id,
+          category_id: ctx.cc.id,
+          amount: amount,
+          date: date
+        })
+
+      for {category, amount, child_date} <- children do
+        child =
+          transaction_fixture(%{
+            account_id: ctx.card.id,
+            category_id: category && category.id,
+            amount: amount,
+            date: child_date
+          })
+
+        {1, _} =
+          from(t in Transaction, where: t.id == ^child.id)
+          |> Repo.update_all(set: [parent_transaction_id: payment.id])
+      end
+
+      payment
+    end
+
+    defp rows, do: Transactions.get_month_category_breakdown(user(), 2026, 2)
+    defp row(rows, id), do: Enum.find(rows, &(&1.category_id == id))
+    defp dec(v), do: Decimal.new(v)
+
+    defp sum(rows),
+      do: Enum.reduce(rows, Decimal.new(0), &Decimal.add(&2, &1.total))
+
+    test "children join their root category beside cash spend; residual in the undetailed row",
+         ctx do
+      transaction_fixture(%{
+        account_id: ctx.checking.id,
+        category_id: ctx.food.id,
+        amount: "-40.00",
+        date: ~D[2026-02-05]
+      })
+
+      pay(ctx, "-1000.00", [
+        {ctx.food, "-600.00", ~D[2026-01-20]},
+        {ctx.transport, "-300.00", ~D[2026-01-25]},
+        {ctx.food, "50.00", ~D[2026-01-28]}
+      ])
+
+      result = rows()
+
+      # 40 cash + 600 - 50 refund; purchases from January count in February
+      assert Decimal.equal?(row(result, ctx.food.id).total, dec("590.00"))
+      assert Decimal.equal?(row(result, ctx.transport.id).total, dec("300.00"))
+      undetailed = row(result, ctx.cc.id)
+      assert undetailed.name == "Cartão de Crédito (não detalhado)"
+      # 1000 - (600 + 300 - 50)
+      assert Decimal.equal?(undetailed.total, dec("150.00"))
+      # total = 40 cash + 1000 payment
+      assert Decimal.equal?(sum(result), dec("1040.00"))
+      assert Transactions.get_month_category_breakdown(user(), 2026, 1) == []
+    end
+
+    test "a payment without a reconciled bill sits whole in the undetailed row", ctx do
+      pay(ctx, "-200.00", [])
+      assert [row] = rows()
+      assert row.name == "Cartão de Crédito (não detalhado)"
+      assert Decimal.equal?(row.total, dec("200.00"))
+    end
+
+    test "uncategorized children land in Uncategorized", ctx do
+      pay(ctx, "-100.00", [{nil, "-70.00", ~D[2026-02-01]}])
+      result = rows()
+      assert Decimal.equal?(row(result, nil).total, dec("70.00"))
+      assert Decimal.equal?(row(result, ctx.cc.id).total, dec("30.00"))
+    end
+
+    test "a reimbursement-keyed child stays in the residual", ctx do
+      pay(ctx, "-100.00", [{ctx.food, "-60.00", ~D[2026-02-01]}])
+      pay(ctx, "-50.00", [{ctx.transport, "-50.00", ~D[2026-02-02]}])
+
+      from(t in Transaction, where: t.category_id == ^ctx.transport.id)
+      |> Repo.update_all(set: [reimbursement_link_key: Ecto.UUID.generate()])
+
+      result = rows()
+      refute row(result, ctx.transport.id)
+      assert Decimal.equal?(row(result, ctx.food.id).total, dec("60.00"))
+      assert Decimal.equal?(row(result, ctx.cc.id).total, dec("90.00"))
+      assert Decimal.equal?(sum(result), dec("150.00"))
+    end
+
+    test "the total matches the pre-change total (payments only)", ctx do
+      pay(ctx, "-100.00", [{ctx.food, "-60.00", ~D[2026-02-01]}])
+      pay(ctx, "-80.00", [])
+      assert Decimal.equal?(sum(rows()), dec("180.00"))
+    end
+
+    test "a payment smaller than its children keeps a negative residual so the total holds",
+         ctx do
+      pay(ctx, "-100.00", [{ctx.food, "-130.00", ~D[2026-02-01]}])
+      pay(ctx, "-90.00", [], ~D[2026-02-11])
+      result = rows()
+      assert Decimal.equal?(row(result, ctx.food.id).total, dec("130.00"))
+      assert Decimal.equal?(row(result, ctx.cc.id).total, dec("60.00"))
+      assert Decimal.equal?(sum(result), dec("190.00"))
+    end
+
+    test "list_month_card_children/4 lists what the category row sums", ctx do
+      pay(ctx, "-100.00", [
+        {ctx.food, "-60.00", ~D[2026-01-01]},
+        {nil, "-10.00", ~D[2026-01-02]}
+      ])
+
+      assert [child] = Transactions.list_month_card_children(user(), 2026, 2, ctx.food.id)
+      assert Decimal.equal?(child.amount, dec("-60.00"))
+      assert [_] = Transactions.list_month_card_children(user(), 2026, 2, "nil")
+      assert [] = Transactions.list_month_card_children(user(), 2026, 1, ctx.food.id)
     end
   end
 

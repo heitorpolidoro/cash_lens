@@ -90,19 +90,28 @@ defmodule CashLensWeb.MonthLive.Show do
   defp load_row_transactions(user, single, row_key) do
     [type, category_id] = String.split(row_key, ":", parts: 2)
 
-    Transactions.list_all_transactions(user, %{
-      "category_id" => category_id,
-      "type" => type,
-      # The rows above count cash accounts only, so the drill-down must list the
-      # very transactions that produced the total it hangs under.
-      "cash_accounts_only" => true,
-      # The rows also drop both legs of every reimbursement pair, so the
-      # expansion must drop them too or it would not add up to its header.
-      "exclude_reimbursement_linked" => true,
-      "month" => to_string(single.month),
-      "year" => to_string(single.year),
-      "sort_order" => "asc"
-    })
+    cash =
+      Transactions.list_all_transactions(user, %{
+        "category_id" => category_id,
+        "type" => type,
+        # The rows above count cash accounts only, so the drill-down must list the
+        # very transactions that produced the total it hangs under.
+        "cash_accounts_only" => true,
+        # The rows also drop both legs of every reimbursement pair, so the
+        # expansion must drop them too or it would not add up to its header.
+        "exclude_reimbursement_linked" => true,
+        "month" => to_string(single.month),
+        "year" => to_string(single.year),
+        "sort_order" => "asc"
+      })
+
+    # Expense rows also hold the card purchases of the bills paid this month.
+    if type in ["debit", "expense"] do
+      card = Transactions.list_month_card_children(user, single.year, single.month, category_id)
+      Enum.sort_by(cash ++ card, & &1.date, Date)
+    else
+      cash
+    end
   end
 
   # Applies a move to one of the periods on screen, refusing the ones that would
@@ -242,9 +251,10 @@ defmodule CashLensWeb.MonthLive.Show do
   # This screen reports one transaction universe and one only: the month on a
   # cash basis, as the category breakdowns see it — accounts with
   # `is_credit_card == false`, minus transfers and opening balances. A card
-  # purchase is not a cash movement and never appears on its own; it reaches the
-  # month through the bill payment, which rolls up into a single
-  # "Cartão de Crédito" expense row.
+  # purchase is not a cash movement; it reaches the month through the bill
+  # payment, which is opened into the purchases' categories (dated by the
+  # payment). What the purchases do not explain stays in the
+  # "Cartão de Crédito (não detalhado)" expense row.
   #
   # So both `Receitas`/`Despesas` totals are summed straight from the rows of
   # `get_month_income_breakdown/2` and `get_month_category_breakdown/2` rather
@@ -377,8 +387,7 @@ defmodule CashLensWeb.MonthLive.Show do
             Demonstrativo de receitas e gastos por categoria
           </p>
           <p class="text-xs text-slate-500 mt-1 max-w-2xl">
-            Regime de caixa: apenas contas correntes. As compras no cartão não aparecem uma a uma —
-            elas entram pelo <strong class="font-semibold">pagamento da fatura</strong>.
+            Regime de caixa: apenas contas correntes. As compras no cartão entram no mês do <strong class="font-semibold">pagamento da fatura</strong>, abertas por categoria.
           </p>
         </div>
 

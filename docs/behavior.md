@@ -83,6 +83,7 @@ What Cash Lens does today, one short line per observable behavior, each with a `
 - A balance gap against the bank is booked as `rendimento` income or as a `correcao` of the opening balance. (`lib/cash_lens/accounting/balance_adjuster.ex`)
 - The balances screen lists the balance history. (`lib/cash_lens_web/live/balance_live/index.ex`)
 - The month screen at `/months/:year/:month` shows one month's panel. (`lib/cash_lens_web/live/month_live/show.ex`)
+- The month screen's Despesas show card-bill payments opened into their purchase categories (counted in the month of the payment), with the part the purchases do not explain in a "Cartão de Crédito (não detalhado)" row. (`lib/cash_lens/transactions.ex`)
 
 ## Automation Center
 - The Automation Center at `/automation` has a transfers tab (default) and an exclusions tab, chosen by the `tab` query param. (`lib/cash_lens_web/live/automation_live/index.ex`)

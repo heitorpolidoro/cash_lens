@@ -6,6 +6,7 @@ defmodule CashLensWeb.MonthLiveTest do
   import CashLens.AccountsFixtures
   import CashLens.CategoriesFixtures
   import CashLens.TransactionsFixtures
+  import Ecto.Query, only: [from: 2]
 
   setup do
     acc = account_fixture()
@@ -247,6 +248,43 @@ defmodule CashLensWeb.MonthLiveTest do
 
       assert html =~ "Compra mercado"
       refute html =~ "Mercado no cartao"
+    end
+
+    test "a category row lists cash and card purchases; the undetailed row lists the payments",
+         %{conn: conn, expense_cat: cat} do
+      %{cc: cc, payment: payment} = card_bill(cat, "-500.00", "-300.00", ~D[2026-03-20])
+
+      {:ok, live, html} = live(conn, ~p"/months/2026/3")
+
+      # Mercado = 120 cash + 300 card; undetailed = 500 - 300
+      assert html =~ "R$ 420,00"
+      assert html =~ "Cartão de Crédito (não detalhado)"
+      assert html =~ "R$ 200,00"
+
+      html = live |> element("tr[phx-value-category_id='debit:#{cat.id}']") |> render_click()
+      assert html =~ "Compra mercado"
+      assert html =~ "Mercado no cartao"
+
+      html = live |> element("tr[phx-value-category_id='debit:#{cc.id}']") |> render_click()
+      assert html =~ payment.description
+    end
+
+    test "comparison mode shows the opened rows of both months with deltas", %{
+      conn: conn,
+      expense_cat: cat
+    } do
+      # base (February): bill of 500 with 100 of Mercado; analysis (March): setup's 120
+      # cash plus a bill of 500 with 300 of Mercado.
+      card_bill(cat, "-500.00", "-100.00", ~D[2026-02-20])
+      card_bill(cat, "-500.00", "-300.00", ~D[2026-03-20], "Fatura marco")
+
+      {:ok, live, html} = live(conn, ~p"/months/2026/3?compare_year=2026&compare_month=2")
+
+      assert html =~ "Cartão de Crédito (não detalhado)"
+      assert has_element?(live, "#analysis-expense-row-#{cat.id}")
+      assert has_element?(live, "#base-expense-row-#{cat.id}")
+      # Mercado: base 100, analysis 420 → delta 320
+      assert html =~ "R$ 320,00"
     end
 
     test "an expanded category row omits the reimbursement-linked transactions", %{
@@ -662,6 +700,43 @@ defmodule CashLensWeb.MonthLiveTest do
       assert html =~ "Nenhuma receita registrada neste mês."
       assert html =~ "Nenhuma despesa registrada neste mês."
     end
+  end
+
+  # A bill payment on a cash account with one card purchase of `cat` linked to it.
+  defp card_bill(cat, payment_amount, child_amount, date, description \\ "Fatura") do
+    cc =
+      CashLens.Categories.get_category_by_slug(
+        CashLens.Repo.get!(CashLens.Users.User, CashLens.Repo.current_user_id()),
+        "cartao-de-credito"
+      ) ||
+        category_fixture(%{name: "Cartão de Crédito", slug: "cartao-de-credito"})
+
+    card = account_fixture(%{is_credit_card: true})
+    bank = account_fixture(%{is_credit_card: false})
+
+    payment =
+      transaction_fixture(%{
+        account_id: bank.id,
+        category_id: cc.id,
+        amount: payment_amount,
+        date: date,
+        description: description
+      })
+
+    child =
+      transaction_fixture(%{
+        account_id: card.id,
+        category_id: cat.id,
+        amount: child_amount,
+        date: Date.add(date, -40),
+        description: "Mercado no cartao"
+      })
+
+    {1, _} =
+      from(t in CashLens.Transactions.Transaction, where: t.id == ^child.id)
+      |> CashLens.Repo.update_all(set: [parent_transaction_id: payment.id])
+
+    %{cc: cc, payment: payment}
   end
 
   defp rendered_row_ids(live, prefix) do

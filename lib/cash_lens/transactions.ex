@@ -609,15 +609,19 @@ defmodule CashLens.Transactions do
   @doc """
   Returns spending broken down by top-level category for a given month/year.
 
-  Cash basis: only accounts with `is_credit_card == false` are considered, so a
-  card purchase is never counted on its own — it reaches the month through the
-  bill payment, which rolls up into a single "Cartão de Crédito" row. Transfers
-  and initial values stay excluded, and so does every transaction carrying a
-  `reimbursement_link_key` — both legs of a reimbursement pair cancel out, as
-  `get_historical_summary/2` already assumes.
+  Cash basis: the month of a card purchase is the month its bill was paid. A
+  bill payment that `CreditCards.link_payment/3` reconciled with card purchases
+  is replaced by those purchases, each added (signed, so refunds reduce) to its
+  root category beside the cash spend of the same category. What the purchases
+  do not explain (interest, previous balance, partial payment, children in the
+  transfer / opening value / card-payment subtrees) stays in the
+  "Cartão de Crédito (não detalhado)" row together with every payment that has
+  no reconciled bill. Transfers and initial values stay excluded, and so does
+  every transaction carrying a `reimbursement_link_key` — both legs of a
+  reimbursement pair cancel out, as `get_historical_summary/2` already assumes.
 
   Returns list of maps: %{name: str, category_id: binary, type: str, total: Decimal}
-  sorted by total descending.
+  sorted by total descending (Uncategorized first when present).
   """
   def get_month_category_breakdown(%User{} = user, year, month)
       when is_integer(year) and is_integer(month) do
@@ -625,6 +629,7 @@ defmodule CashLens.Transactions do
     last = Date.end_of_month(first)
     categories = owned_query(:category, user)
     excluded_ids = excluded_cash_summary_category_ids(user)
+    detailed_ids = detailed_payments_query(user, first, last) |> select([t], t.id)
 
     categorized =
       from(t in Ownership.scope(Transaction, user),
@@ -644,6 +649,8 @@ defmodule CashLens.Transactions do
         # neither leg is spending. Only a link key marks an actual pair: an
         # expense merely flagged as awaiting a reimbursement still counts.
         where: is_nil(t.reimbursement_link_key),
+        # Opened into their purchases by `merge_card_bill_rows/4`.
+        where: t.id not in subquery(detailed_ids),
         group_by: [
           fragment("COALESCE(?, ?, ?)", g.name, p.name, c.name),
           fragment("COALESCE(?, ?, ?)", g.id, p.id, c.id),
@@ -654,9 +661,7 @@ defmodule CashLens.Transactions do
           category_id: type(fragment("COALESCE(?, ?, ?)", g.id, p.id, c.id), :binary_id),
           type: fragment("COALESCE(?, ?, ?)", g.type, p.type, c.type),
           total: sum(t.amount)
-        },
-        having: sum(t.amount) < 0,
-        order_by: [asc: sum(t.amount)]
+        }
       )
       |> Scopes.cash_accounts_only(user)
       |> exclude_transactions_with_cash_children(user)
@@ -674,14 +679,172 @@ defmodule CashLens.Transactions do
       |> Scopes.cash_accounts_only(user)
       |> Repo.one()
 
-    if is_nil(uncategorized_total) or Decimal.eq?(uncategorized_total, Decimal.new("0")) do
-      categorized
-    else
-      [
-        %{name: "Uncategorized", category_id: nil, type: nil, total: uncategorized_total}
-        | categorized
-      ]
+    uncategorized_rows =
+      if is_nil(uncategorized_total),
+        do: [],
+        else: [%{name: "Uncategorized", category_id: nil, type: nil, total: uncategorized_total}]
+
+    (uncategorized_rows ++ categorized)
+    |> merge_card_bill_rows(user, first, last)
+    |> Enum.filter(&Decimal.gt?(&1.total, 0))
+    |> Enum.sort_by(& &1.total, {:desc, Decimal})
+    |> then(fn rows ->
+      {uncategorized, others} = Enum.split_with(rows, &is_nil(&1.category_id))
+      uncategorized ++ others
+    end)
+  end
+
+  @card_undetailed_name "Cartão de Crédito (não detalhado)"
+
+  # Opens the detailed bill payments of the month (already left out of `rows`):
+  # their distributed children join their root category and whatever they do not
+  # explain lands in the undetailed row, which also takes the rename for
+  # payments without a reconciled bill.
+  defp merge_card_bill_rows(rows, user, first, last) do
+    card_category = Categories.get_category_by_slug(user, "cartao-de-credito")
+    card_id = card_category && card_category.id
+
+    rows =
+      Enum.map(rows, fn
+        %{category_id: id} = row when not is_nil(id) and id == card_id ->
+          %{row | name: @card_undetailed_name}
+
+        row ->
+          row
+      end)
+
+    case list_detailed_payments(user, first, last) do
+      [] ->
+        rows
+
+      payments ->
+        children = detailed_children_rows(user, first, last)
+        spent = Enum.reduce(children, Decimal.new(0), &Decimal.sub(&2, &1.total))
+
+        payments_total =
+          Enum.reduce(payments, Decimal.new(0), &Decimal.add(&2, Decimal.abs(&1.amount)))
+
+        rows
+        |> add_to_rows(Enum.map(children, &%{&1 | total: Decimal.negate(&1.total)}))
+        |> add_to_rows([
+          %{
+            name: @card_undetailed_name,
+            category_id: card_id,
+            type: card_category.type,
+            total: Decimal.sub(payments_total, spent)
+          }
+        ])
     end
+  end
+
+  defp add_to_rows(rows, additions) do
+    Enum.reduce(additions, rows, fn add, acc ->
+      case Enum.split_with(acc, &(&1.category_id == add.category_id)) do
+        {[existing], rest} ->
+          [%{existing | total: Decimal.add(existing.total, add.total)} | rest]
+
+        {[], rest} ->
+          [%{add | name: add.name || "Uncategorized"} | rest]
+      end
+    end)
+  end
+
+  # Negative cash-account payments of the month, in the `cartao-de-credito`
+  # subtree, that own at least one child on a credit-card account. A payment
+  # already hidden by the cash-children rule stays hidden (and keeps its card
+  # children out), so the totals never move.
+  defp detailed_payments_query(user, first, last) do
+    card_ids = category_ids_with_children(user, ["cartao-de-credito"])
+    accounts = owned_query(:account, user)
+
+    card_parent_ids =
+      from(c in Ownership.scope(Transaction, user),
+        join: a in ^accounts,
+        on: a.id == c.account_id,
+        where: a.is_credit_card == true and not is_nil(c.parent_transaction_id),
+        select: c.parent_transaction_id
+      )
+
+    from(t in Ownership.scope(Transaction, user),
+      where: t.date >= ^first and t.date <= ^last,
+      where: t.amount < 0,
+      where: is_nil(t.reimbursement_link_key),
+      where: t.category_id in ^card_ids,
+      where: t.id in subquery(card_parent_ids)
+    )
+    |> Scopes.cash_accounts_only(user)
+    |> exclude_transactions_with_cash_children(user)
+  end
+
+  defp list_detailed_payments(user, first, last) do
+    # The query is already owner-scoped; scoping again keeps the guard explicit.
+    user
+    |> detailed_payments_query(first, last)
+    |> Ownership.scope(user)
+    |> Repo.all()
+  end
+
+  # Card-account children of the detailed payments that are spending
+  # candidates: not reimbursement-linked and not in the transfer, opening-value
+  # or card-payment subtrees (e.g. the mirror credit of the payment).
+  # `base` is the caller's user-scoped Transaction query.
+  defp detailed_children_query(base, user, first, last) do
+    payment_ids = detailed_payments_query(user, first, last) |> select([t], t.id)
+    accounts = owned_query(:account, user)
+    excluded_ids = excluded_report_category_ids(user)
+
+    base
+    |> join(:inner, [c], a in ^accounts, on: a.id == c.account_id)
+    |> where([c, a], a.is_credit_card == true)
+    |> where([c], c.parent_transaction_id in subquery(payment_ids))
+    |> where([c], is_nil(c.reimbursement_link_key))
+    |> where([c], is_nil(c.category_id) or c.category_id not in ^excluded_ids)
+  end
+
+  # Children summed per root category (signed: negative = spending).
+  defp detailed_children_rows(user, first, last) do
+    categories = owned_query(:category, user)
+
+    Ownership.scope(Transaction, user)
+    |> detailed_children_query(user, first, last)
+    |> join(:left, [c], cat in ^categories, on: cat.id == c.category_id)
+    |> join(:left, [_c, _a, cat], p in ^categories, on: p.id == cat.parent_id)
+    |> join(:left, [_c, _a, _cat, p], g in ^categories, on: g.id == p.parent_id)
+    |> then(fn q ->
+      from([c, _a, cat, p, g] in q,
+        group_by: [
+          fragment("COALESCE(?, ?, ?)", g.name, p.name, cat.name),
+          fragment("COALESCE(?, ?, ?)", g.id, p.id, cat.id),
+          fragment("COALESCE(?, ?, ?)", g.type, p.type, cat.type)
+        ],
+        select: %{
+          name: fragment("COALESCE(?, ?, ?)", g.name, p.name, cat.name),
+          category_id: type(fragment("COALESCE(?, ?, ?)", g.id, p.id, cat.id), :binary_id),
+          type: fragment("COALESCE(?, ?, ?)", g.type, p.type, cat.type),
+          total: sum(c.amount)
+        }
+      )
+    end)
+    |> Repo.all()
+  end
+
+  @doc """
+  Lists the card purchases `get_month_category_breakdown/3` distributes into the
+  root category `category_id` (`"nil"` for uncategorized) for `year`/`month`,
+  i.e. the children of the bill payments made that month. Same predicate as the
+  breakdown, so the listed rows add up to the row.
+  """
+  def list_month_card_children(%User{} = user, year, month, category_id)
+      when is_integer(year) and is_integer(month) do
+    first = Date.new!(year, month, 1)
+    last = Date.end_of_month(first)
+
+    Ownership.scope(Transaction, user)
+    |> detailed_children_query(user, first, last)
+    |> filter_by_category(user, category_id)
+    |> join_associations(user)
+    |> order_by_date(:asc)
+    |> Repo.all()
   end
 
   @doc """
