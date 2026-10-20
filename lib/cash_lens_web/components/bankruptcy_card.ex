@@ -30,7 +30,9 @@ defmodule CashLensWeb.BankruptcyCard do
       # crossing is the worst news and the trough is just a point past it.
       trough: projection.zero_date == nil && CashLens.Forecast.trough(projection, horizon_days),
       volatility: CashLens.Forecast.monthly_volatility(user),
-      final_balance: CashLens.Forecast.final_balance(projection)
+      final_balance: CashLens.Forecast.final_balance(projection),
+      shortfall: CashLens.Forecast.shortfall_until_salary(projection),
+      salary_marked?: Enum.any?(projection.occurrences, & &1.item.is_salary)
     }
   end
 
@@ -61,6 +63,8 @@ defmodule CashLensWeb.BankruptcyCard do
   attr :volatility, :any, required: true
   attr :final_balance, :any, required: true
   attr :navigate, :string, default: nil
+  attr :shortfall, :any, default: nil
+  attr :salary_marked?, :boolean, default: true
 
   @doc """
   Renders the card. With `navigate`, the whole card is the link to the screen
@@ -114,6 +118,20 @@ defmodule CashLensWeb.BankruptcyCard do
         if(@bankruptcy.severity == :critical, do: "opacity-90", else: "opacity-60")
       ]}>
         {caption(@bankruptcy, @trough)}
+      </span>
+      <span
+        :if={@bankruptcy.date && @shortfall}
+        data-role="salary-shortfall"
+        class="text-[11px] font-bold mt-1 block"
+      >
+        {shortfall_text(@shortfall)}
+      </span>
+      <span
+        :if={@bankruptcy.date && is_nil(@shortfall) && !@salary_marked?}
+        data-role="salary-hint"
+        class="text-[11px] font-medium opacity-80 mt-1 block"
+      >
+        Marque o salário principal para ver quanto falta
       </span>
       <span
         :if={fragile?(@trough, @volatility)}
@@ -170,6 +188,16 @@ defmodule CashLensWeb.BankruptcyCard do
   defp badge_label(%{severity: :distant}, _fragile), do: "Atenção"
   defp badge_label(%{severity: :near}, _fragile), do: "Em risco"
   defp badge_label(%{severity: :critical}, _fragile), do: "Crítico"
+
+  # Exactly zero is still bankruptcy in this app, but "R$ 0,00 missing" would
+  # read as nothing to do, so that case gets its own wording.
+  defp shortfall_text(%{amount: amount, salary_date: salary_date}) do
+    day = Calendar.strftime(salary_date, "%d/%m")
+
+    if Decimal.positive?(amount),
+      do: "Faltam #{format_currency(amount)} para chegar ao salário de #{day}",
+      else: "Saldo chega a zero antes do salário de #{day}"
+  end
 
   # The headline figure is the trough's amount, so the caption carries its date:
   # together they say how little is left on the worst day and when that day is.

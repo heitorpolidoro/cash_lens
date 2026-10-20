@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8"><title>CL-67 mock</title>
+<script src="https://cdn.tailwindcss.com"></script></head>
+<body class="bg-slate-100 p-6 space-y-4 max-w-sm">
+<div class="flex gap-2">
+  <button class="px-2 py-1 bg-white rounded border text-sm" onclick="show('amount')">Valor</button>
+  <button class="px-2 py-1 bg-white rounded border text-sm" onclick="show('zero')">Zero exato</button>
+  <button class="px-2 py-1 bg-white rounded border text-sm" onclick="show('hint')">Sem salário</button>
+</div>
+<div id="card" class="rounded-2xl p-5 border shadow-sm bg-red-600 border-red-600 text-white">
+  <div class="flex justify-between"><span class="text-[11px] font-black uppercase opacity-80">Projeção de Falência</span>
+  <span class="text-[10px] font-black bg-slate-800 px-2 rounded">Crítico</span></div>
+  <div class="text-2xl font-black mt-1">28/10/2026</div>
+  <span class="text-[11px] font-medium mt-1 block opacity-90">Saldo zera em 8 dias</span>
+  <span id="extra" class="text-[11px] font-bold mt-1 block"></span>
+</div>
+<script>
+const t = {
+  amount: 'Faltam R$ 1.234,56 para chegar ao salário de 05/11',
+  zero: 'Saldo chega a zero antes do salário de 05/11',
+  hint: 'Marque o salário principal para ver quanto falta'
+};
+function show(k){ document.getElementById('extra').textContent = t[k]; }
+show('amount');
+</script></body></html>

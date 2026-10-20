@@ -919,6 +919,43 @@ defmodule CashLens.Forecast do
     end
   end
 
+  @doc """
+  How much money is missing to get from today to the salary that follows the
+  bankruptcy date without the balance dropping below zero.
+
+  Returns `%{amount:, salary_date:, low_date:}`, where `amount` is the
+  non-negative opposite of the lowest daily balance from today through the day
+  before that salary (earliest day wins a tie, as in `trough/2`), or `nil` when
+  there is no `zero_date` or no real salary occurrence after it in the horizon.
+  Unlike `next_income_date/1` it never falls back to today + 30: an invented
+  date would produce an invented amount.
+  """
+  def shortfall_until_salary(%{zero_date: nil}), do: nil
+
+  def shortfall_until_salary(%{zero_date: zero_date, occurrences: occurrences} = projection) do
+    today = Date.utc_today()
+
+    salary =
+      Enum.find(occurrences, fn occ ->
+        occ.item.is_salary and Date.compare(occ.date, zero_date) == :gt and
+          Date.compare(occ.date, today) == :gt
+      end)
+
+    case salary do
+      nil ->
+        nil
+
+      %{date: salary_date} ->
+        low = trough(projection, Date.diff(salary_date, today) - 1)
+
+        %{
+          amount: low.balance |> Decimal.negate() |> Decimal.max(0),
+          salary_date: salary_date,
+          low_date: low.date
+        }
+    end
+  end
+
   defp current_balance(user, accounts, opts) do
     latest_balances =
       Keyword.get_lazy(opts, :latest_balances, fn ->

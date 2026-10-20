@@ -77,6 +77,94 @@ defmodule CashLensWeb.BankruptcyCardTest do
     end
   end
 
+  describe "the salary shortfall line" do
+    defp render_shortfall(zero_date, shortfall, salary_marked?) do
+      render_component(&BankruptcyCard.bankruptcy_card/1,
+        bankruptcy: BankruptcyCard.status(zero_date, @today),
+        trough: false,
+        volatility: nil,
+        final_balance: Decimal.new("5000.00"),
+        shortfall: shortfall,
+        salary_marked?: salary_marked?
+      )
+    end
+
+    test "shows the amount and the salary date" do
+      shortfall = %{
+        amount: Decimal.new("1234.56"),
+        salary_date: ~D[2026-11-05],
+        low_date: ~D[2026-11-03]
+      }
+
+      html = render_shortfall(Date.add(@today, 30), shortfall, true)
+      assert html =~ ~s(data-role="salary-shortfall")
+      assert html =~ "Faltam"
+      assert html =~ "1.234,56"
+      assert html =~ "para chegar ao salário de 05/11"
+      refute html =~ "salary-hint"
+    end
+
+    test "an exactly-zero worst balance never prints a zero amount" do
+      shortfall = %{amount: Decimal.new("0"), salary_date: ~D[2026-11-05], low_date: @today}
+      html = render_shortfall(Date.add(@today, 30), shortfall, true)
+      assert html =~ "Saldo chega a zero antes do salário de 05/11"
+      refute html =~ "Faltam"
+      refute html =~ "0,00"
+    end
+
+    test "hints at marking the salary when none is marked" do
+      html = render_shortfall(Date.add(@today, 30), nil, false)
+      assert html =~ ~s(data-role="salary-hint")
+      assert html =~ "Marque o salário principal para ver quanto falta"
+      refute html =~ "salary-shortfall"
+    end
+
+    test "adds nothing when a salary is marked but none follows the bankruptcy" do
+      html = render_shortfall(Date.add(@today, 30), nil, true)
+      refute html =~ "salary-hint"
+      refute html =~ "salary-shortfall"
+    end
+
+    test "leaves the card unchanged without a bankruptcy date" do
+      html = render_shortfall(nil, nil, false)
+      refute html =~ "salary-hint"
+      refute html =~ "salary-shortfall"
+    end
+
+    test "assigns_from derives the same shortfall assigns for both screens" do
+      today = Date.utc_today()
+
+      projection = %{
+        starting_balance: Decimal.new("100.00"),
+        zero_date: Date.add(today, 2),
+        occurrences: [
+          %{
+            date: Date.add(today, 2),
+            item: %{amount: Decimal.new("-150.00"), is_salary: false},
+            balance_after: Decimal.new("-50.00")
+          },
+          %{
+            date: Date.add(today, 5),
+            item: %{amount: Decimal.new("900.00"), is_salary: true},
+            balance_after: Decimal.new("850.00")
+          }
+        ]
+      }
+
+      user = %CashLens.Users.User{id: Ecto.UUID.generate()}
+
+      assigns = BankruptcyCard.assigns_from(user, projection, 365)
+      assert assigns.salary_marked?
+      assert Decimal.equal?(assigns.shortfall.amount, "50.00")
+      assert assigns.shortfall.salary_date == Date.add(today, 5)
+
+      without_salary = %{projection | occurrences: [hd(projection.occurrences)]}
+      none = BankruptcyCard.assigns_from(user, without_salary, 365)
+      refute none.salary_marked?
+      assert none.shortfall == nil
+    end
+  end
+
   describe "a fragile projection is not a safe one" do
     test "a thin trough paints the card amber although nothing crosses zero" do
       html =

@@ -347,6 +347,8 @@ defmodule CashLensWeb.ForecastLive.Index do
           trough={@trough}
           volatility={@volatility}
           final_balance={@final_balance}
+          shortfall={@shortfall}
+          salary_marked?={@salary_marked?}
         />
       </div>
 

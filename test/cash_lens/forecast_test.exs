@@ -926,6 +926,82 @@ defmodule CashLens.ForecastTest do
     end
   end
 
+  describe "shortfall_until_salary/1" do
+    defp occ(offset, balance, salary? \\ false) do
+      %{
+        date: Date.add(Date.utc_today(), offset),
+        item: %{amount: Decimal.new("0"), is_salary: salary?},
+        balance_after: Decimal.new(balance)
+      }
+    end
+
+    defp proj(occurrences, zero_offset, starting \\ "100.00") do
+      %{
+        starting_balance: Decimal.new(starting),
+        occurrences: occurrences,
+        zero_date: zero_offset && Date.add(Date.utc_today(), zero_offset)
+      }
+    end
+
+    test "nil without a zero_date" do
+      assert Forecast.shortfall_until_salary(proj([occ(5, "10.00", true)], nil)) == nil
+    end
+
+    test "nil when no salary exists at all (no today+30 fallback)" do
+      assert Forecast.shortfall_until_salary(proj([occ(3, "-50.00")], 3)) == nil
+    end
+
+    test "nil when the only salary is before the zero_date" do
+      projection = proj([occ(2, "50.00", true), occ(6, "-50.00")], 6)
+      assert Forecast.shortfall_until_salary(projection) == nil
+    end
+
+    test "uses the first salary after zero_date, skipping an earlier one" do
+      projection =
+        proj(
+          [
+            occ(1, "60.00", true),
+            occ(4, "-20.00"),
+            occ(10, "500.00", true),
+            occ(40, "1.00", true)
+          ],
+          4
+        )
+
+      result = Forecast.shortfall_until_salary(projection)
+      assert result.salary_date == Date.add(Date.utc_today(), 10)
+      assert Decimal.equal?(result.amount, "20.00")
+      assert result.low_date == Date.add(Date.utc_today(), 4)
+    end
+
+    test "reports the lowest day when it precedes the eve of the salary" do
+      projection =
+        proj([occ(3, "-80.00"), occ(6, "-30.00"), occ(8, "900.00", true)], 3)
+
+      result = Forecast.shortfall_until_salary(projection)
+      assert Decimal.equal?(result.amount, "80.00")
+      assert result.low_date == Date.add(Date.utc_today(), 3)
+      assert result.salary_date == Date.add(Date.utc_today(), 8)
+    end
+
+    test "the salary day's own balance is not part of the window" do
+      projection = proj([occ(3, "-10.00"), occ(5, "-999.00", true)], 3)
+      assert Decimal.equal?(Forecast.shortfall_until_salary(projection).amount, "10.00")
+    end
+
+    test "a lowest balance of exactly zero yields amount 0" do
+      projection = proj([occ(3, "0.00"), occ(5, "500.00", true)], 3)
+      result = Forecast.shortfall_until_salary(projection)
+      assert Decimal.equal?(result.amount, 0)
+      assert result.low_date == Date.add(Date.utc_today(), 3)
+    end
+
+    test "ties go to the earliest date" do
+      projection = proj([occ(2, "-5.00"), occ(3, "-5.00"), occ(6, "500.00", true)], 2)
+      assert Forecast.shortfall_until_salary(projection).low_date == Date.add(Date.utc_today(), 2)
+    end
+  end
+
   describe "card_occurrences/2" do
     setup do
       card =
