@@ -62,9 +62,73 @@ defmodule CashLens.PrivacyTest do
       CashLens.Ownership.put_user_id(user.id)
       mine = CashLens.CategoriesFixtures.category_fixture(%{name: "Mine cat"})
       account = CashLens.AccountsFixtures.account_fixture()
+      {my_conversation, my_message} = conversation_with_message(user, "mine")
       CashLens.Ownership.put_user_id(other.id)
       theirs = CashLens.CategoriesFixtures.category_fixture(%{name: "Theirs cat"})
-      %{mine: mine, theirs: theirs, account: account}
+      {their_conversation, their_message} = conversation_with_message(other, "theirs")
+
+      %{
+        mine: mine,
+        theirs: theirs,
+        account: account,
+        my_conversation: my_conversation,
+        my_message: my_message,
+        their_conversation: their_conversation,
+        their_message: their_message
+      }
+    end
+
+    defp conversation_with_message(user, text) do
+      Repo.with_user(user.id, fn ->
+        {:ok, conversation} = CashLens.Assistant.create_conversation(user, %{title: text})
+
+        {:ok, message} =
+          CashLens.Assistant.append_message(user, conversation, %{
+            role: "user",
+            content: [%{"type" => "text", "text" => text}]
+          })
+
+        {conversation, message}
+      end)
+    end
+
+    test "export includes the user's assistant conversations and messages only", %{
+      user: user,
+      my_conversation: my_conversation,
+      my_message: my_message,
+      their_conversation: their_conversation,
+      their_message: their_message
+    } do
+      data = Privacy.export(user)
+
+      conversation_ids = Enum.map(data["assistant_conversations"], & &1["id"])
+      assert my_conversation.id in conversation_ids
+      refute their_conversation.id in conversation_ids
+
+      assert [exported] = data["assistant_messages"]
+      assert exported["id"] == my_message.id
+      refute exported["id"] == their_message.id
+      assert exported["content"] == [%{"type" => "text", "text" => "mine"}]
+      assert Jason.encode!(data) =~ "mine"
+    end
+
+    test "delete_account removes assistant conversations and messages", %{
+      user: user,
+      other: other,
+      their_conversation: their_conversation,
+      their_message: their_message
+    } do
+      assert {:ok, _} = Privacy.delete_account(user, valid_user_password())
+
+      Repo.with_user(user.id, fn ->
+        assert Repo.aggregate(CashLens.Assistant.Conversation, :count) == 0
+        assert Repo.aggregate(CashLens.Assistant.Message, :count) == 0
+      end)
+
+      Repo.with_user(other.id, fn ->
+        assert Repo.get(CashLens.Assistant.Conversation, their_conversation.id)
+        assert Repo.get(CashLens.Assistant.Message, their_message.id)
+      end)
     end
 
     test "registry includes every domain schema" do

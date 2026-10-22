@@ -12,7 +12,7 @@ defmodule CashLens.RlsTest do
     accounts categories installment_groups transactions balances
     bulk_ignore_patterns transfer_rules rejected_reimbursement_pairs
     recurring_items credit_card_statements imported_files import_runs
-    pending_import_rows
+    pending_import_rows assistant_conversations assistant_messages
   )
 
   @moduletag :no_current_user
@@ -90,7 +90,18 @@ defmodule CashLens.RlsTest do
 
       insert("imported_files", user_id, %{path: "/x-#{user_id}"})
       insert("import_runs", user_id, %{ran_at: now(), file_path: "/x-#{user_id}", status: "ok"})
+
+      conversation = insert("assistant_conversations", user_id, %{})
+      insert("assistant_messages", user_id, message_fields(conversation))
     end)
+  end
+
+  defp message_fields(conversation_id) do
+    %{
+      conversation_id: conversation_id,
+      role: "user",
+      content: [%{"type" => "text", "text" => "hi"}]
+    }
   end
 
   # Raw SQL as the pinned user (`Repo.query/3` itself is not wrapped).
@@ -145,6 +156,24 @@ defmodule CashLens.RlsTest do
         assert_raise Postgrex.Error, ~r/row-level security/, fn ->
           insert("accounts", b, %{})
         end
+      end)
+    end
+
+    test "assistant_messages: a user cannot insert a message for another user", %{a: a, b: b} do
+      theirs =
+        Repo.with_user(b, fn ->
+          [[id]] = rows("SELECT id FROM assistant_conversations")
+          id
+        end)
+
+      Repo.with_user(a, fn ->
+        assert_raise Postgrex.Error, ~r/row-level security/, fn ->
+          insert("assistant_messages", b, message_fields(theirs))
+        end
+      end)
+
+      Repo.with_user(b, fn ->
+        assert rows("SELECT count(*) FROM assistant_messages") == [[1]]
       end)
     end
 

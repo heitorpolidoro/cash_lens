@@ -20,6 +20,8 @@ defmodule CashLens.Ownership do
   # Ordered so that rows referencing others (transactions, ...) come first:
   # `CashLens.Privacy` deletes in this order.
   @domain_schemas [
+    CashLens.Assistant.Message,
+    CashLens.Assistant.Conversation,
     CashLens.Transactions.PendingImportRow,
     CashLens.Transactions.RejectedReimbursementPair,
     CashLens.Transactions.Transaction,

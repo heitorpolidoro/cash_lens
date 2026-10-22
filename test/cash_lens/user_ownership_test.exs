@@ -17,7 +17,9 @@ defmodule CashLens.UserOwnershipTest do
     {"recurring_items", CashLens.Forecast.RecurringItem},
     {"credit_card_statements", CashLens.CreditCards.Statement},
     {"imported_files", CashLens.Imports.ImportedFile},
-    {"import_runs", CashLens.Imports.ImportRun}
+    {"import_runs", CashLens.Imports.ImportRun},
+    {"assistant_conversations", CashLens.Assistant.Conversation},
+    {"assistant_messages", CashLens.Assistant.Message}
   ]
 
   for {table, schema} <- @tables_and_schemas do
@@ -148,9 +150,18 @@ defmodule CashLens.UserOwnershipTest do
       assert Repo.current_user_id() == before
     end
 
-    test "domain_schemas lists the 13 owned schemas" do
-      assert length(Ownership.domain_schemas()) == 13
+    test "domain_schemas lists the 15 owned schemas" do
+      assert length(Ownership.domain_schemas()) == 15
       assert CashLens.Transactions.Transaction in Ownership.domain_schemas()
+      assert CashLens.Assistant.Conversation in Ownership.domain_schemas()
+      assert CashLens.Assistant.Message in Ownership.domain_schemas()
+    end
+
+    test "assistant messages come before their conversations (deletion order)" do
+      schemas = Ownership.domain_schemas()
+
+      assert Enum.find_index(schemas, &(&1 == CashLens.Assistant.Message)) <
+               Enum.find_index(schemas, &(&1 == CashLens.Assistant.Conversation))
     end
   end
 end

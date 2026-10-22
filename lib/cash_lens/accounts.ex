@@ -331,19 +331,18 @@ defmodule CashLens.Accounts do
     {entries, _seen} =
       Enum.reduce(items, {[], MapSet.new()}, fn item, {acc, seen} ->
         k = key.(item)
-
-        case group_for(Map.fetch!(buckets, k), k, account_fun) do
-          nil ->
-            {[{:single, item} | acc], seen}
-
-          group ->
-            if MapSet.member?(seen, k),
-              do: {acc, seen},
-              else: {[{:group, group} | acc], MapSet.put(seen, k)}
-        end
+        add_entry(group_for(Map.fetch!(buckets, k), k, account_fun), item, k, {acc, seen})
       end)
 
     Enum.reverse(entries)
+  end
+
+  defp add_entry(nil, item, _key, {acc, seen}), do: {[{:single, item} | acc], seen}
+
+  defp add_entry(group, _item, key, {acc, seen}) do
+    if MapSet.member?(seen, key),
+      do: {acc, seen},
+      else: {[{:group, group} | acc], MapSet.put(seen, key)}
   end
 
   defp group_for([_, _ | _] = bucket, {main_id, _}, account_fun) when not is_nil(main_id) do

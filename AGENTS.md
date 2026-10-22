@@ -186,6 +186,9 @@ lib/cash_lens/                     Business logic ("contexts") — framework-agn
                                       `confirmed_at` set by the emailed link), UserToken (hashed
                                       confirm/reset tokens), UserNotifier (Swoosh emails)
   audit.ex / audit/                Login audit log (`login_attempts`: one row per attempt, incl. unknown emails)
+  assistant.ex / assistant/        Financial assistant: user-scoped conversations and messages
+                                      (Conversation, Message — Anthropic content blocks as jsonb,
+                                      ordered by the `seq` identity column)
   privacy.ex                       Owned-data registry (`@owned`) behind `export/1` and `delete_account/2`
   health.ex                        DB check behind `GET /health`
   ownership.ex                     Tenant isolation helpers: `domain_schemas/0`, `scope/2` (the
