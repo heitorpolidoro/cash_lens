@@ -101,7 +101,7 @@ Key architectural facts:
 | HTTP server | Bandit |
 | Database | PostgreSQL via Ecto + `ecto_sql` / `postgrex` |
 | Background jobs | Oban ~> 2.19 |
-| Outbound HTTP | Req ~> 0.5 (used for the Pluggy API client) |
+| Outbound HTTP | Req ~> 0.5 (used for the Pluggy API client and the Anthropic Messages API client) |
 | CSV parsing | NimbleCSV |
 | Mailer | Swoosh (local adapter in dev) |
 | Frontend build | esbuild + Tailwind CSS v4 + DaisyUI (no JS framework/SPA) |
@@ -217,6 +217,13 @@ lib/cash_lens/                     Business logic ("contexts") — framework-agn
     pdf_converter.ex — PDF → text conversion (pluggable, see `:pdf_converter` config)
     ingestor.ex       — main import entry point: parse → dedup → categorize → transfer-match
     directory_importer.ex — bulk folder import used by the `cash_lens.import` mix task
+  assistant/                       Financial assistant:
+                                      client.ex           — behaviour + facade (`:assistant_client`
+                                                            config; `ClientMock` in test); failures
+                                                            are a closed set of reason atoms
+                                      anthropic_client.ex — Req client for the Anthropic Messages API
+                                                            (retry policy, warning logs without
+                                                            key/content, Sentry for unexpected only)
   settings.ex                      Flat-file (settings.json) key/value UI preferences
   workers/                         Oban workers (e.g. recalculate_balance_worker.ex)
   repo.ex                          Runtime repo (app role); binds the current user for row-level security
@@ -277,6 +284,10 @@ audit exceptions. Migrations are reviewed against [`docs/migration-checklist.md`
 - Env vars (prod, `config/runtime.exs`): `SENTRY_DSN` (optional; without it, or in dev/test,
   nothing is sent to Sentry), `MAILGUN_API_KEY` and `MAILGUN_DOMAIN` (required, Swoosh Mailgun
   adapter), `MAIL_FROM` (optional, defaults to `noreply@PHX_HOST`).
+- Env vars (every environment, `config/runtime.exs`): `ANTHROPIC_API_KEY` (optional; unset or
+  blank leaves the assistant client disabled, returning `{:error, :disabled}`) and
+  `ANTHROPIC_MODEL` (optional, defaults to `claude-opus-5-5`). Tests never use the real key:
+  the client's HTTP goes to a `Req.Test` stub and the facade to `CashLens.Assistant.ClientMock`.
 
 ## Domain Concepts
 

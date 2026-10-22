@@ -66,6 +66,16 @@ config :bcrypt_elixir, log_rounds: 1
 config :cash_lens, :pdf_converter, CashLens.Parsers.PDFConverterMock
 config :cash_lens, :start_console_reporter, false
 
+# The assistant facade goes to a Mox mock; the Anthropic client itself (tested
+# directly) sends every request to a Req.Test stub, so no test reaches the real
+# API. No key here: AnthropicClientTest sets its own fake one.
+config :cash_lens, :assistant_client, CashLens.Assistant.ClientMock
+
+config :cash_lens, CashLens.Assistant.AnthropicClient,
+  req_options: [plug: {Req.Test, CashLens.Assistant.AnthropicClient}],
+  backoff_base_ms: 1,
+  retry_after_cap_ms: 30_000
+
 # Configure Oban for testing
 config :cash_lens, Oban, testing: :manual
 

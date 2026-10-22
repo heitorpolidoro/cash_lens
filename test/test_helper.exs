@@ -20,6 +20,7 @@ privileged_exclusions = if euid == 0, do: [:requires_unprivileged_user], else: [
 ExUnit.start(exclude: [:real_statements | privileged_exclusions])
 Mox.defmock(CashLens.Parsers.PDFConverterMock, for: CashLens.Parsers.PDFConverter)
 Mox.defmock(CashLens.Transactions.RepoMock, for: CashLens.Transactions.RepoBehaviour)
+Mox.defmock(CashLens.Assistant.ClientMock, for: CashLens.Assistant.Client)
 Ecto.Adapters.SQL.Sandbox.mode(CashLens.Repo, :manual)
 # Never let the owner repo commit by accident: DDL tests check it out explicitly.
 Ecto.Adapters.SQL.Sandbox.mode(CashLens.MigrationRepo, :manual)

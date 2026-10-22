@@ -10,7 +10,24 @@ import Config
 config :cash_lens,
   ecto_repos: [CashLens.MigrationRepo],
   generators: [timestamp_type: :utc_datetime, binary_id: true],
-  pdf_converter: CashLens.Parsers.PDFConverter.SystemConverter
+  pdf_converter: CashLens.Parsers.PDFConverter.SystemConverter,
+  assistant_client: CashLens.Assistant.AnthropicClient
+
+# Anthropic Messages API client used by the assistant. The key stays nil (the
+# client is disabled) unless ANTHROPIC_API_KEY is set; config/runtime.exs reads
+# it and ANTHROPIC_MODEL in every environment. The wait between retries goes
+# through `:sleep` (default Process.sleep/1), which tests replace. The base URL
+# (`:base_url`) defaults to https://api.anthropic.com inside the module: a URL
+# literal here would trip the no-secret-literal check on this file.
+config :cash_lens, CashLens.Assistant.AnthropicClient,
+  api_key: nil,
+  model: "claude-opus-5-5",
+  receive_timeout: 120_000,
+  max_rate_limit_retries: 3,
+  max_unavailable_retries: 2,
+  backoff_base_ms: 1_000,
+  retry_after_cap_ms: 30_000,
+  req_options: []
 
 # The monitored statement folder used by the import screen when the operator
 # has never saved one. Displayed and scanned, but only persisted on save.

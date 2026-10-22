@@ -23,6 +23,25 @@ end
 config :cash_lens, CashLensWeb.Endpoint,
   http: [port: String.to_integer(System.get_env("PORT", "4000"))]
 
+# ## Assistant (Anthropic Messages API)
+#
+# Read in every environment: the app runs locally from `.env`. A missing or
+# blank key is not an error; it leaves the config.exs default (nil) in place and
+# the client reports itself disabled.
+anthropic_api_key = System.get_env("ANTHROPIC_API_KEY", "") |> String.trim()
+
+anthropic_model =
+  case System.get_env("ANTHROPIC_MODEL", "") |> String.trim() do
+    "" -> "claude-opus-5-5"
+    model -> model
+  end
+
+config :cash_lens, CashLens.Assistant.AnthropicClient, model: anthropic_model
+
+if anthropic_api_key != "" do
+  config :cash_lens, CashLens.Assistant.AnthropicClient, api_key: anthropic_api_key
+end
+
 if config_env() == :prod do
   # Two database roles (docs/security.md): the runtime Repo connects as the
   # unprivileged `cash_lens_app` role (DATABASE_URL); migrations, role
