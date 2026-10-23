@@ -779,6 +779,9 @@ defmodule CashLensWeb.ForecastLiveTest do
 
       {:ok, suggestion} = Forecast.suggest_for_category(CashLens.Tenancy.current_user(), category)
 
+      # The suggested day follows today's date, so pick a day guaranteed to differ from it.
+      typed_day = rem(suggestion["day_of_month"], 28) + 1
+
       {:ok, view, _html} = live(conn, ~p"/forecast")
       render_click(view, "open_new", %{})
 
@@ -787,7 +790,7 @@ defmodule CashLensWeb.ForecastLiveTest do
       |> render_submit(%{
         "category_id" => category.id,
         "label" => "Internet",
-        "day_of_month" => "3",
+        "day_of_month" => Integer.to_string(typed_day),
         "amount" => "-42.00"
       })
 
@@ -798,7 +801,7 @@ defmodule CashLensWeb.ForecastLiveTest do
       assert %{updated: 0} = Forecast.sync_all(CashLens.Tenancy.current_user())
 
       reloaded = Forecast.get_recurring_item!(CashLens.Tenancy.current_user(), created.id)
-      assert reloaded.day_of_month == 3
+      assert reloaded.day_of_month == typed_day
       assert Decimal.equal?(reloaded.amount, Decimal.new("-42.00"))
     end
 

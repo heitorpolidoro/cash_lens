@@ -227,6 +227,12 @@ lib/cash_lens/                     Business logic ("contexts") — framework-agn
                                       anthropic_client.ex — Req client for the Anthropic Messages API
                                                             (retry policy, warning logs without
                                                             key/content, Sentry for unexpected only)
+                                      tools.ex            — read-only tool catalogue: `definitions/0`
+                                                            (seven tools, JSON input schemas) and
+                                                            `execute/4`, which runs one call for a
+                                                            user over the context functions above and
+                                                            returns `{:ok, map}` or
+                                                            `{:error, %{"error" => msg}}`
   settings.ex                      Flat-file (settings.json) key/value UI preferences
   workers/                         Oban workers (e.g. recalculate_balance_worker.ex)
   repo.ex                          Runtime repo (app role); binds the current user for row-level security
