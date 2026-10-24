@@ -428,6 +428,8 @@ defmodule CashLens.Installments do
     detected =
       user
       |> owned_only(transactions)
+      # Credits carrying an installment marker (e.g. discount credits) are not grouped
+      |> Enum.reject(&credit?/1)
       |> Enum.map(fn tx -> {tx, InstallmentDetector.detect(tx.description)} end)
       |> Enum.reject(fn {_tx, detection} -> is_nil(detection) end)
 
@@ -465,25 +467,37 @@ defmodule CashLens.Installments do
     Enum.filter(transactions, &MapSet.member?(owned, &1.id))
   end
 
+  defp credit?(%{amount: amount}) do
+    case amount do
+      %Decimal{} -> Decimal.gt?(amount, 0)
+      nil -> false
+      other -> Decimal.gt?(Decimal.new(to_string(other)), 0)
+    end
+  end
+
   # Spreads one purchase's parcels to their billing months, drops not-yet-charged
-  # future parcels, links the rest to a group, and returns how many were applied.
+  # future parcels (only when not statement-backed), links the rest to a group,
+  # and returns how many were applied.
   defp apply_installment_group(user, {base, total, amount_key}, items) do
     # "PARC xx/yy" denotes one installment purchase whose parcels are each
     # reported on the ORIGINAL purchase date, so every parcel of a plan carries
     # the same date and must be re-dated to the month it is actually billed.
     today = Date.utc_today()
-    competencias = competencias_for(user, items)
+    statements = statements_for(user, items)
     closing_days = closing_days_for(user, items)
 
     dated =
       Enum.map(items, fn {tx, d} ->
-        {tx, d, billing_date(tx, d, competencias, closing_days)}
+        {tx, d, billing_date(tx, d, statements, closing_days)}
       end)
 
     # A parcel billed in a future month has not actually been charged yet, so it
-    # is not a real transaction — drop it from the database.
+    # is not a real transaction — drop it from the database, UNLESS it came from
+    # a credit-card statement. Statement-backed rows are always kept and never deleted.
     {future, present} =
-      Enum.split_with(dated, fn {_tx, _d, billed} -> Date.compare(billed, today) == :gt end)
+      Enum.split_with(dated, fn {tx, _d, billed} ->
+        not Map.has_key?(statements, tx.import_batch_id) and Date.compare(billed, today) == :gt
+      end)
 
     Enum.each(future, fn {tx, _d, _billed} ->
       from(t in Ownership.scope(Transaction, user), where: t.id == ^tx.id) |> Repo.delete_all()
@@ -500,16 +514,31 @@ defmodule CashLens.Installments do
   # today's closing_day is wrong for every older purchase) and a plan whose
   # parcels skip a month, which real statements do.
   #
+  # A statement-backed parcel's billing date stays inside that statement's cycle:
+  # it is clamped to never fall after the statement's due_date. A statement with
+  # competência but no due_date keeps the unclamped date.
+  #
   # Fallback, for a row with no statement behind it (a hand-entered parcel, or
   # one imported from an account-level extract): infer the cycle from the card's
   # closing_day -- a purchase after closing belongs to the next month's bill --
   # and advance (number - 1) months from there.
-  defp billing_date(tx, detection, competencias, closing_days) do
-    case Map.get(competencias, tx.import_batch_id) do
-      %Date{} = competencia -> on_day(competencia, tx.date.day)
-      nil -> inferred_billing_date(tx, detection, Map.get(closing_days, tx.account_id))
+  defp billing_date(tx, detection, statements, closing_days) do
+    case Map.get(statements, tx.import_batch_id) do
+      %{competencia: %Date{} = competencia, due_date: due_date} ->
+        competencia
+        |> on_day(tx.date.day)
+        |> clamp_to_due_date(due_date)
+
+      nil ->
+        inferred_billing_date(tx, detection, Map.get(closing_days, tx.account_id))
     end
   end
+
+  defp clamp_to_due_date(date, %Date{} = due_date) do
+    if Date.compare(due_date, date) == :lt, do: due_date, else: date
+  end
+
+  defp clamp_to_due_date(date, _), do: date
 
   defp inferred_billing_date(tx, detection, closing_day) do
     first =
@@ -525,7 +554,7 @@ defmodule CashLens.Installments do
     Date.new!(year, month, min(day, last_day))
   end
 
-  defp competencias_for(user, items) do
+  defp statements_for(user, items) do
     ids =
       items
       |> Enum.map(fn {tx, _d} -> tx.import_batch_id end)
@@ -537,7 +566,7 @@ defmodule CashLens.Installments do
     else
       from(s in Ownership.scope(Statement, user),
         where: s.id in ^ids and not is_nil(s.competencia),
-        select: {s.id, s.competencia}
+        select: {s.id, %{competencia: s.competencia, due_date: s.due_date}}
       )
       |> Repo.all()
       |> Map.new()

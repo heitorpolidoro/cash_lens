@@ -51,6 +51,8 @@ What Cash Lens does today, one short line per observable behavior, each with a `
 - Installment markers such as "PARC X/Y" are detected in transaction descriptions. (`lib/cash_lens/transactions/installment_detector.ex`)
 - An installment group tracks a multi-month commitment with its calculated progress and final date. (`lib/cash_lens/installments.ex`)
 - Unlinked transactions matching a group's description pattern are associated with the group. (`test/cash_lens/installments_apply_test.exs`)
+- A transaction imported from a credit-card statement is never deleted by installment detection; its parcel date stays within that statement's cycle, never after its due date. (`lib/cash_lens/installments.ex`)
+- Credits carrying an installment marker (positive amounts, e.g. "DESC AUTOMATICO … -PARC") are not grouped as installment plans. (`lib/cash_lens/installments.ex`)
 - The installments screen shows commitments and the monthly burden projection. (`lib/cash_lens_web/live/installment_live/index.ex`)
 - Another user's installment group is never read or changed. (`test/cash_lens/installments_tenancy_test.exs`)
 

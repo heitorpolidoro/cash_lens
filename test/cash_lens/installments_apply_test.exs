@@ -97,11 +97,11 @@ defmodule CashLens.InstallmentsApplyTest do
 
       # The purchase fell on the 29th of a cycle closing on the 9th, so parcel 1
       # bills in May -- not April, which plain add_months/2 over the purchase
-      # date would have produced.
-      assert dates == [~D[2026-05-29], ~D[2026-06-29], ~D[2026-07-29]]
+      # date would have produced. The dates clamp to the statement due date (16th).
+      assert dates == [~D[2026-05-16], ~D[2026-06-16], ~D[2026-07-16]]
 
       [group] = Installments.list_installment_groups(user())
-      assert group.start_date == ~D[2026-05-29]
+      assert group.start_date == ~D[2026-05-16]
     end
 
     test "a statement that skips a parcel still places every parcel correctly", %{
@@ -140,13 +140,13 @@ defmodule CashLens.InstallmentsApplyTest do
         |> Enum.sort_by(& &1.installment_number)
         |> Enum.map(& &1.date)
 
-      assert dates == [~D[2026-05-29], ~D[2026-07-29], ~D[2026-08-29]]
+      assert dates == [~D[2026-05-16], ~D[2026-07-16], ~D[2026-08-16]]
 
       # The plan is anchored on the lowest-numbered parcel: parcel 1 billed in
       # May. Anchoring on the highest instead would read August minus two months
       # and claim the plan started in June, a month after it demonstrably did.
       [group] = Installments.list_installment_groups(user())
-      assert group.start_date == ~D[2026-05-29]
+      assert group.start_date == ~D[2026-05-16]
     end
 
     test "with no statement behind the row, infers the cycle from closing_day" do
@@ -254,8 +254,9 @@ defmodule CashLens.InstallmentsApplyTest do
 
       [group] = Installments.list_installment_groups(user())
       # The April statement charges parcel 3, so parcel 1 billed two months
-      # earlier -- in February, which no statement here ever mentioned.
-      assert group.start_date == ~D[2026-02-20]
+      # earlier -- in February, clamped to the due date day (16th).
+      assert group.start_date == ~D[2026-02-16]
+      assert Repo.get!(Transaction, tx.id).date == ~D[2026-04-16]
     end
 
     test "preserves the original fingerprint when cleaning/re-dating", %{account: account} do
@@ -429,6 +430,173 @@ defmodule CashLens.InstallmentsApplyTest do
 
       assert dates_after_second == dates_after_first
       assert dates_after_first == [~D[2026-01-10], ~D[2026-02-10], ~D[2026-03-10]]
+    end
+
+    test "statement parcels are never dropped even when competência is in the future" do
+      card = account_fixture(%{is_credit_card: true, closing_day: 9, due_day: 16})
+      next_month = Date.utc_today() |> CashLens.Installments.add_months(1)
+      competencia = Date.new!(next_month.year, next_month.month, 1)
+      due_date = Date.new!(next_month.year, next_month.month, 16)
+
+      statement =
+        CashLens.CreditCardsFixtures.statement_fixture(%{
+          account: card,
+          competencia: competencia,
+          due_date: due_date,
+          total_a_pagar: Decimal.new("1000.00")
+        })
+
+      tx1 =
+        transaction_fixture(%{
+          account_id: card.id,
+          description: "PORTO SEGURO PARC 01/03 SAO PAULO BR",
+          amount: "-120.00",
+          date: ~D[2025-11-24],
+          import_batch_id: statement.id
+        })
+
+      tx2 =
+        transaction_fixture(%{
+          account_id: card.id,
+          description: "PORTO SEGURO PARC 02/03 SAO PAULO BR",
+          amount: "-120.00",
+          date: ~D[2025-12-05],
+          import_batch_id: statement.id
+        })
+
+      tx3 =
+        transaction_fixture(%{
+          account_id: card.id,
+          description: "OUTRA LOJA PARC 01/02 BR",
+          amount: "-50.00",
+          date: ~D[2026-01-28],
+          import_batch_id: statement.id
+        })
+
+      initial_sum =
+        from(t in Transaction, where: t.import_batch_id == ^statement.id, select: sum(t.amount))
+        |> Repo.one()
+
+      assert Installments.detect_and_apply(user(), [tx1, tx2, tx3]) == 3
+
+      final_sum =
+        from(t in Transaction, where: t.import_batch_id == ^statement.id, select: sum(t.amount))
+        |> Repo.one()
+
+      assert Decimal.equal?(final_sum, initial_sum)
+
+      for tx <- [tx1, tx2, tx3] do
+        reloaded = Repo.get!(Transaction, tx.id)
+        assert reloaded.installment_group_id != nil
+      end
+    end
+
+    test "date clamps to due date for statement-backed parcels" do
+      card = account_fixture(%{is_credit_card: true, closing_day: 9, due_day: 16})
+      competencia = ~D[2026-10-01]
+      due_date = ~D[2026-10-16]
+
+      statement =
+        CashLens.CreditCardsFixtures.statement_fixture(%{
+          account: card,
+          competencia: competencia,
+          due_date: due_date,
+          total_a_pagar: Decimal.new("1000.00")
+        })
+
+      tx24 =
+        transaction_fixture(%{
+          account_id: card.id,
+          description: "PORTO SEGURO PARC 01/03 SAO PAULO BR",
+          amount: "-100.00",
+          date: ~D[2025-11-24],
+          import_batch_id: statement.id
+        })
+
+      tx5 =
+        transaction_fixture(%{
+          account_id: card.id,
+          description: "FARMACIA PARC 01/02 SAO PAULO BR",
+          amount: "-60.00",
+          date: ~D[2026-01-05],
+          import_batch_id: statement.id
+        })
+
+      assert Installments.detect_and_apply(user(), [tx24, tx5]) == 2
+
+      assert Repo.get!(Transaction, tx24.id).date == ~D[2026-10-16]
+      assert Repo.get!(Transaction, tx5.id).date == ~D[2026-10-05]
+    end
+
+    test "credits carrying an installment marker are left untouched and not grouped" do
+      card = account_fixture(%{is_credit_card: true, closing_day: 9, due_day: 16})
+
+      statement =
+        CashLens.CreditCardsFixtures.statement_fixture(%{
+          account: card,
+          competencia: ~D[2026-05-01],
+          due_date: ~D[2026-05-16],
+          total_a_pagar: Decimal.new("1000.00")
+        })
+
+      c1 =
+        transaction_fixture(%{
+          account_id: card.id,
+          description: "DESC AUTOMATICO ANUIDADE-PARC 01/12",
+          amount: "25.00",
+          date: ~D[2026-04-10],
+          import_batch_id: statement.id
+        })
+
+      c2 =
+        transaction_fixture(%{
+          account_id: card.id,
+          description: "DESC AUTOMATICO ANUIDADE-PARC 02/12",
+          amount: "25.00",
+          date: ~D[2026-04-10]
+        })
+
+      assert Installments.detect_and_apply(user(), [c1, c2]) == 0
+
+      assert Installments.list_installment_groups(user()) == []
+
+      for c <- [c1, c2] do
+        reloaded = Repo.get!(Transaction, c.id)
+        assert reloaded.description == c.description
+        assert reloaded.date == c.date
+        assert is_nil(reloaded.installment_group_id)
+      end
+    end
+
+    test "re-import idempotence: re-running scan_and_apply_all creates no extra group and changes no date" do
+      card = account_fixture(%{is_credit_card: true, closing_day: 9, due_day: 16})
+
+      statement =
+        CashLens.CreditCardsFixtures.statement_fixture(%{
+          account: card,
+          competencia: ~D[2026-05-01],
+          due_date: ~D[2026-05-16],
+          total_a_pagar: Decimal.new("1000.00")
+        })
+
+      tx =
+        transaction_fixture(%{
+          account_id: card.id,
+          description: "LOJA TESTE PARC 01/02 SAO PAULO BR",
+          amount: "-50.00",
+          date: ~D[2026-04-20],
+          import_batch_id: statement.id
+        })
+
+      assert Installments.detect_and_apply(user(), [tx]) == 1
+
+      date_first = Repo.get!(Transaction, tx.id).date
+      assert [_group] = Installments.list_installment_groups(user())
+
+      Installments.scan_and_apply_all(user())
+
+      assert length(Installments.list_installment_groups(user())) == 1
+      assert Repo.get!(Transaction, tx.id).date == date_first
     end
   end
 
