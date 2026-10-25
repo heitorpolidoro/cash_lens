@@ -13,12 +13,15 @@ defmodule CashLens.Assistant.ScreenContext do
   gets one `route_summary/4` clause. The first line is always
   `Tela: <screen name> (<path>)`. A route without a summary answers that line
   alone, naming the screen's module, and a path the router does not know
-  answers `Tela: desconhecida (<path>)`. Query params are never echoed.
+  answers `Tela: desconhecida (<path>)`. Query params are never echoed, except
+  the transactions screen's filters, which are validated and described.
 
   Every figure comes from what the screen itself renders from:
-  `CashLensWeb.DashboardSummary`, `CashLensWeb.MonthLive.MonthData`, and the
+  `CashLensWeb.DashboardSummary`, `CashLensWeb.MonthLive.MonthData`, the
   `CashLens.Forecast` calls the forecast screen makes, with
-  `CashLensWeb.BankruptcyCard`. All of them read through `Ownership.scope/2`
+  `CashLensWeb.BankruptcyCard`, and, for the transactions list and its modals,
+  `CashLens.Assistant.ScreenContext.Transactions`, which reads the screen's
+  filters from its query params. All of them read through `Ownership.scope/2`
   for `user`; this module issues no query and computes no figure, it formats.
   It runs in the caller's process, which already has the user pinned for
   row-level security.
@@ -31,6 +34,7 @@ defmodule CashLens.Assistant.ScreenContext do
 
   require Logger
 
+  alias CashLens.Assistant.ScreenContext.Transactions, as: TransactionsScreen
   alias CashLens.Forecast
   alias CashLens.Users.User
   alias CashLensWeb.BankruptcyCard
@@ -44,6 +48,10 @@ defmodule CashLens.Assistant.ScreenContext do
 
   # Rows a section keeps before the rest folds into one line.
   @section_rows 15
+
+  # The transactions list and its modals, summarized by
+  # `CashLens.Assistant.ScreenContext.Transactions`.
+  @transaction_routes ~w(/transactions /transactions/new /transactions/:id /transactions/:id/edit)
 
   @doc """
   The summary of the screen at `path` (no query string) for `user`, given the
@@ -87,6 +95,9 @@ defmodule CashLens.Assistant.ScreenContext do
 
   defp route_summary("/forecast", user, _path_params, _params),
     do: {"Previsão de Fluxo de Caixa & Liquidez", forecast(user)}
+
+  defp route_summary(route, user, path_params, params) when route in @transaction_routes,
+    do: {"Transações", TransactionsScreen.lines(user, route, path_params, params)}
 
   defp route_summary(_route, _user, _path_params, _params), do: :unmapped
 

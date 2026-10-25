@@ -1319,4 +1319,228 @@ defmodule CashLensWeb.TransactionLiveTest do
       assert foreign_row(other, foreign) == foreign
     end
   end
+
+  describe "CL-79 filters in the URL" do
+    setup do
+      %{account: account_fixture()}
+    end
+
+    # `assert_patch/2`, after checking the kind of patch it consumes: a filter
+    # change replaces the browser history entry instead of adding one per change.
+    defp assert_replace_patch(%{proxy: {ref, topic, _proxy}} = live, to) do
+      {:messages, messages} = Process.info(self(), :messages)
+
+      assert Enum.any?(
+               messages,
+               &match?({^ref, {:patch, ^topic, %{to: ^to, kind: :replace}}}, &1)
+             ),
+             "expected a replace patch to #{to}"
+
+      assert_patch(live, to)
+    end
+
+    test "a filter change patches the URL with the filter query", %{conn: conn} do
+      {:ok, live, _html} = live(conn, ~p"/transactions")
+
+      live |> form("#transaction-filters", %{"search" => "Mercado"}) |> render_change()
+      assert_replace_patch(live, "/transactions?search=Mercado")
+
+      live |> element("button[phx-value-type='debit']") |> render_click()
+      assert_replace_patch(live, "/transactions?search=Mercado&type=debit")
+
+      next = Date.utc_today() |> Date.end_of_month() |> Date.add(1)
+      render_click(live, "next_month", %{})
+
+      assert_replace_patch(
+        live,
+        "/transactions?month=#{next.month}&search=Mercado&type=debit&year=#{next.year}"
+      )
+
+      live |> element("#toggle-pending-btn") |> render_click()
+      assert_replace_patch(live, "/transactions?category_id=nil&search=Mercado&sort_order=asc")
+
+      live |> element("button[phx-click='clear_filters']") |> render_click()
+      assert_replace_patch(live, "/transactions")
+    end
+
+    test "filter events keep the open modal's path and return_to", %{
+      conn: conn,
+      account: account
+    } do
+      tx = transaction_fixture(%{account_id: account.id, description: "Aberta no modal"})
+
+      {:ok, live, _html} =
+        live(conn, ~p"/transactions?account_id=#{account.id}&return_to=accounts")
+
+      render_click(live, "toggle_sort", %{})
+
+      assert_replace_patch(
+        live,
+        "/transactions?account_id=#{account.id}&return_to=accounts&sort_order=asc"
+      )
+
+      for path <- ["/transactions/new", "/transactions/#{tx.id}", "/transactions/#{tx.id}/edit"] do
+        {:ok, live, _html} = live(conn, path)
+
+        render_click(live, "toggle_type", %{"type" => "credit"})
+        assert_replace_patch(live, "#{path}?type=credit")
+      end
+    end
+
+    test "loading a filtered URL restores the same filters", %{conn: conn, account: account} do
+      today = Date.utc_today()
+      period = "#{today.year}-#{String.pad_leading("#{today.month}", 2, "0")}"
+      card = account_fixture(%{is_credit_card: true})
+
+      for {account_id, date, description, amount} <- [
+            {account.id, today, "Mercado do mes", "-30.00"},
+            {card.id, today, "Mercado no cartao", "-70.00"},
+            {account.id, today, "Mercado estorno", "15.00"},
+            {account.id, today, "Padaria do mes", "-5.00"},
+            {account.id, Date.add(today, -400), "Mercado antigo", "-9.00"}
+          ] do
+        transaction_fixture(%{
+          account_id: account_id,
+          date: date,
+          description: description,
+          amount: amount
+        })
+      end
+
+      {:ok, live, _html} = live(conn, ~p"/transactions")
+
+      live |> form("#transaction-filters", %{"period" => period}) |> render_change()
+      live |> form("#transaction-filters", %{"search" => "Mercado"}) |> render_change()
+      patched = live |> element("button[phx-value-type='debit']") |> render_click()
+
+      url = "/transactions?month=#{today.month}&search=Mercado&type=debit&year=#{today.year}"
+      assert_patch(live, url)
+
+      {:ok, reloaded, html} = live(conn, url)
+
+      assert length(row_ids(patched)) == 2
+      assert row_ids(html) == row_ids(patched)
+      assert html =~ "Mercado do mes"
+      assert html =~ "Mercado no cartao"
+
+      for view <- [live, reloaded] do
+        assert has_element?(view, "#filter-period option[value='#{period}'][selected]")
+        assert has_element?(view, "input[name='search'][value='Mercado']")
+        assert has_element?(view, "input[name='type'][value='debit']")
+      end
+
+      assert reloaded |> element("#filter-summary-card") |> render() ==
+               live |> element("#filter-summary-card") |> render()
+    end
+
+    test "modals keep the filter query when opening and closing", %{
+      conn: conn,
+      account: account
+    } do
+      tx = transaction_fixture(%{account_id: account.id, description: "Mercado no extrato"})
+      transaction_fixture(%{account_id: account.id, description: "Padaria fora do filtro"})
+
+      {:ok, live, _html} = live(conn, ~p"/transactions?search=Mercado")
+
+      # Matches the search, so it may only show up if the stream is re-fetched,
+      # which opening or closing a modal must never do.
+      transaction_fixture(%{account_id: account.id, description: "Mercado InseridaAposMount"})
+
+      html = live |> element("main a[href='/transactions/new?search=Mercado']") |> render_click()
+
+      assert_patch(live, "/transactions/new?search=Mercado")
+      assert has_element?(live, "#transaction-form-modal")
+      assert html =~ "Mercado no extrato"
+      refute html =~ "InseridaAposMount"
+
+      html = live |> element("#transaction-form-modal-close") |> render_click()
+
+      assert_patch(live, "/transactions?search=Mercado")
+      refute has_element?(live, "#transaction-form-modal")
+      assert html =~ "Mercado no extrato"
+      refute html =~ "Padaria fora do filtro"
+      refute html =~ "InseridaAposMount"
+
+      # Both edit links, saving and the duplicate notice keep it as well.
+      edit = "/transactions/#{tx.id}/edit?search=Mercado"
+
+      live |> element("#transactions-#{tx.id} a[href='#{edit}']") |> render_click()
+      assert_patch(live, edit)
+
+      live
+      |> form("#transaction-form", transaction: %{description: "Mercado revisado"})
+      |> render_submit()
+
+      assert_patch(live, "/transactions?search=Mercado")
+
+      {:ok, live, _html} = live(conn, ~p"/transactions/#{tx}?search=Mercado")
+
+      live |> element("#transaction-show-modal a[href='#{edit}']") |> render_click()
+      assert_patch(live, edit)
+
+      send(live.pid, {:transaction_duplicate})
+      assert_patch(live, "/transactions?search=Mercado")
+    end
+
+    test "infinite scroll pages the filtered list after a filter change", %{
+      conn: conn,
+      account: account
+    } do
+      matching =
+        for i <- 1..60 do
+          transaction_fixture(%{
+            account_id: account.id,
+            date: Date.add(~D[2026-01-01], i),
+            description: "Alvo #{i}"
+          }).id
+        end
+
+      # Newer than every match, so they would fill the top of an unfiltered page.
+      for i <- 1..5 do
+        transaction_fixture(%{
+          account_id: account.id,
+          date: Date.add(~D[2026-06-01], i),
+          description: "Fora #{i}"
+        })
+      end
+
+      {:ok, live, _html} = live(conn, ~p"/transactions")
+
+      html = live |> form("#transaction-filters", %{"search" => "Alvo"}) |> render_change()
+      assert_patch(live, "/transactions?search=Alvo")
+
+      first_page = row_ids(html)
+      assert length(first_page) == 50
+      assert Enum.all?(first_page, &(&1 in matching))
+
+      full = row_ids(render_hook(live, "load-more", %{}))
+
+      assert length(full) == 60
+      assert MapSet.new(full) == MapSet.new(matching)
+      assert Enum.take(full, 50) == first_page
+    end
+
+    test "unknown keys and invalid values in the URL are ignored", %{
+      conn: conn,
+      account: account
+    } do
+      for {date, description} <- [
+            {~D[2026-01-05], "Mais antiga"},
+            {~D[2026-03-05], "Mais nova"},
+            {~D[2026-02-05], "Do meio"}
+          ] do
+        transaction_fixture(%{account_id: account.id, date: date, description: description})
+      end
+
+      {:ok, live, html} =
+        live(conn, ~p"/transactions?foo=1&sort_order=bogus&month=13&account_id=x")
+
+      assert has_element?(live, "#statement-health-bar")
+      refute has_element?(live, "#filter-summary-card")
+
+      positions = Enum.map(["Mais nova", "Do meio", "Mais antiga"], &:binary.match(html, &1))
+      assert Enum.all?(positions, &is_tuple/1)
+      assert positions == Enum.sort(positions)
+    end
+  end
 end

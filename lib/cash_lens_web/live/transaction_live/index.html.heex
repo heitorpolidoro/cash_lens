@@ -88,7 +88,7 @@
             class="dropdown-content z-[1] menu p-2 shadow bg-base-100 rounded-box w-52 mt-2 border border-base-200"
           >
             <li>
-              <.link patch={~p"/transactions/new"}>
+              <.link patch={~p"/transactions/new?#{@url_query}"}>
                 <.icon name="hero-plus" class="size-4" /> Nova Transação
               </.link>
             </li>
@@ -721,7 +721,7 @@
                   <% end %>
                   <div class="tooltip tooltip-left" data-tip="Editar">
                     <.link
-                      patch={~p"/transactions/#{transaction}/edit"}
+                      patch={~p"/transactions/#{transaction}/edit?#{@url_query}"}
                       class="btn btn-ghost btn-xs px-1"
                     >
                       <.icon name="hero-pencil" class="size-3" />
@@ -992,7 +992,10 @@
         <button type="button" phx-click="close_transaction_modal" class="btn btn-ghost">
           Fechar
         </button>
-        <.link patch={~p"/transactions/#{@show_transaction}/edit"} class="btn btn-primary">
+        <.link
+          patch={~p"/transactions/#{@show_transaction}/edit?#{@url_query}"}
+          class="btn btn-primary"
+        >
           <.icon name="hero-pencil-square" class="size-4" /> Editar
         </.link>
       </div>

@@ -7,6 +7,7 @@ defmodule CashLensWeb.TransactionLive.Index do
   alias CashLens.Transactions
   alias CashLens.Transactions.CategorySuggester
   alias CashLens.Transactions.Transaction
+  alias CashLensWeb.TransactionLive.Filters
 
   @impl true
   def mount(_params, _session, socket) do
@@ -55,7 +56,7 @@ defmodule CashLensWeb.TransactionLive.Index do
      |> assign(:confirm_modal, nil)
      |> assign(:accounts, accounts)
      |> assign(:categories, Categories.list_categories(socket.assigns.current_user))
-     |> assign(:filters, default_filters())
+     |> assign(:filters, Filters.defaults())
      |> assign(:page, 1)
      |> assign(:end_of_list?, false)
      |> assign(:stream_loaded?, false)
@@ -63,6 +64,7 @@ defmodule CashLensWeb.TransactionLive.Index do
      |> assign(:form_transaction, nil)
      |> assign(:show_transaction, nil)
      |> assign(:return_to, nil)
+     |> assign(:url_query, [])
      |> assign(
        :pending_count,
        Transactions.count_pending_transactions(socket.assigns.current_user)
@@ -87,17 +89,15 @@ defmodule CashLensWeb.TransactionLive.Index do
     {for_account, filters_param} = Map.pop(params, "for_account")
 
     previous_filters = socket.assigns.filters
-
-    filters =
-      previous_filters
-      |> Map.merge(filters_param || %{})
-      # A month/year arriving in the URL must show up in the period select too.
-      |> sync_period()
+    # The URL alone holds the filters (every filter event patches it), so none
+    # is carried over from before, and only whitelisted, valid values get in.
+    filters = Filters.from_params(filters_param)
 
     socket =
       socket
       |> assign(:filters, filters)
       |> assign(:return_to, return_to)
+      |> assign(:url_query, url_query(filters, return_to))
       |> maybe_refresh_stream(filters, previous_filters)
       |> apply_action(socket.assigns.live_action, id, for_account)
 
@@ -118,6 +118,35 @@ defmodule CashLensWeb.TransactionLive.Index do
       |> assign(:stream_loaded?, true)
     end
   end
+
+  # Where every filter event ends: the new filters go to the URL of whatever
+  # is open (the list or one of its modals), replacing the history entry rather
+  # than adding one per change, and `handle_params` reads them back from there.
+  defp patch_filters(socket, filters) do
+    query = url_query(filters, socket.assigns.return_to)
+    {:noreply, push_patch(socket, to: current_path(socket.assigns, query), replace: true)}
+  end
+
+  defp current_path(%{live_action: :new}, query), do: ~p"/transactions/new?#{query}"
+
+  defp current_path(%{live_action: :show, show_transaction: %Transaction{} = tx}, query),
+    do: ~p"/transactions/#{tx}?#{query}"
+
+  defp current_path(%{live_action: :edit, form_transaction: %Transaction{} = tx}, query),
+    do: ~p"/transactions/#{tx}/edit?#{query}"
+
+  defp current_path(_assigns, query), do: ~p"/transactions?#{query}"
+
+  # The list behind the modals, where closing or saving one goes back to.
+  defp list_path(socket), do: ~p"/transactions?#{socket.assigns.url_query}"
+
+  # The query every link of the screen carries, so opening or closing a modal
+  # keeps the list as it is: the filters and `return_to`, when there is one,
+  # in alphabetical key order.
+  defp url_query(filters, return_to) when is_binary(return_to) and return_to != "",
+    do: Enum.sort([{"return_to", return_to} | Filters.to_query(filters)])
+
+  defp url_query(filters, _return_to), do: Filters.to_query(filters)
 
   defp apply_action(socket, :new, _id, for_account) do
     socket
@@ -397,7 +426,7 @@ defmodule CashLensWeb.TransactionLive.Index do
 
   @impl true
   def handle_event("close_transaction_modal", _params, socket) do
-    {:noreply, push_patch(socket, to: ~p"/transactions")}
+    {:noreply, push_patch(socket, to: list_path(socket))}
   end
 
   def handle_event("close_modal", _params, socket) do
@@ -604,32 +633,18 @@ defmodule CashLensWeb.TransactionLive.Index do
   @impl true
   def handle_event("toggle_sort", _params, socket) do
     new_order = if socket.assigns.filters["sort_order"] == "desc", do: "asc", else: "desc"
-    new_filters = Map.put(socket.assigns.filters, "sort_order", new_order)
 
-    {:noreply,
-     socket
-     |> assign(:filters, new_filters)
-     |> refresh_transactions_page1(new_filters)}
+    patch_filters(socket, Map.put(socket.assigns.filters, "sort_order", new_order))
   end
 
   @impl true
   def handle_event("clear_filter", %{"field" => field}, socket) do
-    new_filters = Map.put(socket.assigns.filters, field, "")
-
-    {:noreply,
-     socket
-     |> assign(:filters, new_filters)
-     |> refresh_transactions_page1(new_filters)}
+    patch_filters(socket, Map.put(socket.assigns.filters, field, ""))
   end
 
   @impl true
   def handle_event("clear_filters", _params, socket) do
-    filters = default_filters()
-
-    {:noreply,
-     socket
-     |> assign(:filters, filters)
-     |> refresh_transactions_page1(filters)}
+    patch_filters(socket, Filters.defaults())
   end
 
   @impl true
@@ -640,10 +655,7 @@ defmodule CashLensWeb.TransactionLive.Index do
       |> Map.put("date_to", to)
       |> Map.put("date", "")
 
-    {:noreply,
-     socket
-     |> assign(:filters, new_filters)
-     |> refresh_transactions_page1(new_filters)}
+    patch_filters(socket, new_filters)
   end
 
   @impl true
@@ -656,10 +668,7 @@ defmodule CashLensWeb.TransactionLive.Index do
       |> Map.put("type", "")
       |> Map.put("category_id", "")
 
-    {:noreply,
-     socket
-     |> assign(:filters, new_filters)
-     |> refresh_transactions_page1(new_filters)}
+    patch_filters(socket, new_filters)
   end
 
   @impl true
@@ -682,12 +691,9 @@ defmodule CashLensWeb.TransactionLive.Index do
       socket.assigns.filters
       |> Map.put("month", "#{new_m}")
       |> Map.put("year", "#{new_y}")
-      |> sync_period()
+      |> Filters.sync_period()
 
-    {:noreply,
-     socket
-     |> assign(:filters, new_filters)
-     |> refresh_transactions_page1(new_filters)}
+    patch_filters(socket, new_filters)
   end
 
   @impl true
@@ -710,12 +716,9 @@ defmodule CashLensWeb.TransactionLive.Index do
       socket.assigns.filters
       |> Map.put("month", "#{new_m}")
       |> Map.put("year", "#{new_y}")
-      |> sync_period()
+      |> Filters.sync_period()
 
-    {:noreply,
-     socket
-     |> assign(:filters, new_filters)
-     |> refresh_transactions_page1(new_filters)}
+    patch_filters(socket, new_filters)
   end
 
   @impl true
@@ -730,12 +733,9 @@ defmodule CashLensWeb.TransactionLive.Index do
       |> Map.put("sort_order", if(enabling, do: "asc", else: "desc"))
       |> Map.put("month", "")
       |> Map.put("year", "")
-      |> sync_period()
+      |> Filters.sync_period()
 
-    {:noreply,
-     socket
-     |> assign(:filters, new_filters)
-     |> refresh_transactions_page1(new_filters)}
+    patch_filters(socket, new_filters)
   end
 
   @impl true
@@ -748,10 +748,7 @@ defmodule CashLensWeb.TransactionLive.Index do
       |> Map.put("category_id", "")
       |> Map.put("unmatched_transfers", "")
 
-    {:noreply,
-     socket
-     |> assign(:filters, new_filters)
-     |> refresh_transactions_page1(new_filters)}
+    patch_filters(socket, new_filters)
   end
 
   @impl true
@@ -764,7 +761,7 @@ defmodule CashLensWeb.TransactionLive.Index do
       items =
         Transactions.list_transactions(
           socket.assigns.current_user,
-          map_filters(socket.assigns.filters),
+          Filters.map_filters(socket.assigns.filters),
           next_page
         )
 
@@ -843,10 +840,7 @@ defmodule CashLensWeb.TransactionLive.Index do
       |> Map.merge(safe_params)
       |> normalize_period(safe_params)
 
-    {:noreply,
-     socket
-     |> assign(:filters, new_filters)
-     |> refresh_transactions_page1(new_filters)}
+    patch_filters(socket, new_filters)
   end
 
   @impl true
@@ -862,7 +856,7 @@ defmodule CashLensWeb.TransactionLive.Index do
      |> insert_saved_transaction(transaction, action)
      |> assign(:pending_count, count_pending(socket))
      |> calculate_summary()
-     |> push_patch(to: ~p"/transactions")}
+     |> push_patch(to: list_path(socket))}
   end
 
   @impl true
@@ -880,7 +874,7 @@ defmodule CashLensWeb.TransactionLive.Index do
     {:noreply,
      socket
      |> put_flash(:info, "Transação idêntica já existe — nada foi criado.")
-     |> push_patch(to: ~p"/transactions")}
+     |> push_patch(to: list_path(socket))}
   end
 
   @impl true
@@ -1185,7 +1179,7 @@ defmodule CashLensWeb.TransactionLive.Index do
   end
 
   defp matches_filters?(tx, filters, transfer_category_id) do
-    mapped = map_filters(filters)
+    mapped = Filters.map_filters(filters)
 
     category_match?(tx, mapped["category_id"]) &&
       search_match?(tx, mapped["search"]) &&
@@ -1210,8 +1204,6 @@ defmodule CashLensWeb.TransactionLive.Index do
   defp type_match?(_tx, ""), do: true
   defp type_match?(tx, "debit"), do: Decimal.lt?(tx.amount, 0)
   defp type_match?(tx, "credit"), do: Decimal.gt?(tx.amount, 0)
-
-  defp unmatched_match?(_tx, "false", _), do: true
 
   defp unmatched_match?(tx, "true", transfer_category_id) do
     is_nil(tx.transfer_key) && tx.category_id == transfer_category_id
@@ -1252,7 +1244,11 @@ defmodule CashLensWeb.TransactionLive.Index do
 
   defp refresh_transactions_page1(socket, filters) do
     db_transactions =
-      Transactions.list_transactions(socket.assigns.current_user, map_filters(filters), 1)
+      Transactions.list_transactions(
+        socket.assigns.current_user,
+        Filters.map_filters(filters),
+        1
+      )
 
     socket
     |> assign(:page, 1)
@@ -1268,8 +1264,8 @@ defmodule CashLensWeb.TransactionLive.Index do
   end
 
   defp calculate_summary(socket) do
-    mapped = map_filters(socket.assigns.filters)
-    active? = filters_active?(socket.assigns.filters)
+    mapped = Filters.map_filters(socket.assigns.filters)
+    active? = Filters.active?(socket.assigns.filters)
 
     # The count only ever backs the filtered-summary card, so it is not worth
     # a COUNT(*) over the whole table while the health bar is the one showing.
@@ -1337,18 +1333,6 @@ defmodule CashLensWeb.TransactionLive.Index do
 
   defp normalize_period(filters, _params), do: filters
 
-  # Keeps the select in sync when month/year are changed by something other
-  # than the select itself (month arrows, "Pendentes", "Limpar filtros").
-  defp sync_period(filters) do
-    case {filters["year"], filters["month"]} do
-      {year, month} when year in [nil, ""] or month in [nil, ""] ->
-        Map.put(filters, "period", "")
-
-      {year, month} ->
-        Map.put(filters, "period", "#{year}-#{String.pad_leading(month, 2, "0")}")
-    end
-  end
-
   # Last 12 months, newest first, as `{label, value}` pairs for the select.
   # A period arriving from outside that window (a deep link from the month
   # closing screen, say) is prepended so the select still shows what is
@@ -1384,48 +1368,4 @@ defmodule CashLensWeb.TransactionLive.Index do
   defp pad2(month), do: month |> Integer.to_string() |> String.pad_leading(2, "0")
 
   defp page_size, do: Transactions.default_page_size()
-
-  defp default_filters do
-    %{
-      "search" => "",
-      "period" => "",
-      "account_id" => "",
-      "category_id" => "",
-      "date" => "",
-      "date_from" => "",
-      "date_to" => "",
-      "amount" => "",
-      "sort_order" => "desc",
-      "type" => "",
-      "month" => "",
-      "year" => "",
-      "unmatched_transfers" => ""
-    }
-  end
-
-  # A filter is considered "active" when any field other than sort_order
-  # has a non-empty value.
-  defp filters_active?(filters) do
-    filters
-    |> Map.drop(["sort_order"])
-    |> Map.values()
-    |> Enum.any?(&(&1 not in [nil, ""]))
-  end
-
-  defp map_filters(filters) do
-    %{
-      "search" => filters["search"],
-      "account_id" => filters["account_id"],
-      "category_id" => filters["category_id"],
-      "date" => filters["date"],
-      "date_from" => filters["date_from"],
-      "date_to" => filters["date_to"],
-      "amount" => filters["amount"],
-      "sort_order" => filters["sort_order"],
-      "type" => filters["type"],
-      "month" => filters["month"],
-      "year" => filters["year"],
-      "unmatched_transfers" => filters["unmatched_transfers"]
-    }
-  end
 end

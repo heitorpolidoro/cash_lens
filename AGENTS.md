@@ -263,13 +263,21 @@ lib/cash_lens/                     Business logic ("contexts") — framework-agn
                                                             block. Route resolved by
                                                             `Phoenix.Router.route_info/4`, one clause
                                                             per route pattern (so far `/`,
-                                                            `/months/:year/:month`, `/forecast`);
+                                                            `/months/:year/:month`, `/forecast` and
+                                                            the four `/transactions` routes);
                                                             formats the screens' own data
                                                             (`DashboardSummary`, `MonthData`,
                                                             `Forecast` + `BankruptcyCard`) and issues
                                                             no query; other routes give one
                                                             `Tela: … (<path>)` line; capped at 60
                                                             lines / 4000 bytes; never raises
+                                      screen_context/transactions.ex — the `/transactions` summary
+                                                            (and its new/detail/edit modals): the
+                                                            filters read with `TransactionLive.Filters`,
+                                                            count, `get_filtered_summary/2` totals,
+                                                            health line when unfiltered and the first
+                                                            15 rows, all through the user-scoped
+                                                            `Transactions` context functions
   settings.ex                      Flat-file (settings.json) key/value UI preferences
   workers/                         Oban workers (e.g. recalculate_balance_worker.ex)
   repo.ex                          Runtime repo (app role); binds the current user for row-level security
@@ -293,6 +301,12 @@ lib/cash_lens_web/                 Web layer (Phoenix)
                                       month_live/month_data.ex — the month screen's period parsing
                                       and its single-month and comparison builders, shared by
                                       `MonthLive.Show` and the assistant's screen summary
+                                      transaction_live/filters.ex — the transactions screen's
+                                      filters, kept in the URL query string: defaults,
+                                      `from_params/1` (whitelisted keys, valid values only, never
+                                      raises), `to_query/1` (non-default pairs, alphabetical),
+                                      `active?/1`, `map_filters/1` and `sync_period/1`; shared by
+                                      `TransactionLive.Index` and the assistant's screen summary
   controllers/api/                 JSON REST controllers (accounts, categories, transactions,
                                       balances, installment_groups)
   components/                      Shared UI components + app layouts

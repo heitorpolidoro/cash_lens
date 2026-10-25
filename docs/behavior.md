@@ -10,7 +10,7 @@ What Cash Lens does today, one short line per observable behavior, each with a `
 - Another user's account is never read or changed. (`test/cash_lens/accounts_tenancy_test.exs`)
 
 ## Transactions
-- The statement is a filterable, infinite-scroll list; new, detail and edit open as modals over it. (`lib/cash_lens_web/live/transaction_live/index.ex`)
+- The statement is a filterable, infinite-scroll list whose filters live in the URL query string (reloading or sharing the URL keeps them); new, detail and edit open as modals over it. (`lib/cash_lens_web/live/transaction_live/index.ex`) (CL-79)
 - A manual transaction is created from a signed amount input. (`lib/cash_lens/transactions/amount_input.ex`)
 - Changing a transaction's category inline saves immediately. (`lib/cash_lens_web/live/transaction_live/quick_category_component.ex`)
 - An uncategorized transaction gets a category suggestion from how identical descriptions were categorized before. (`lib/cash_lens/transactions/category_suggester.ex`)
@@ -119,7 +119,7 @@ What Cash Lens does today, one short line per observable behavior, each with a `
 - A failed question returns a typed error and never crashes; only unexpected failures are reported to Sentry. (`test/cash_lens/assistant/end_to_end_test.exs`)
 - Every logged-in screen shows a floating button that opens a side chat panel with the financial assistant, whose conversation survives navigation and reloads. (`lib/cash_lens_web/live/assistant_panel_live.ex`) (CL-72)
 - Assistant API failures appear in the panel as fixed Portuguese messages per error type, with a retry button for transient ones. (`lib/cash_lens_web/live/assistant_panel_live.ex`) (CL-72)
-- A message sent from `/`, `/months/:year/:month` or `/forecast` carries a text summary of that screen (at most 60 lines and 4000 bytes) built from the screen's own data for the logged-in user; other routes send only the screen name and path. (`lib/cash_lens/assistant/screen_context.ex`) (CL-78)
+- A message sent from `/`, `/months/:year/:month`, `/forecast` or `/transactions` carries a text summary of that screen (at most 60 lines and 4000 bytes) built from the screen's own data for the logged-in user; other routes send only the screen name and path. (`lib/cash_lens/assistant/screen_context.ex`) (CL-79)
 
 ## JSON API and health
 - `/api` serves accounts, categories, transactions (no create), balances (read-only) and installment groups (no create). (`lib/cash_lens_web/router.ex`)
