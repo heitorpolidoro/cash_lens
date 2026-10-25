@@ -100,9 +100,12 @@ defmodule CashLens.Assistant.RetryTest do
   end
 
   describe "screen_context/3" do
-    test "returns the path and params", %{user: user} do
-      assert Assistant.screen_context(user, "/months/2026/9", %{"compare" => "1"}) ==
-               %{"path" => "/months/2026/9", "params" => %{"compare" => "1"}}
+    # The summary itself is covered by CashLens.Assistant.ScreenContextTest.
+    test "returns the text summary of the screen, without echoing the params", %{user: user} do
+      summary = Assistant.screen_context(user, "/months/2026/9", %{"compare" => "1"})
+
+      assert String.starts_with?(summary, "Tela: Fechamento do Mês (/months/2026/9)\n")
+      refute summary =~ "compare"
     end
 
     test "a path that is not absolute or is too long yields nil", %{user: user} do

@@ -195,8 +195,8 @@ lib/cash_lens/                     Business logic ("contexts") — framework-agn
                                       `ask/4` (returns the saved final message or a typed
                                       `ask_error` atom, never raises), `retry/2` (re-runs the loop on
                                       the saved history, no new user message), `screen_context/3`
-                                      (the screen's path and params; CL-73 fills it in) and
-                                      `incomplete?/1`
+                                      (the text summary of the screen at a path, from
+                                      `Assistant.ScreenContext`) and `incomplete?/1`
   privacy.ex                       Owned-data registry (`@owned`) behind `export/1` and `delete_account/2`
   health.ex                        DB check behind `GET /health`
   ownership.ex                     Tenant isolation helpers: `domain_schemas/0`, `scope/2` (the
@@ -258,6 +258,18 @@ lib/cash_lens/                     Business logic ("contexts") — framework-agn
                                                             becomes `{:error, :unexpected}`; the result
                                                             is broadcast on
                                                             `"assistant:<user_id>:<conversation_id>"`
+                                      screen_context.ex   — `screen_context/3`: plain-text summary of
+                                                            the screen at a path, the `<tela_atual>`
+                                                            block. Route resolved by
+                                                            `Phoenix.Router.route_info/4`, one clause
+                                                            per route pattern (so far `/`,
+                                                            `/months/:year/:month`, `/forecast`);
+                                                            formats the screens' own data
+                                                            (`DashboardSummary`, `MonthData`,
+                                                            `Forecast` + `BankruptcyCard`) and issues
+                                                            no query; other routes give one
+                                                            `Tela: … (<path>)` line; capped at 60
+                                                            lines / 4000 bytes; never raises
   settings.ex                      Flat-file (settings.json) key/value UI preferences
   workers/                         Oban workers (e.g. recalculate_balance_worker.ex)
   repo.ex                          Runtime repo (app role); binds the current user for row-level security
@@ -278,10 +290,17 @@ lib/cash_lens_web/                 Web layer (Phoenix)
                                       side chat panel: a sticky LiveView rendered by the app layout
                                       for a logged-in user; the `AssistantPanel` hook in app.js sends
                                       the screen location and keeps the conversation across reloads)
+                                      month_live/month_data.ex — the month screen's period parsing
+                                      and its single-month and comparison builders, shared by
+                                      `MonthLive.Show` and the assistant's screen summary
   controllers/api/                 JSON REST controllers (accounts, categories, transactions,
                                       balances, installment_groups)
   components/                      Shared UI components + app layouts
-  formatters.ex                    Shared view-layer formatting helpers (currency, dates, etc.)
+  dashboard_summary.ex             `DashboardSummary.build/2`: every figure of the dashboard (`/`),
+                                      the assigns `PageController.home/2` renders and the
+                                      assistant's screen summary reads
+  formatters.ex                    Shared view-layer formatting helpers (currency, signed deltas,
+                                      dates, etc.)
 
 lib/mix/tasks/                     Custom mix tasks (db.provision, db.verify_role, import, backfill_statements,
                                       assistant.ask, migrate_ourocard_txt, recompute_competencia,

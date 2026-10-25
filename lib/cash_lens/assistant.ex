@@ -18,6 +18,7 @@ defmodule CashLens.Assistant do
   alias CashLens.Assistant.ConversationLoop
   alias CashLens.Assistant.Message
   alias CashLens.Assistant.Prompt
+  alias CashLens.Assistant.ScreenContext
   alias CashLens.Ownership
   alias CashLens.Repo
   alias CashLens.Users.User
@@ -169,13 +170,15 @@ defmodule CashLens.Assistant do
 
   @doc """
   What the user is looking at, given the screen's path and decoded query
-  params; the `screen_context` argument of `ask/4`. `nil` for a path that is
-  not absolute or longer than #{@max_location_bytes} bytes.
+  params: the text summary of that screen built by
+  `CashLens.Assistant.ScreenContext.screen_context/3`, the `screen_context`
+  argument of `ask/4`. `nil` for a path that is not absolute or longer than
+  #{@max_location_bytes} bytes.
   """
-  @spec screen_context(struct(), String.t() | nil, map()) :: map() | nil
-  def screen_context(%User{}, "/" <> _ = path, params)
+  @spec screen_context(struct(), String.t() | nil, map()) :: String.t() | nil
+  def screen_context(%User{} = user, "/" <> _ = path, params)
       when byte_size(path) <= @max_location_bytes and is_map(params),
-      do: %{"path" => path, "params" => params}
+      do: ScreenContext.screen_context(user, path, params)
 
   def screen_context(%User{}, _path, _params), do: nil
 

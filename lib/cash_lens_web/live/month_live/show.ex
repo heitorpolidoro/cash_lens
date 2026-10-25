@@ -7,27 +7,27 @@ defmodule CashLensWeb.MonthLive.Show do
   base (older) month. The pair is kept strictly chronological — base before
   analysis — both when the params arrive and when the navigation controls are
   used, so the "Diferença" column always reads *analysis − base*.
+
+  The figures come from `CashLensWeb.MonthLive.MonthData`; this module keeps the
+  navigation and the rendering.
   """
   use CashLensWeb, :live_view
 
-  alias CashLens.Accounting
   alias CashLens.Transactions
+  alias CashLensWeb.MonthLive.MonthData
   alias CashLensWeb.MonthLive.MonthPanel
 
   @years_back 6
   @years_ahead 1
-  # `list_balances/3` is paginated; one month never has more rows than the number
-  # of accounts, so a single generous page covers it.
-  @balances_page_size 500
 
   @impl true
   def mount(_params, _session, socket), do: {:ok, socket}
 
   @impl true
   def handle_params(%{"year" => year, "month" => month} = params, _uri, socket) do
-    case parse_period(year, month) do
+    case MonthData.parse_period(year, month) do
       {:ok, analysis} ->
-        {:noreply, apply_period(socket, analysis, base_period(params, analysis))}
+        {:noreply, apply_period(socket, analysis, MonthData.base_period(params, analysis))}
 
       :error ->
         today = Date.utc_today()
@@ -42,14 +42,15 @@ defmodule CashLensWeb.MonthLive.Show do
     to =
       if socket.assigns.comparison,
         do: period_path(analysis, nil),
-        else: period_path(analysis, previous_month(analysis))
+        else: period_path(analysis, MonthData.previous_month(analysis))
 
     {:noreply, push_patch(socket, to: to)}
   end
 
   @impl true
   def handle_event("nav", %{"scope" => scope, "unit" => unit, "dir" => dir}, socket) do
-    {:noreply, move(socket, scope, fn period -> shift(period, unit, String.to_integer(dir)) end)}
+    {:noreply,
+     move(socket, scope, fn period -> MonthData.shift(period, unit, String.to_integer(dir)) end)}
   end
 
   @impl true
@@ -129,7 +130,7 @@ defmodule CashLensWeb.MonthLive.Show do
         "analysis" -> {period_of(base), fun.(period_of(analysis))}
       end
 
-    if before?(new_base, new_analysis) do
+    if MonthData.before?(new_base, new_analysis) do
       push_patch(socket, to: period_path(new_analysis, new_base))
     else
       socket
@@ -140,175 +141,16 @@ defmodule CashLensWeb.MonthLive.Show do
     socket
     |> assign(:year_options, year_options([analysis]))
     |> assign(:comparison, nil)
-    |> assign(:single, build_single(socket.assigns.current_user, analysis))
+    |> assign(:single, MonthData.build_single(socket.assigns.current_user, analysis))
   end
 
   defp apply_period(socket, analysis, base) do
     socket
     |> assign(:year_options, year_options([analysis, base]))
     |> assign(:single, nil)
-    |> assign(:comparison, build_comparison(socket.assigns.current_user, base, analysis))
-  end
-
-  defp build_single(user, {year, month}) do
-    {opening, final} = consolidated_balances(user, year, month)
-    income_rows = Transactions.get_month_income_breakdown(user, year, month)
-    expense_rows = Transactions.get_month_category_breakdown(user, year, month)
-    income_total = total_of(income_rows)
-    expense_total = total_of(expense_rows)
-
-    %{
-      year: year,
-      month: month,
-      opening_balance: opening,
-      final_balance: final,
-      income_total: income_total,
-      expense_total: expense_total,
-      net: Decimal.sub(income_total, expense_total),
-      income_rows: with_pct(income_rows, income_total),
-      expense_rows: with_pct(expense_rows, expense_total),
-      expanded: MapSet.new(),
-      transactions: %{}
-    }
-  end
-
-  defp build_comparison(user, base, analysis) do
-    base_totals = month_totals(user, base)
-    analysis_totals = month_totals(user, analysis)
-
-    %{
-      base: base_totals,
-      analysis: analysis_totals,
-      income_rows:
-        union_rows(
-          base_totals.income_breakdown,
-          analysis_totals.income_breakdown,
-          base_totals.income_total,
-          analysis_totals.income_total
-        ),
-      expense_rows:
-        union_rows(
-          base_totals.expense_breakdown,
-          analysis_totals.expense_breakdown,
-          base_totals.expense_total,
-          analysis_totals.expense_total
-        ),
-      income_delta: Decimal.sub(analysis_totals.income_total, base_totals.income_total),
-      expense_delta: Decimal.sub(analysis_totals.expense_total, base_totals.expense_total),
-      net_delta: Decimal.sub(analysis_totals.net, base_totals.net),
-      blocked: blocked_moves(base, analysis)
-    }
-  end
-
-  defp month_totals(user, {year, month}) do
-    income_breakdown = Transactions.get_month_income_breakdown(user, year, month)
-    expense_breakdown = Transactions.get_month_category_breakdown(user, year, month)
-    income_total = total_of(income_breakdown)
-    expense_total = total_of(expense_breakdown)
-
-    %{
-      year: year,
-      month: month,
-      income_total: income_total,
-      expense_total: expense_total,
-      net: Decimal.sub(income_total, expense_total),
-      income_breakdown: income_breakdown,
-      expense_breakdown: expense_breakdown
-    }
-  end
-
-  # The active union of both months: every category that moved in at least one of
-  # them. A category that moved in only one side still gets a row on the other,
-  # showing R$ 0,00 and the delta; a category that moved in neither is absent
-  # altogether (breakdown queries only return non-zero categories).
-  #
-  # The analysed month's own ranking drives the shared order, with the
-  # base-only categories appended in the base month's ranking, so both panels
-  # print the same rows on the same lines.
-  defp union_rows(base_rows, analysis_rows, base_total, analysis_total) do
-    base_by_id = Map.new(base_rows, &{&1.category_id, &1})
-    analysis_by_id = Map.new(analysis_rows, &{&1.category_id, &1})
-
-    base_only = Enum.reject(base_rows, &Map.has_key?(analysis_by_id, &1.category_id))
-
-    Enum.map(analysis_rows ++ base_only, fn row ->
-      base_value = row_total(base_by_id[row.category_id])
-      analysis_value = row_total(analysis_by_id[row.category_id])
-
-      %{
-        category_id: row.category_id,
-        name: row.name,
-        type: row.type,
-        base_total: base_value,
-        analysis_total: analysis_value,
-        base_pct: percentage(base_value, base_total),
-        analysis_pct: percentage(analysis_value, analysis_total),
-        delta: Decimal.sub(analysis_value, base_value)
-      }
-    end)
-  end
-
-  # This screen reports one transaction universe and one only: the month on a
-  # cash basis, as the category breakdowns see it — accounts with
-  # `is_credit_card == false`, minus transfers and opening balances. A card
-  # purchase is not a cash movement; it reaches the month through the bill
-  # payment, which is opened into the purchases' categories (dated by the
-  # payment). What the purchases do not explain stays in the
-  # "Cartão de Crédito (não detalhado)" expense row.
-  #
-  # So both `Receitas`/`Despesas` totals are summed straight from the rows of
-  # `get_month_income_breakdown/2` and `get_month_category_breakdown/2` rather
-  # than read from `Transactions.get_monthly_summary/1`. Deriving the total from
-  # the same rows the table prints is what keeps `% do total` a true share: the
-  # denominator is by construction the sum of the numerators, so the rows always
-  # add up to the KPI card above them and no percentage can exceed 100%.
-  #
-  # `opening_balance`/`final_balance` are deliberately NOT part of this universe
-  # — see `consolidated_balances/3`, they are a cash position, not a flow.
-  defp total_of(rows), do: Enum.reduce(rows, Decimal.new(0), &Decimal.add(&2, &1.total))
-
-  defp row_total(nil), do: Decimal.new(0)
-  defp row_total(row), do: row.total
-
-  defp with_pct(rows, total) do
-    Enum.map(rows, &Map.put(&1, :pct, percentage(&1.total, total)))
-  end
-
-  defp percentage(value, total) do
-    if Decimal.gt?(total, 0),
-      do: value |> Decimal.div(total) |> Decimal.mult(100) |> Decimal.round(1),
-      else: Decimal.new("0.0")
-  end
-
-  # Consolidated opening/closing cash position of the month. Credit-card accounts
-  # are left out: their balance is a debt, not cash on hand.
-  defp consolidated_balances(user, year, month) do
-    user
-    |> Accounting.list_balances(%{"year" => year, "month" => month}, 1, @balances_page_size)
-    |> Enum.reject(&(&1.account && &1.account.is_credit_card))
-    |> Enum.reduce({Decimal.new(0), Decimal.new(0)}, fn balance, {opening, final} ->
-      {Decimal.add(opening, balance.initial_balance || Decimal.new(0)),
-       Decimal.add(final, balance.final_balance || Decimal.new(0))}
-    end)
-  end
-
-  # Which arrows would break the chronological order and must render disabled.
-  defp blocked_moves(base, analysis) do
-    %{
-      "base" => blocked_side(base, fn candidate -> before?(candidate, analysis) end),
-      "analysis" => blocked_side(analysis, fn candidate -> before?(base, candidate) end)
-    }
-  end
-
-  defp blocked_side(period, allowed?) do
-    Map.new(
-      [
-        prev_year: {"year", -1},
-        next_year: {"year", 1},
-        prev_month: {"month", -1},
-        next_month: {"month", 1}
-      ],
-      fn {key, {unit, dir}} -> {key, not allowed?.(shift(period, unit, dir))} end
+    |> assign(
+      :comparison,
+      MonthData.build_comparison(socket.assigns.current_user, base, analysis)
     )
   end
 
@@ -321,49 +163,10 @@ defmodule CashLensWeb.MonthLive.Show do
     end
   end
 
-  defp before?({base_year, base_month}, {year, month}),
-    do: {base_year, base_month} < {year, month}
-
-  defp shift({year, month}, "year", dir), do: {year + dir, month}
-
-  defp shift({year, month}, "month", dir) do
-    case month + dir do
-      0 -> {year - 1, 12}
-      13 -> {year + 1, 1}
-      shifted -> {year, shifted}
-    end
-  end
-
-  defp previous_month(period), do: shift(period, "month", -1)
-
   defp period_path({year, month}, nil), do: ~p"/months/#{year}/#{month}"
 
   defp period_path({year, month}, {base_year, base_month}),
     do: ~p"/months/#{year}/#{month}?compare_year=#{base_year}&compare_month=#{base_month}"
-
-  defp parse_period(year, month) do
-    with {year, ""} <- Integer.parse(year),
-         {month, ""} <- Integer.parse(month),
-         true <- month in 1..12,
-         {:ok, _date} <- Date.new(year, month, 1) do
-      {:ok, {year, month}}
-    else
-      _ -> :error
-    end
-  end
-
-  # A malformed compare pair degrades to "no comparison"; a valid but
-  # non-chronological one is corrected to the month right before the analysed
-  # one rather than flipping the panels under the user.
-  defp base_period(params, analysis) do
-    with year when is_binary(year) <- params["compare_year"],
-         month when is_binary(month) <- params["compare_month"],
-         {:ok, base} <- parse_period(year, month) do
-      if before?(base, analysis), do: base, else: previous_month(analysis)
-    else
-      _ -> nil
-    end
-  end
 
   defp year_options(periods) do
     current = Date.utc_today().year

@@ -145,7 +145,7 @@ defmodule CashLensWeb.AssistantPanelLiveTest do
     assert typed == text_block("Por que setembro foi pior?")
     assert context["text"] =~ "<tela_atual>"
     assert context["text"] =~ "/months/2026/9"
-    assert context["text"] =~ ~s("compare")
+    assert context["text"] =~ "Tela: Fechamento do Mês (/months/2026/9)"
 
     send(task, :go)
     html = replied(view)

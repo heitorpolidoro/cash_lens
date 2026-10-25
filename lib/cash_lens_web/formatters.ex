@@ -41,6 +41,18 @@ defmodule CashLensWeb.Formatters do
   end
 
   @doc """
+  Formats a signed difference or net result as Brazilian currency with its sign
+  in front: "+R$ 1.234,56", "-R$ 1.234,56", or "R$ 0,00" for zero.
+  """
+  def format_delta(value) do
+    cond do
+      Decimal.equal?(value, 0) -> "R$ 0,00"
+      Decimal.negative?(value) -> "-" <> format_currency(Decimal.abs(value))
+      true -> "+" <> format_currency(value)
+    end
+  end
+
+  @doc """
   Formats a Date struct as DD/MM/YYYY.
   """
   def format_date(nil), do: ""

@@ -25,6 +25,17 @@ defmodule CashLensWeb.FormattersTest do
     end
   end
 
+  describe "format_delta/1" do
+    test "puts the sign in front of the money" do
+      assert Formatters.format_delta(Decimal.new("1234.56")) == "+R$ 1.234,56"
+      assert Formatters.format_delta(Decimal.new("-1234.56")) == "-R$ 1.234,56"
+    end
+
+    test "zero has no sign" do
+      assert Formatters.format_delta(Decimal.new("0.00")) == "R$ 0,00"
+    end
+  end
+
   describe "format_date/1" do
     test "formats nil as empty string" do
       assert Formatters.format_date(nil) == ""

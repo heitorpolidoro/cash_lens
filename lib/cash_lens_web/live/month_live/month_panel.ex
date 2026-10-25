@@ -571,15 +571,8 @@ defmodule CashLensWeb.MonthLive.MonthPanel do
 
   defp positive?(value), do: not Decimal.negative?(value)
 
-  # Signed, Brazilian-style money used for deltas and net results:
-  # "+R$ 1.234,56", "-R$ 1.234,56" or "R$ 0,00".
-  defp format_delta(value) do
-    cond do
-      Decimal.equal?(value, 0) -> "R$ 0,00"
-      Decimal.negative?(value) -> "-" <> format_currency(Decimal.abs(value))
-      true -> "+" <> format_currency(value)
-    end
-  end
+  # Deltas and net results read through `CashLensWeb.Formatters.format_delta/1`
+  # (imported), the same signed money the assistant's summary of this screen uses.
 
   # Income and expenses read the same number in opposite directions: earning more
   # is good, spending more is not.
