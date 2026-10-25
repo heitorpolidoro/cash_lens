@@ -262,13 +262,19 @@ lib/cash_lens/                     Business logic ("contexts") — framework-agn
                                                             the screen at a path, the `<tela_atual>`
                                                             block. Route resolved by
                                                             `Phoenix.Router.route_info/4`, one clause
-                                                            per route pattern (so far `/`,
-                                                            `/months/:year/:month`, `/forecast` and
-                                                            the four `/transactions` routes);
-                                                            formats the screens' own data
-                                                            (`DashboardSummary`, `MonthData`,
-                                                            `Forecast` + `BankruptcyCard`) and issues
-                                                            no query; other routes give one
+                                                            per route pattern (`/`,
+                                                            `/months/:year/:month`, `/forecast`, the
+                                                            four `/transactions` routes,
+                                                            `/categories/:id`, `/accounts/:id`,
+                                                            `/recurring_items` and its modals,
+                                                            `/installments`, `/statements`,
+                                                            `/balances`); formats the screens' own
+                                                            data (`DashboardSummary`, `MonthData`,
+                                                            `Forecast` + `BankruptcyCard`, the
+                                                            `screen_context/` formatters) and issues
+                                                            no query; other routes, and a category,
+                                                            account, recurring-item or statement id
+                                                            the screen turns away, give one
                                                             `Tela: … (<path>)` line; capped at 60
                                                             lines / 4000 bytes; never raises
                                       screen_context/transactions.ex — the `/transactions` summary
@@ -278,6 +284,12 @@ lib/cash_lens/                     Business logic ("contexts") — framework-agn
                                                             health line when unfiltered and the first
                                                             15 rows, all through the user-scoped
                                                             `Transactions` context functions
+                                      screen_context/     — one formatter per detail/list screen
+                                                            (category, account, recurring_items,
+                                                            installments, statements, balances),
+                                                            each over the context calls its screen
+                                                            makes; format.ex holds their shared text
+                                                            helpers (money, dates, printable, fold)
   settings.ex                      Flat-file (settings.json) key/value UI preferences
   workers/                         Oban workers (e.g. recalculate_balance_worker.ex)
   repo.ex                          Runtime repo (app role); binds the current user for row-level security
@@ -307,6 +319,12 @@ lib/cash_lens_web/                 Web layer (Phoenix)
                                       raises), `to_query/1` (non-default pairs, alphabetical),
                                       `active?/1`, `map_filters/1` and `sync_period/1`; shared by
                                       `TransactionLive.Index` and the assistant's screen summary
+                                      balance_live/balance_data.ex — the balances screen's URL
+                                      filters (`filters_from_params/2`, `to_query/2`) and its rows
+                                      and totals (`load/2`), shared with the assistant's summary
+                                      installment_live/installment_data.ex — the installments
+                                      screen's URL filters and data (`filters_from_params/1`,
+                                      `load/2`), shared with the assistant's summary
   controllers/api/                 JSON REST controllers (accounts, categories, transactions,
                                       balances, installment_groups)
   components/                      Shared UI components + app layouts

@@ -1,9 +1,9 @@
 defmodule CashLensWeb.BalanceLive.Index do
   use CashLensWeb, :live_view
 
-  alias CashLens.Accounting
   alias CashLens.Accounting.BalanceAdjuster
   alias CashLens.Accounts
+  alias CashLensWeb.BalanceLive.BalanceData
 
   @impl true
   def render(assigns) do
@@ -340,7 +340,7 @@ defmodule CashLensWeb.BalanceLive.Index do
   # The group's line: each column summed as it stands (internal transfers
   # included), no adjust button -- a group is not an account.
   defp group_row(assigns) do
-    assigns = assign(assigns, :sums, group_sums(assigns.group.members))
+    assigns = assign(assigns, :sums, BalanceData.totals(assigns.group.members))
 
     ~H"""
     <tr
@@ -362,39 +362,32 @@ defmodule CashLensWeb.BalanceLive.Index do
     """
   end
 
-  defp group_sums(balances), do: calculate_totals(balances)
-
   @impl true
   def mount(_params, _session, socket) do
-    today = Date.utc_today()
-
-    filters = %{
-      "account_id" => "",
-      "month" => to_string(today.month),
-      "year" => to_string(today.year)
-    }
-
     {:ok,
      socket
      |> assign(:page_title, "Saldos")
      |> assign(:accounts, Accounts.list_accounts(socket.assigns.current_user))
-     |> assign(:filters, filters)
-     |> close_adjust_modal()
-     |> load_balances(filters)}
+     |> close_adjust_modal()}
+  end
+
+  # The filters live in the URL, so a reload or a shared link shows the same
+  # rows: they are read here and only here.
+  @impl true
+  def handle_params(params, _uri, socket) do
+    filters = BalanceData.filters_from_params(params, Date.utc_today())
+
+    {:noreply, socket |> assign(:filters, filters) |> load_balances(filters)}
   end
 
   @impl true
   def handle_event("filter", params, socket) do
-    filters = Map.take(params, ["account_id", "month", "year"])
-
-    {:noreply, socket |> assign(:filters, filters) |> load_balances(filters)}
+    {:noreply, patch_filters(socket, params)}
   end
 
   @impl true
   def handle_event("clear_filters", _params, socket) do
-    filters = %{"account_id" => "", "month" => "", "year" => ""}
-
-    {:noreply, socket |> assign(:filters, filters) |> load_balances(filters)}
+    {:noreply, patch_filters(socket, %{"account_id" => "", "month" => "", "year" => ""})}
   end
 
   @impl true
@@ -551,60 +544,28 @@ defmodule CashLensWeb.BalanceLive.Index do
     |> assign(:adjust_error, nil)
   end
 
+  # A filter change only rewrites the URL; `handle_params/3` loads what it
+  # selects. `replace` keeps each pick from becoming a history entry.
+  defp patch_filters(socket, params) do
+    today = Date.utc_today()
+    query = params |> BalanceData.filters_from_params(today) |> BalanceData.to_query(today)
+
+    push_patch(socket, to: ~p"/balances?#{query}", replace: true)
+  end
+
   defp load_balances(socket, filters) do
-    {card_balances, cash_balances} =
-      socket.assigns.current_user
-      |> Accounting.list_balances(filters)
-      |> Enum.split_with(&credit_card?/1)
+    data = BalanceData.load(socket.assigns.current_user, filters)
 
     socket
-    |> assign(:cash_balances, cash_balances)
-    |> assign(:card_balances, card_balances)
-    |> assign(:cash_entries, group_entries(cash_balances))
-    |> assign(:card_entries, Enum.map(card_balances, &{:single, &1}))
-    |> assign(:totals, %{
-      cash: calculate_totals(cash_balances),
-      cards: calculate_totals(card_balances)
-    })
+    |> assign(data)
+    |> assign(:cash_entries, group_entries(data.cash_balances))
+    |> assign(:card_entries, Enum.map(data.card_balances, &{:single, &1}))
   end
 
   # Rows only; the totals below keep summing the flat list, so a group is never
   # counted twice. Month by month: a group exists per period.
   defp group_entries(balances) do
     Accounts.group_rows(balances, & &1.account, &{&1.year, &1.month})
-  end
-
-  # A balance whose account was deleted is listed with the cash accounts: there
-  # is no evidence it ever belonged to a credit card.
-  defp credit_card?(%{account: %{is_credit_card: true}}), do: true
-  defp credit_card?(_balance), do: false
-
-  defp calculate_totals(balances) do
-    Enum.reduce(balances, empty_totals(), fn balance, totals ->
-      %{
-        count: totals.count + 1,
-        initial_balance: Decimal.add(totals.initial_balance, balance.initial_balance),
-        income: Decimal.add(totals.income, balance.income),
-        expenses: Decimal.add(totals.expenses, balance.expenses),
-        transfers_in: Decimal.add(totals.transfers_in, balance.transfers_in),
-        transfers_out: Decimal.add(totals.transfers_out, balance.transfers_out),
-        final_balance: Decimal.add(totals.final_balance, balance.final_balance)
-      }
-    end)
-  end
-
-  defp empty_totals do
-    zero = Decimal.new(0)
-
-    %{
-      count: 0,
-      initial_balance: zero,
-      income: zero,
-      expenses: zero,
-      transfers_in: zero,
-      transfers_out: zero,
-      final_balance: zero
-    }
   end
 
   defp parse_decimal(nil), do: :error

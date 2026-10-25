@@ -11,10 +11,13 @@ defmodule CashLensWeb.InstallmentLive.Index do
   """
   use CashLensWeb, :live_view
 
+  # The template reads the type tabs and each row's progress through these.
+  import CashLensWeb.InstallmentLive.InstallmentData, only: [known_types: 0, progress_count: 1]
+
   alias CashLens.Installments
   alias CashLens.Installments.InstallmentGroup
+  alias CashLensWeb.InstallmentLive.InstallmentData
 
-  @projection_months 10
   @relief_preview 5
 
   @impl true
@@ -39,102 +42,13 @@ defmodule CashLensWeb.InstallmentLive.Index do
   def handle_params(params, _uri, socket) do
     {:noreply,
      socket
-     |> assign(:type_filter, filter_value(params["type"], known_types(), "all"))
-     |> assign(:status_filter, filter_value(params["status"], ~w(active completed all), "active"))
-     |> assign(:query, params["q"] || "")
+     |> assign(InstallmentData.filters_from_params(params))
      |> load_data()}
   end
 
-  defp known_types, do: ["all" | Installments.commitment_types()]
-
-  defp filter_value(value, allowed, default) do
-    if value in allowed, do: value, else: default
-  end
-
   defp load_data(socket) do
-    user = socket.assigns.current_user
-    reference = Installments.current_month()
-    groups = Enum.map(Installments.list_installment_groups(user), &decorate(user, &1))
-
-    socket
-    |> assign(:commitments, filter_commitments(groups, socket.assigns))
-    |> assign(:counts, active_counts(groups))
-    |> assign(:active_count, Enum.count(groups, &(not &1.is_finished)))
-    |> assign(:month_metrics, Installments.monthly_commitment(user, reference))
-    |> assign(:balance, Installments.outstanding_balance(user, reference))
-    |> assign(:relief, Installments.cash_flow_relief(user, reference))
-    |> assign(:projection, Installments.monthly_projection(user, reference, @projection_months))
-    |> assign(:reference_month, reference)
-  end
-
-  defp decorate(user, group) do
-    user
-    |> Installments.get_group_with_progress(group.id)
-    |> then(fn g ->
-      g
-      |> Map.put(:last_installment_date, Installments.last_installment_date(g))
-      |> Map.put(:commitment_type, Installments.commitment_type(g))
-      |> Map.put(:outstanding, Installments.remaining_debt(g))
-      |> Map.put(:elapsed_count, g.installments - Installments.remaining_parcels(g))
-    end)
-  end
-
-  defp filter_commitments(groups, assigns) do
-    groups
-    |> Enum.filter(fn group ->
-      type_match?(group, assigns.type_filter) and
-        status_match?(group, assigns.status_filter) and
-        query_match?(group, assigns.query)
-    end)
-    |> Enum.sort_by(&sort_key/1)
-    |> zebra_by_payoff()
-  end
-
-  # The table is sorted by payoff month, so consecutive rows that share one
-  # share a band. The flag flips on every month change, not on every row, which
-  # is what makes a run of plans ending together read as one block.
-  defp zebra_by_payoff(groups) do
-    {tagged, _, _} =
-      Enum.reduce(groups, {[], nil, false}, fn group, {acc, previous, shaded?} ->
-        key = sort_key(group)
-        shaded? = if is_nil(previous) or key == previous, do: shaded?, else: not shaded?
-        {[Map.put(group, :zebra?, shaded?) | acc], key, shaded?}
-      end)
-
-    Enum.reverse(tagged)
-  end
-
-  defp type_match?(_group, "all"), do: true
-  defp type_match?(group, type), do: group.commitment_type == type
-
-  defp status_match?(_group, "all"), do: true
-  defp status_match?(group, "completed"), do: group.is_finished
-  defp status_match?(group, _active), do: not group.is_finished
-
-  defp query_match?(_group, blank) when blank in [nil, ""], do: true
-
-  defp query_match?(group, needle) do
-    needle = String.downcase(needle)
-
-    [group.description_pattern, group.institution]
-    |> Enum.reject(&is_nil/1)
-    |> Enum.any?(&String.contains?(String.downcase(&1), needle))
-  end
-
-  defp sort_key(group) do
-    case group.last_installment_date do
-      %Date{} = date -> {date.year, date.month}
-      # coveralls-ignore-next-line — defensive: start_date is required in practice.
-      _ -> {9999, 12}
-    end
-  end
-
-  defp active_counts(groups) do
-    active = Enum.reject(groups, & &1.is_finished)
-
-    Map.new(Installments.commitment_types(), fn type ->
-      {type, Enum.count(active, &(&1.commitment_type == type))}
-    end)
+    filters = Map.take(socket.assigns, [:type_filter, :status_filter, :query])
+    assign(socket, InstallmentData.load(socket.assigns.current_user, filters))
   end
 
   # ── Events ────────────────────────────────────────────────────────────────
@@ -451,9 +365,6 @@ defmodule CashLensWeb.InstallmentLive.Index do
       _ -> "---"
     end
   end
-
-  defp progress_count(%{commitment_type: "credit_card"} = group), do: group.paid_count
-  defp progress_count(group), do: group.elapsed_count
 
   defp progress_pct(group) do
     count = progress_count(group)

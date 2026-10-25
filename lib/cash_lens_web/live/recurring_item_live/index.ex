@@ -176,15 +176,7 @@ defmodule CashLensWeb.RecurringItemLive.Index do
     |> assign(:items, items)
     |> assign(:commitments, Forecast.list_commitment_rows(user))
     |> assign(:free_categories, Forecast.list_categories_without_recurring_item(user))
-    |> assign(:monthly_total, monthly_total(items))
-  end
-
-  # What the active expenses commit to every month. Income is left out: the
-  # number answers "how much is spoken for", not "what is the net".
-  defp monthly_total(items) do
-    items
-    |> Enum.filter(&(&1.active and Decimal.negative?(&1.amount)))
-    |> Enum.reduce(Decimal.new(0), &Decimal.add(&2, Decimal.abs(&1.amount)))
+    |> assign(:monthly_total, Forecast.monthly_committed_total(items))
   end
 
   defp commitment_type_name("financing"), do: "Financiamento"

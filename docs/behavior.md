@@ -83,7 +83,7 @@ What Cash Lens does today, one short line per observable behavior, each with a `
 - All of an account's balances can be rebuilt from scratch. (`lib/cash_lens/accounting.ex`)
 - Balance recalculation runs as a background job for one user. (`lib/cash_lens/workers/recalculate_balance_worker.ex`)
 - A balance gap against the bank is booked as `rendimento` income or as a `correcao` of the opening balance. (`lib/cash_lens/accounting/balance_adjuster.ex`)
-- The balances screen lists the balance history. (`lib/cash_lens_web/live/balance_live/index.ex`)
+- The balances screen lists the balance history, with its year, month and account filters kept in the URL query string (reloading or sharing the URL keeps them). (`lib/cash_lens_web/live/balance_live/index.ex`) (CL-80)
 - The month screen at `/months/:year/:month` shows one month's panel. (`lib/cash_lens_web/live/month_live/show.ex`)
 - The month screen's Despesas show card-bill payments opened into their purchase categories (counted in the month of the payment), with the part the purchases do not explain in a "Cartão de Crédito (não detalhado)" row. (`lib/cash_lens/transactions.ex`)
 
@@ -119,7 +119,7 @@ What Cash Lens does today, one short line per observable behavior, each with a `
 - A failed question returns a typed error and never crashes; only unexpected failures are reported to Sentry. (`test/cash_lens/assistant/end_to_end_test.exs`)
 - Every logged-in screen shows a floating button that opens a side chat panel with the financial assistant, whose conversation survives navigation and reloads. (`lib/cash_lens_web/live/assistant_panel_live.ex`) (CL-72)
 - Assistant API failures appear in the panel as fixed Portuguese messages per error type, with a retry button for transient ones. (`lib/cash_lens_web/live/assistant_panel_live.ex`) (CL-72)
-- A message sent from `/`, `/months/:year/:month`, `/forecast` or `/transactions` carries a text summary of that screen (at most 60 lines and 4000 bytes) built from the screen's own data for the logged-in user; other routes send only the screen name and path. (`lib/cash_lens/assistant/screen_context.ex`) (CL-79)
+- A message sent from `/`, `/months/:year/:month`, `/forecast`, `/transactions`, `/categories/:id`, `/accounts/:id`, `/recurring_items`, `/installments`, `/statements` or `/balances` carries a text summary of that screen (at most 60 lines and 4000 bytes) built from the screen's own data for the logged-in user; other routes, and a category, account, recurring-item or statement id the screen would turn away, send only the screen name and path. (`lib/cash_lens/assistant/screen_context.ex`) (CL-80)
 
 ## JSON API and health
 - `/api` serves accounts, categories, transactions (no create), balances (read-only) and installment groups (no create). (`lib/cash_lens_web/router.ex`)

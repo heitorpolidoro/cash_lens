@@ -13,16 +13,22 @@ defmodule CashLens.Assistant.ScreenContext do
   gets one `route_summary/4` clause. The first line is always
   `Tela: <screen name> (<path>)`. A route without a summary answers that line
   alone, naming the screen's module, and a path the router does not know
-  answers `Tela: desconhecida (<path>)`. Query params are never echoed, except
-  the transactions screen's filters, which are validated and described.
+  answers `Tela: desconhecida (<path>)`. A category, account, recurring-item or
+  statement id that its screen turns away (malformed, unknown, or another
+  user's) answers the route's one line too. Query params are never echoed,
+  except the filters the transactions, installments and balances screens keep
+  in their URL, which are validated and described.
 
   Every figure comes from what the screen itself renders from:
   `CashLensWeb.DashboardSummary`, `CashLensWeb.MonthLive.MonthData`, the
   `CashLens.Forecast` calls the forecast screen makes, with
-  `CashLensWeb.BankruptcyCard`, and, for the transactions list and its modals,
-  `CashLens.Assistant.ScreenContext.Transactions`, which reads the screen's
-  filters from its query params. All of them read through `Ownership.scope/2`
-  for `user`; this module issues no query and computes no figure, it formats.
+  `CashLensWeb.BankruptcyCard`; the transactions list (with its modals) and
+  the detail and list screens are summarized by the modules under
+  `CashLens.Assistant.ScreenContext` (`Transactions`, `Category`, `Account`,
+  `RecurringItems`, `Installments`, `Statements`, `Balances`) from the same
+  context calls their screens make. All of them read through
+  `Ownership.scope/2` for `user`; this module issues no query and computes no
+  figure, it formats.
   It runs in the caller's process, which already has the user pinned for
   row-level security.
 
@@ -34,6 +40,12 @@ defmodule CashLens.Assistant.ScreenContext do
 
   require Logger
 
+  alias CashLens.Assistant.ScreenContext.Account, as: AccountScreen
+  alias CashLens.Assistant.ScreenContext.Balances, as: BalancesScreen
+  alias CashLens.Assistant.ScreenContext.Category, as: CategoryScreen
+  alias CashLens.Assistant.ScreenContext.Installments, as: InstallmentsScreen
+  alias CashLens.Assistant.ScreenContext.RecurringItems, as: RecurringItemsScreen
+  alias CashLens.Assistant.ScreenContext.Statements, as: StatementsScreen
   alias CashLens.Assistant.ScreenContext.Transactions, as: TransactionsScreen
   alias CashLens.Forecast
   alias CashLens.Users.User
@@ -52,6 +64,9 @@ defmodule CashLens.Assistant.ScreenContext do
   # The transactions list and its modals, summarized by
   # `CashLens.Assistant.ScreenContext.Transactions`.
   @transaction_routes ~w(/transactions /transactions/new /transactions/:id /transactions/:id/edit)
+
+  # The recurring-items list and its new and edit modals.
+  @recurring_item_routes ~w(/recurring_items /recurring_items/new /recurring_items/:id/edit)
 
   @doc """
   The summary of the screen at `path` (no query string) for `user`, given the
@@ -99,7 +114,29 @@ defmodule CashLens.Assistant.ScreenContext do
   defp route_summary(route, user, path_params, params) when route in @transaction_routes,
     do: {"Transações", TransactionsScreen.lines(user, route, path_params, params)}
 
+  defp route_summary("/categories/:id", user, %{"id" => id}, _params),
+    do: screen("Categoria", CategoryScreen.lines(user, id))
+
+  defp route_summary("/accounts/:id", user, %{"id" => id}, _params),
+    do: screen("Detalhes da Conta", AccountScreen.lines(user, id))
+
+  defp route_summary(route, user, path_params, _params) when route in @recurring_item_routes,
+    do: screen("Contas Recorrentes", RecurringItemsScreen.lines(user, route, path_params))
+
+  defp route_summary("/installments", user, _path_params, params),
+    do: {"Compromissos a Prazo & Dívidas", InstallmentsScreen.lines(user, params)}
+
+  defp route_summary("/statements", user, _path_params, params),
+    do: screen("Faturas de Cartão de Crédito", StatementsScreen.lines(user, params))
+
+  defp route_summary("/balances", user, _path_params, params),
+    do: {"Histórico de Saldos", BalancesScreen.lines(user, params)}
+
   defp route_summary(_route, _user, _path_params, _params), do: :unmapped
+
+  # A screen that turns away the id it was given gets the one-line output.
+  defp screen(_name, :unmapped), do: :unmapped
+  defp screen(name, lines), do: {name, lines}
 
   defp title(name, path), do: "Tela: #{name} (#{printable(path)})"
 

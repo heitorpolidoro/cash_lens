@@ -143,6 +143,17 @@ defmodule CashLens.Forecast do
   end
 
   @doc """
+  What the active expenses among `items` commit to every month, as a positive
+  amount: the recurring-items screen's "Comprometido por mês". Income is left
+  out: the number answers "how much is spoken for", not "what is the net".
+  """
+  def monthly_committed_total(items) do
+    items
+    |> Enum.filter(&(&1.active and Decimal.negative?(&1.amount)))
+    |> Enum.reduce(Decimal.new(0), &Decimal.add(&2, Decimal.abs(&1.amount)))
+  end
+
+  @doc """
   The read-only rows for the recurring-items screen: off-card installment groups
   (financing, consorcio, emprestimo) still running this month.
 

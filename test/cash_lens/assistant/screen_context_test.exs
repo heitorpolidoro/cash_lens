@@ -426,11 +426,8 @@ defmodule CashLens.Assistant.ScreenContextTest do
   # --- unmapped routes and failures ------------------------------------------------
 
   test "an unmapped path returns only the screen name and path", %{user: user} do
-    category = category_fixture()
-    path = "/categories/#{category.id}"
-
-    assert ScreenContext.screen_context(user, path, %{"q" => "segredo"}) ==
-             "Tela: CategoryLive.Show (#{path})"
+    assert ScreenContext.screen_context(user, "/reimbursements", %{"q" => "segredo"}) ==
+             "Tela: ReimbursementLive.Index (/reimbursements)"
 
     assert ScreenContext.screen_context(user, "/account", %{}) ==
              "Tela: UserAccountController (/account)"

@@ -592,6 +592,114 @@ defmodule CashLensWeb.BalanceLiveTest do
     end
   end
 
+  describe "CL-80 filters in the URL" do
+    test "a filter change patches the URL", %{conn: conn} do
+      today = Date.utc_today()
+      account = account_fixture(%{name: "Conta da URL"})
+      other_month = rem(today.month, 12) + 1
+      {:ok, live, _html} = live(conn, ~p"/balances")
+
+      live
+      |> form("#filter-form", %{
+        "year" => to_string(today.year - 1),
+        "month" => to_string(other_month),
+        "account_id" => ""
+      })
+      |> render_change()
+
+      assert_patch(live, "/balances?month=#{other_month}&year=#{today.year - 1}")
+
+      live
+      |> form("#filter-form", %{
+        "year" => to_string(today.year),
+        "month" => to_string(today.month),
+        "account_id" => account.id
+      })
+      |> render_change()
+
+      assert_patch(live, "/balances?account_id=#{account.id}")
+
+      # The default view leaves nothing in the query string.
+      live
+      |> form("#filter-form", %{
+        "year" => to_string(today.year),
+        "month" => to_string(today.month),
+        "account_id" => ""
+      })
+      |> render_change()
+
+      assert_patch(live, "/balances")
+
+      render_click(live, "clear_filters", %{})
+      assert_patch(live, "/balances?month=&year=")
+    end
+
+    test "loading a filtered URL restores the filters", %{conn: conn} do
+      today = Date.utc_today()
+      account = account_fixture(%{name: "Conta Restaurada"})
+      other = account_fixture(%{name: "Outra Conta"})
+      current = balance_fixture(%{account_id: account.id, year: today.year, month: today.month})
+      old = balance_fixture(%{account_id: account.id, year: today.year - 2, month: 5})
+      others = balance_fixture(%{account_id: other.id, year: today.year, month: today.month})
+
+      {:ok, all, _html} = live(conn, ~p"/balances?month=&year=")
+
+      for balance <- [current, old, others],
+          do: assert(has_element?(all, "#balances-#{balance.id}"))
+
+      # Both selects stay on their "Todos" option: no other option is selected.
+      refute has_element?(all, "select[name='year'] option[selected]")
+      refute has_element?(all, "select[name='month'] option[selected]")
+
+      {:ok, narrowed, _html} = live(conn, "/balances?account_id=#{account.id}&month=&year=")
+
+      assert has_element?(narrowed, "#balances-#{current.id}")
+      assert has_element?(narrowed, "#balances-#{old.id}")
+      refute has_element?(narrowed, "#balances-#{others.id}")
+
+      assert has_element?(
+               narrowed,
+               "select[name='account_id'] option[selected][value='#{account.id}']"
+             )
+
+      # Invalid values fall back to their defaults: the screen renders as /balances does.
+      {:ok, invalid, _html} = live(conn, "/balances?month=13&account_id=x")
+      {:ok, default, _html} = live(conn, ~p"/balances")
+
+      assert invalid |> element("main") |> render() == default |> element("main") |> render()
+      assert has_element?(invalid, "#balances-#{current.id}")
+      refute has_element?(invalid, "#balances-#{old.id}")
+      assert has_element?(invalid, "select[name='year'] option[selected][value='#{today.year}']")
+
+      assert has_element?(
+               invalid,
+               "select[name='month'] option[selected][value='#{today.month}']"
+             )
+
+      refute has_element?(invalid, "select[name='account_id'] option[selected]")
+    end
+
+    test "the adjust modal reloads the rows the URL selects", %{conn: conn} do
+      today = Date.utc_today()
+      account = account_fixture(%{name: "Conta Ajustada"})
+      current = balance_fixture(%{account_id: account.id, year: today.year, month: today.month})
+      old = balance_fixture(%{account_id: account.id, year: today.year - 2, month: 5})
+
+      {:ok, live, _html} = live(conn, ~p"/balances?month=&year=")
+      open_modal(live, current)
+
+      live
+      |> form("#adjust-form", %{
+        "adjust" => %{"real_balance" => "120.50", "adjust_type" => "rendimento"}
+      })
+      |> render_submit()
+
+      # Still every period: the reload kept the filters from the URL.
+      assert has_element?(live, "#balances-#{old.id}")
+      assert has_element?(live, "#balances-#{current.id}")
+    end
+  end
+
   describe "tenancy" do
     setup %{user: user} do
       %{a: other} = cross_tenant()
