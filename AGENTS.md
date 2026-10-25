@@ -176,6 +176,9 @@ Mix aliases worth knowing (`mix.exs`):
   This is the canonical "is this change safe to commit" command.
 - `mix cash_lens.import [--user <email>] <path>` — bulk-import statement files from account folders marked with a
   `.account` file (see README.md for the full folder-convention rules).
+- `mix cash_lens.assistant.ask [--user <email>] "<question>"` — asks the financial assistant one
+  question in a new saved conversation and prints the answer text; raises naming the reason on
+  failure (needs `ANTHROPIC_API_KEY`).
 
 ## Directory Structure
 
@@ -267,7 +270,7 @@ lib/cash_lens_web/                 Web layer (Phoenix)
   formatters.ex                    Shared view-layer formatting helpers (currency, dates, etc.)
 
 lib/mix/tasks/                     Custom mix tasks (db.provision, db.verify_role, import, backfill_statements,
-                                      migrate_ourocard_txt, recompute_competencia,
+                                      assistant.ask, migrate_ourocard_txt, recompute_competencia,
                                       reconcile_pending_statements, migrate_credit_card_transfers)
 
 assets/                            Frontend source: js/app.js, css/app.css, vendor/ (DaisyUI,

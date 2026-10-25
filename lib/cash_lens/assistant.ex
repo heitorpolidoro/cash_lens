@@ -11,6 +11,8 @@ defmodule CashLens.Assistant do
 
   import Ecto.Query
 
+  require Logger
+
   alias CashLens.Assistant.Client
   alias CashLens.Assistant.Conversation
   alias CashLens.Assistant.ConversationLoop
@@ -106,6 +108,12 @@ defmodule CashLens.Assistant do
   the user's, the text is blank or the client is disabled. Otherwise every
   message is saved as it happens (see `CashLens.Assistant.ConversationLoop`),
   so an error mid-loop keeps what was already saved.
+
+  An exception raised while answering is rescued and returned as
+  `{:error, :unexpected}`, logged and reported to Sentry with only the
+  conversation id and the exception module (never its message). No other
+  reason is reported from here: `:storage_failed` is reported by the loop and
+  the client reports its own unexpected failures.
   """
   @spec ask(struct(), struct(), String.t(), String.t() | map() | nil) ::
           {:ok, struct()} | {:error, ask_error()}
@@ -118,6 +126,23 @@ defmodule CashLens.Assistant do
         ConversationLoop.run(user, conversation, content)
       end
     end)
+  rescue
+    exception -> report_exception(conversation.id, exception)
+  end
+
+  # Only the conversation id and the exception module leave this process: the
+  # message may hold amounts or message content. No `crash_reason` metadata, so
+  # Sentry.LoggerHandler does not send a second event.
+  defp report_exception(conversation_id, exception) do
+    module = inspect(exception.__struct__)
+
+    Logger.error("assistant conversation #{conversation_id} raised #{module}")
+
+    Sentry.capture_message("Assistant ask raised #{module}",
+      extra: %{conversation_id: conversation_id, exception: module}
+    )
+
+    {:error, :unexpected}
   end
 
   @doc "Whether `message` was cut off by the `max_tokens` limit."

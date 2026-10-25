@@ -113,6 +113,11 @@ What Cash Lens does today, one short line per observable behavior, each with a `
 - Responses carry a nonce-based Content-Security-Policy and other security headers. (`lib/cash_lens_web/plugs/security_headers.ex`)
 - The admin database browser lists tables and rows at `/admin/db`. (`lib/cash_lens_web/live/admin_database_live.ex`)
 
+## Financial assistant
+- `mix cash_lens.assistant.ask` asks the read-only financial assistant a question from the command line and prints its answer. (`test/mix/tasks/cash_lens_assistant_ask_test.exs`)
+- Without `ANTHROPIC_API_KEY` the assistant is disabled: nothing is sent to Anthropic and nothing is saved. (`test/cash_lens/assistant/ask_test.exs`)
+- A failed question returns a typed error and never crashes; only unexpected failures are reported to Sentry. (`test/cash_lens/assistant/end_to_end_test.exs`)
+
 ## JSON API and health
 - `/api` serves accounts, categories, transactions (no create), balances (read-only) and installment groups (no create). (`lib/cash_lens_web/router.ex`)
 - API requests require an enabled signed-in user and are scoped to that user's data. (`test/cash_lens_web/controllers/api/transaction_controller_tenancy_test.exs`)

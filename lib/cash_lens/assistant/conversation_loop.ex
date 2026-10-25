@@ -103,9 +103,16 @@ defmodule CashLens.Assistant.ConversationLoop do
         {:ok, message}
 
       {:error, %Ecto.Changeset{} = changeset} ->
+        fields = changeset.errors |> Keyword.keys() |> Enum.uniq() |> Enum.map(&to_string/1)
+
         Logger.error(
           "assistant conversation #{conversation.id} failed to save a #{role} message: " <>
-            "invalid #{changeset.errors |> Keyword.keys() |> Enum.uniq() |> Enum.join(", ")}"
+            "invalid #{Enum.join(fields, ", ")}"
+        )
+
+        # The one place :storage_failed is reported; ask/4 does not report it again.
+        Sentry.capture_message("Assistant message could not be saved",
+          extra: %{conversation_id: conversation.id, role: role, errors: fields}
         )
 
         {:error, :storage_failed}

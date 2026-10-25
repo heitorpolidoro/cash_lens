@@ -7,6 +7,7 @@ defmodule CashLens.Assistant.AskTest do
   import CashLens.UsersFixtures
   import ExUnit.CaptureLog
   import Mox
+  import Sentry.Test
 
   alias CashLens.Assistant
   alias CashLens.Assistant.ClientMock
@@ -376,6 +377,94 @@ defmodule CashLens.Assistant.AskTest do
     assert log =~ "content"
     refute log =~ "Segredo"
     assert [%Message{role: "user"}] = Assistant.list_messages(user, conversation)
+  end
+
+  test "an exception inside the loop returns :unexpected and reports it without content", %{
+    user: user,
+    conversation: conversation
+  } do
+    start_collecting_sentry_reports()
+    sentinel = "SENTINEL-saldo-R$-9876"
+
+    expect(ClientMock, :create_message, fn _params, _opts ->
+      raise RuntimeError, "boom #{sentinel}"
+    end)
+
+    log =
+      capture_log(fn ->
+        assert Assistant.ask(user, conversation, "Quanto gastei?") == {:error, :unexpected}
+      end)
+
+    assert [%Message{role: "user"}] = Assistant.list_messages(user, conversation)
+
+    assert [event] = pop_sentry_reports()
+    event_text = inspect(event, limit: :infinity, printable_limit: :infinity)
+    assert event_text =~ "RuntimeError"
+    assert event_text =~ conversation.id
+    refute event_text =~ sentinel
+    refute event_text =~ "Quanto gastei"
+
+    assert log =~ conversation.id
+    assert log =~ "RuntimeError"
+    refute log =~ sentinel
+    refute log =~ "Quanto gastei"
+
+    # The pinned user is released: this process is still pinned to its own user.
+    assert Repo.current_user_id() == user.id
+  end
+
+  test "storage_failed is reported to Sentry", %{user: user, conversation: conversation} do
+    start_collecting_sentry_reports()
+    expect_reply({:ok, %{"content" => [], "stop_reason" => "end_turn"}})
+
+    capture_log(fn ->
+      assert Assistant.ask(user, conversation, "Segredo financeiro") == {:error, :storage_failed}
+    end)
+
+    assert [event] = pop_sentry_reports()
+    event_text = inspect(event, limit: :infinity, printable_limit: :infinity)
+    assert event.extra.conversation_id == conversation.id
+    assert event.extra.role == "assistant"
+    assert event.extra.errors == ["content"]
+    refute event_text =~ "Segredo"
+  end
+
+  test "client reasons produce no Sentry event from ask/4", %{user: user} do
+    start_collecting_sentry_reports()
+
+    capture_log(fn ->
+      for reason <- [:no_credits, :rate_limited, :unavailable, :timeout, :disabled] do
+        {:ok, conversation} = Assistant.start_conversation(user)
+        expect_reply({:error, reason})
+        assert Assistant.ask(user, conversation, "Oi") == {:error, reason}
+      end
+
+      # :max_iterations
+      put_config(max_iterations: 1)
+      {:ok, conversation} = Assistant.start_conversation(user)
+      expect_reply(tool_use("toolu_1", "list_accounts", %{}))
+      assert Assistant.ask(user, conversation, "Oi") == {:error, :max_iterations}
+
+      # :empty_message
+      assert Assistant.ask(user, conversation, "  ") == {:error, :empty_message}
+
+      # :not_found
+      other = user_fixture()
+
+      theirs =
+        Repo.with_user(other.id, fn ->
+          {:ok, theirs} = Assistant.start_conversation(other)
+          theirs
+        end)
+
+      assert Assistant.ask(user, theirs, "Oi") == {:error, :not_found}
+
+      # :disabled, from enabled?/0
+      stub(ClientMock, :enabled?, fn -> false end)
+      assert Assistant.ask(user, conversation, "Oi") == {:error, :disabled}
+    end)
+
+    assert pop_sentry_reports() == []
   end
 
   test "other stop reasons end the loop with the assistant message", %{
