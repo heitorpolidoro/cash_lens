@@ -21,6 +21,10 @@ defmodule CashLens.Application do
           {DNSCluster, query: Application.get_env(:cash_lens, :dns_cluster_query) || :ignore},
           {Phoenix.PubSub, name: CashLens.PubSub},
           {Oban, Application.fetch_env!(:cash_lens, Oban)},
+          # Assistant requests run here, off the LiveView (CL-72); the Registry
+          # tells a reloaded panel whether a reply is still on its way.
+          {Task.Supervisor, name: CashLens.Assistant.TaskSupervisor},
+          {Registry, keys: :unique, name: CashLens.Assistant.Registry},
           # Start a worker by calling: CashLens.Worker.start_link(arg)
           # {CashLens.Worker, arg},
           # Start to serve requests, typically the last entry

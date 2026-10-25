@@ -93,6 +93,7 @@ defmodule CashLens.Assistant do
           | :not_found
           | :empty_message
           | :storage_failed
+          | :nothing_to_retry
 
   @doc "Starts a new, untitled conversation for `user`."
   def start_conversation(%User{} = user), do: create_conversation(user, %{})
@@ -145,8 +146,48 @@ defmodule CashLens.Assistant do
     {:error, :unexpected}
   end
 
+  @doc """
+  Re-runs the loop of one of the user's conversations on its saved history,
+  without saving another user message. Used after an error left the history
+  ending on a user turn (the question, or tool results).
+
+  Returns what `ask/4` returns; `{:error, :nothing_to_retry}`, with no request
+  sent, when the last message is not a `"user"` message.
+  """
+  @spec retry(struct(), struct()) :: {:ok, struct()} | {:error, ask_error()}
+  def retry(%User{} = user, %Conversation{} = conversation) do
+    Repo.with_user(user.id, fn ->
+      with {:ok, conversation} <- get_conversation(user, conversation.id),
+           :ok <- check_retryable(user, conversation),
+           :ok <- check_enabled() do
+        ConversationLoop.resume(user, conversation)
+      end
+    end)
+  end
+
+  @max_location_bytes 2048
+
+  @doc """
+  What the user is looking at, given the screen's path and decoded query
+  params; the `screen_context` argument of `ask/4`. `nil` for a path that is
+  not absolute or longer than #{@max_location_bytes} bytes.
+  """
+  @spec screen_context(struct(), String.t() | nil, map()) :: map() | nil
+  def screen_context(%User{}, "/" <> _ = path, params)
+      when byte_size(path) <= @max_location_bytes and is_map(params),
+      do: %{"path" => path, "params" => params}
+
+  def screen_context(%User{}, _path, _params), do: nil
+
   @doc "Whether `message` was cut off by the `max_tokens` limit."
   def incomplete?(%Message{stop_reason: stop_reason}), do: stop_reason == "max_tokens"
+
+  defp check_retryable(user, conversation) do
+    case List.last(list_messages(user, conversation)) do
+      %Message{role: "user"} -> :ok
+      _ -> {:error, :nothing_to_retry}
+    end
+  end
 
   defp check_text(text) when is_binary(text) do
     if String.trim(text) == "", do: {:error, :empty_message}, else: :ok

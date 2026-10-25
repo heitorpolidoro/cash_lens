@@ -96,6 +96,33 @@ defmodule CashLensWeb.Layouts do
   end
 
   @doc """
+  The financial assistant panel (`CashLensWeb.AssistantPanelLive`), rendered
+  from the LiveView's `socket` on live screens — sticky, so live navigation
+  keeps it — and from the `conn` on controller renders (the dashboard,
+  `/account`).
+
+  A LiveView rendered from a conn gets a generated element id, so there it sits
+  in a `#assistant-panel` wrapper; from a socket the LiveView's own element is
+  `#assistant-panel`.
+  """
+  attr :socket, :any, default: nil
+  attr :conn, :any, default: nil
+
+  def assistant_panel(%{socket: %Phoenix.LiveView.Socket{}} = assigns) do
+    ~H"""
+    {live_render(@socket, CashLensWeb.AssistantPanelLive, id: "assistant-panel", sticky: true)}
+    """
+  end
+
+  def assistant_panel(%{conn: %Plug.Conn{}} = assigns) do
+    ~H"""
+    <div id="assistant-panel">{live_render(@conn, CashLensWeb.AssistantPanelLive)}</div>
+    """
+  end
+
+  def assistant_panel(assigns), do: ~H""
+
+  @doc """
   Where the global "Nova Transação" button points from the current screen.
 
   A screen about a single account -- a statement, an account's own page -- sets

@@ -117,6 +117,8 @@ What Cash Lens does today, one short line per observable behavior, each with a `
 - `mix cash_lens.assistant.ask` asks the read-only financial assistant a question from the command line and prints its answer. (`test/mix/tasks/cash_lens_assistant_ask_test.exs`)
 - Without `ANTHROPIC_API_KEY` the assistant is disabled: nothing is sent to Anthropic and nothing is saved. (`test/cash_lens/assistant/ask_test.exs`)
 - A failed question returns a typed error and never crashes; only unexpected failures are reported to Sentry. (`test/cash_lens/assistant/end_to_end_test.exs`)
+- Every logged-in screen shows a floating button that opens a side chat panel with the financial assistant, whose conversation survives navigation and reloads. (`lib/cash_lens_web/live/assistant_panel_live.ex`) (CL-72)
+- Assistant API failures appear in the panel as fixed Portuguese messages per error type, with a retry button for transient ones. (`lib/cash_lens_web/live/assistant_panel_live.ex`) (CL-72)
 
 ## JSON API and health
 - `/api` serves accounts, categories, transactions (no create), balances (read-only) and installment groups (no create). (`lib/cash_lens_web/router.ex`)

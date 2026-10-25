@@ -37,6 +37,11 @@ defmodule CashLensWeb.ConnCase do
   setup tags do
     CashLens.DataCase.setup_sandbox(tags)
 
+    # Every logged-in page renders the assistant panel (CL-72), which asks the
+    # client whether it is enabled. Default to disabled so no web test reaches
+    # the mock unprepared; a test that needs it enabled stubs it again.
+    Mox.stub(CashLens.Assistant.ClientMock, :enabled?, fn -> false end)
+
     if tags[:logged_out] do
       {:ok, conn: Phoenix.ConnTest.build_conn()}
     else

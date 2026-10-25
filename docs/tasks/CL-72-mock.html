@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>CL-72 — Assistente financeiro (mock)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <style>
+    .dot { animation: blink 1.2s infinite both; }
+    .dot:nth-child(2) { animation-delay: .2s; }
+    .dot:nth-child(3) { animation-delay: .4s; }
+    @keyframes blink { 0%, 80%, 100% { opacity: .2 } 40% { opacity: 1 } }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-800 text-sm">
+
+<!-- Mock controls -->
+<div class="sticky top-0 z-50 bg-slate-900 text-white px-4 py-2 flex flex-wrap items-center gap-2 text-xs">
+  <span class="font-bold mr-2">CL-72 mock</span>
+  <span class="text-slate-400">Estado:</span>
+  <button data-state="empty" class="state-btn px-2 py-1 rounded bg-slate-700">Vazio</button>
+  <button data-state="chat" class="state-btn px-2 py-1 rounded bg-slate-700">Conversa</button>
+  <button data-state="thinking" class="state-btn px-2 py-1 rounded bg-slate-700">Pensando</button>
+  <button data-state="incomplete" class="state-btn px-2 py-1 rounded bg-slate-700">Resposta incompleta</button>
+  <button data-state="err_busy" class="state-btn px-2 py-1 rounded bg-slate-700">Erro: ocupado</button>
+  <button data-state="err_credits" class="state-btn px-2 py-1 rounded bg-slate-700">Erro: sem créditos</button>
+  <button data-state="err_auth" class="state-btn px-2 py-1 rounded bg-slate-700">Erro: chave</button>
+  <button data-state="disabled" class="state-btn px-2 py-1 rounded bg-slate-700">Desligado</button>
+  <span class="text-slate-400 ml-4">Largura:</span>
+  <button data-width="100%" class="w-btn px-2 py-1 rounded bg-slate-700">Desktop</button>
+  <button data-width="390px" class="w-btn px-2 py-1 rounded bg-slate-700">Celular</button>
+  <span class="text-slate-400 ml-4">Botão:</span>
+  <button data-variant="A" class="v-btn px-2 py-1 rounded bg-slate-700">A flutuante</button>
+  <button data-variant="B" class="v-btn px-2 py-1 rounded bg-slate-700">B no topo</button>
+</div>
+
+<section class="max-w-5xl mx-auto mt-6 px-4">
+  <h2 class="text-lg font-black text-slate-900">Pergunta — Botão</h2>
+  <p class="mt-1 text-slate-600 max-w-3xl">
+    Onde fica o botão que abre o assistente? <b>A</b>: um botão redondo azul flutuando no canto inferior direito de toda tela.
+    <b>B</b>: um botão "Assistente" na barra do topo, ao lado de "Nova Transação". A spec escolhe <b>A</b>, porque fica sempre à mão
+    mesmo rolando a página e não aperta a barra do topo no celular. Troque com "Botão: A / B" acima; responder A ou B basta.
+  </p>
+  <h2 class="text-lg font-black text-slate-900 mt-4">Camadas (não é pergunta)</h2>
+  <p class="mt-1 text-slate-600 max-w-3xl">
+    O painel fica por cima de tudo (<code>z-50</code>: acima da barra do topo <code>z-20</code>, do botão <code>z-30</code> e do menu lateral do celular <code>z-40</code>).
+    Não há fundo escurecido em nenhuma largura: no desktop a página à esquerda continua visível e clicável, e clicar nela não fecha o painel;
+    no celular o painel ocupa a tela inteira. O painel aberto cobre o botão flutuante; fecha-se pelo "X" do painel.
+  </p>
+</section>
+
+<!-- Fake app screen -->
+<div class="max-w-full mx-auto mt-4 mb-10 px-4 flex justify-center">
+  <div id="frame" class="relative bg-[#f8fafc] border border-slate-300 rounded-xl overflow-hidden shadow" style="width:100%;height:720px">
+    <header class="h-16 bg-white border-b border-slate-200 px-4 sm:px-8 flex items-center justify-between gap-4">
+      <div class="flex items-center gap-2 text-xs font-semibold text-slate-500">
+        <span class="hide-narrow">Visão Geral</span><i data-lucide="chevron-right" class="w-3.5 h-3.5 text-slate-300 hide-narrow"></i>
+        <span class="text-slate-900 font-bold">Fechamento &amp; Comparativo</span>
+      </div>
+      <div class="flex items-center gap-2">
+        <button id="top-assistant" class="hidden bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold px-3 py-2 rounded-xl text-xs items-center gap-1.5">
+          <i data-lucide="sparkles" class="w-3.5 h-3.5"></i><span class="hide-narrow">Assistente</span>
+        </button>
+        <span class="bg-slate-100 text-slate-700 font-bold px-3 py-2 rounded-xl text-xs flex items-center gap-1.5">
+          <i data-lucide="plus" class="w-3.5 h-3.5"></i><span class="hide-narrow">Nova Transação</span>
+        </span>
+        <span class="bg-blue-600 text-white font-bold px-4 py-2 rounded-xl text-xs flex items-center gap-1.5">
+          <i data-lucide="upload" class="w-3.5 h-3.5"></i><span class="hide-narrow">Importar Extratos</span>
+        </span>
+      </div>
+    </header>
+    <main class="p-4 sm:p-8 space-y-4">
+      <h1 class="text-xl font-black text-slate-900">Setembro 2026</h1>
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-4" id="cards"></div>
+      <div class="bg-white rounded-2xl border border-slate-200 p-4">
+        <div class="font-bold text-slate-900 mb-2">Despesas por categoria</div>
+        <div id="cats" class="space-y-2"></div>
+      </div>
+    </main>
+
+    <!-- Floating button (A) -->
+    <button id="fab" aria-label="Abrir assistente financeiro" title="Assistente financeiro"
+      class="absolute bottom-5 right-5 z-30 w-14 h-14 rounded-full bg-blue-600 hover:bg-blue-700 text-white shadow-lg flex items-center justify-center">
+      <i data-lucide="sparkles" class="w-6 h-6"></i>
+    </button>
+
+    <!-- Panel -->
+    <aside id="panel" class="hidden absolute top-0 right-0 bottom-0 z-50 bg-white border-l border-slate-200 shadow-2xl flex flex-col" style="width:420px">
+      <div class="h-16 px-4 border-b border-slate-200 flex items-center justify-between shrink-0">
+        <div class="flex items-center gap-2">
+          <span class="w-8 h-8 rounded-xl bg-blue-600 text-white flex items-center justify-center"><i data-lucide="sparkles" class="w-4 h-4"></i></span>
+          <span class="font-black text-slate-900">Assistente financeiro</span>
+        </div>
+        <div class="flex items-center gap-1">
+          <button id="new-conv" class="text-xs font-bold text-slate-600 hover:bg-slate-100 px-2 py-1.5 rounded-lg flex items-center gap-1">
+            <i data-lucide="message-square-plus" class="w-4 h-4"></i>Nova conversa
+          </button>
+          <button id="close" aria-label="Fechar assistente" class="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"><i data-lucide="x" class="w-5 h-5"></i></button>
+        </div>
+      </div>
+      <div id="history" class="flex-1 overflow-y-auto p-4 space-y-3 bg-slate-50"></div>
+      <div id="footer" class="border-t border-slate-200 p-3 shrink-0"></div>
+    </aside>
+  </div>
+</div>
+
+<script>
+  const data = {
+    cards: [["Receitas", "R$ 14.200,00", "text-emerald-600"], ["Despesas", "R$ 12.870,45", "text-rose-600"], ["Saldo do mês", "R$ 1.329,55", "text-slate-900"]],
+    cats: [["Alimentação", 3120.4], ["Moradia", 2950], ["Cartão — Lazer", 1410.9], ["Assinaturas", 389.7]],
+    examples: ["Onde posso economizar este mês?", "Por que setembro foi pior que agosto?", "Vou ficar no negativo antes do salário?"],
+    chat: [
+      { role: "user", text: "Por que setembro foi pior que agosto?" },
+      { role: "assistant", text: "Setembro teve R$ 1.240,00 a mais de despesas que agosto. A maior parte veio de:\n\n- Alimentação: +R$ 610,00 (iFood 14 vezes, contra 6 em agosto)\n- Cartão — Lazer: +R$ 480,00 (ingressos do show em 12/09)\n\nAssinaturas ficaram iguais, R$ 389,70. Quer que eu liste as assinaturas para ver quais dá para cortar?" }
+    ],
+    errors: {
+      err_busy: { text: "O assistente está ocupado, tente de novo em instantes.", retry: true },
+      err_credits: { text: "Os créditos da API do Claude acabaram. Recarregue em console.anthropic.com, em Billing.", retry: false },
+      err_auth: { text: "Chave da API inválida ou ausente. Confira ANTHROPIC_API_KEY.", retry: false }
+    }
+  };
+
+  let state = "chat", open = true, variant = "A", width = "100%";
+
+  function esc(s) { const d = document.createElement("div"); d.textContent = s; return d.innerHTML; }
+
+  function bubble(m) {
+    if (m.role === "user")
+      return `<div class="flex justify-end"><div class="max-w-[85%] bg-blue-600 text-white rounded-2xl rounded-br-md px-3 py-2 whitespace-pre-wrap">${esc(m.text)}</div></div>`;
+    const badge = m.incomplete ? `<div class="mt-2 inline-flex items-center gap-1 text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-full px-2 py-0.5"><i data-lucide="alert-triangle" class="w-3 h-3"></i>Resposta incompleta</div>` : "";
+    return `<div class="flex justify-start"><div class="max-w-[85%] bg-white border border-slate-200 text-slate-800 rounded-2xl rounded-bl-md px-3 py-2 whitespace-pre-wrap">${esc(m.text)}${badge}</div></div>`;
+  }
+
+  function renderHistory() {
+    const h = document.getElementById("history");
+    let html = "";
+    if (state === "empty" || state === "disabled") {
+      html = `<div class="text-center text-slate-500 mt-8 space-y-3">
+        <i data-lucide="sparkles" class="w-8 h-8 mx-auto text-blue-500"></i>
+        <p class="font-semibold text-slate-700">Pergunte sobre seus gastos, contas e previsão.</p>
+        <p class="text-xs">Eu leio seus dados do Cash Lens e não altero nada.</p>
+        ${state === "empty" ? `<div class="space-y-2 pt-2">${data.examples.map(e => `<button class="example w-full text-left text-xs bg-white border border-slate-200 hover:border-blue-300 rounded-xl px-3 py-2">${esc(e)}</button>`).join("")}</div>` : ""}
+      </div>`;
+    } else if (state === "thinking") {
+      html = bubble(data.chat[0]) + `<div class="flex justify-start"><div class="bg-white border border-slate-200 rounded-2xl rounded-bl-md px-3 py-2 text-slate-500 flex items-center gap-2">
+        <span class="flex gap-0.5"><span class="dot w-1.5 h-1.5 rounded-full bg-slate-400"></span><span class="dot w-1.5 h-1.5 rounded-full bg-slate-400"></span><span class="dot w-1.5 h-1.5 rounded-full bg-slate-400"></span></span>Analisando seus dados…</div></div>`;
+    } else if (state === "incomplete") {
+      html = bubble(data.chat[0]) + bubble({ role: "assistant", incomplete: true, text: data.chat[1].text.slice(0, 180) + "\n\n(Resposta incompleta: o limite de tamanho foi atingido. Peça para eu continuar.)" });
+    } else {
+      html = data.chat.map(bubble).join("");
+      if (state.startsWith("err_")) {
+        const e = data.errors[state];
+        html = bubble(data.chat[0]) + `<div class="flex items-start gap-2 bg-rose-50 border border-rose-200 text-rose-800 rounded-xl px-3 py-2 text-xs">
+          <i data-lucide="alert-circle" class="w-4 h-4 shrink-0 mt-0.5"></i><div class="flex-1">${esc(e.text)}
+          ${e.retry ? `<div><button class="mt-2 inline-flex items-center gap-1 font-bold text-rose-700 bg-white border border-rose-200 rounded-lg px-2 py-1 hover:bg-rose-100"><i data-lucide="rotate-ccw" class="w-3 h-3"></i>Tentar de novo</button></div>` : ""}</div></div>`;
+      }
+    }
+    h.innerHTML = html;
+    h.scrollTop = h.scrollHeight;
+    h.querySelectorAll(".example").forEach(b => b.onclick = () => { document.getElementById("msg").value = b.textContent; });
+  }
+
+  function renderFooter() {
+    const f = document.getElementById("footer");
+    if (state === "disabled") {
+      f.innerHTML = `<div class="flex items-start gap-2 bg-slate-100 text-slate-600 rounded-xl px-3 py-2 text-xs"><i data-lucide="power-off" class="w-4 h-4 shrink-0"></i>O assistente está desligado: defina ANTHROPIC_API_KEY no .env e reinicie o app.</div>`;
+      return;
+    }
+    const pending = state === "thinking";
+    f.innerHTML = `<form id="form" class="flex items-end gap-2">
+      <textarea id="msg" rows="2" placeholder="Pergunte algo sobre suas finanças…" class="flex-1 resize-none rounded-xl border border-slate-300 focus:border-blue-500 focus:ring-blue-500 px-3 py-2 text-sm"></textarea>
+      <button ${pending ? "disabled" : ""} class="h-10 w-10 shrink-0 rounded-xl ${pending ? "bg-slate-300" : "bg-blue-600 hover:bg-blue-700"} text-white flex items-center justify-center" aria-label="Enviar"><i data-lucide="send" class="w-4 h-4"></i></button>
+    </form><p class="text-[10px] text-slate-400 mt-1">Enter envia · Shift+Enter quebra linha</p>`;
+    document.getElementById("form").onsubmit = (ev) => {
+      ev.preventDefault();
+      const v = document.getElementById("msg").value.trim();
+      if (!v || pending) return;
+      data.chat = [{ role: "user", text: v }, data.chat[1]];
+      state = "thinking"; render();
+      setTimeout(() => { state = "chat"; render(); }, 1500);
+    };
+  }
+
+  function render() {
+    const frame = document.getElementById("frame");
+    const narrow = width !== "100%";
+    frame.style.width = width;
+    document.querySelectorAll(".hide-narrow").forEach(e => e.style.display = narrow ? "none" : "");
+    document.getElementById("cards").innerHTML = data.cards.map(([l, v, c]) => `<div class="bg-white rounded-2xl border border-slate-200 p-4"><div class="text-xs text-slate-500 font-semibold">${l}</div><div class="text-lg font-black ${c}">${v}</div></div>`).join("");
+    document.getElementById("cats").innerHTML = data.cats.map(([n, v]) => `<div class="flex justify-between"><span>${n}</span><span class="font-bold">R$ ${v.toFixed(2).replace(".", ",")}</span></div>`).join("");
+
+    const panel = document.getElementById("panel");
+    panel.style.width = narrow ? "100%" : "420px";
+    panel.classList.toggle("hidden", !open);
+    panel.classList.toggle("flex", open);
+
+    const fab = document.getElementById("fab"), top = document.getElementById("top-assistant");
+    fab.style.display = variant === "A" && !(open && narrow) ? "flex" : "none";
+    top.classList.toggle("hidden", variant !== "B");
+    top.classList.toggle("flex", variant === "B");
+
+    renderHistory(); renderFooter();
+    document.getElementById("new-conv").disabled = state === "thinking";
+    document.getElementById("new-conv").classList.toggle("opacity-40", state === "thinking");
+    document.querySelectorAll(".state-btn").forEach(b => b.classList.toggle("bg-blue-600", b.dataset.state === state));
+    document.querySelectorAll(".w-btn").forEach(b => b.classList.toggle("bg-blue-600", b.dataset.width === width));
+    document.querySelectorAll(".v-btn").forEach(b => b.classList.toggle("bg-blue-600", b.dataset.variant === variant));
+    lucide.createIcons();
+  }
+
+  document.querySelectorAll(".state-btn").forEach(b => b.onclick = () => { state = b.dataset.state; open = true; render(); });
+  document.querySelectorAll(".w-btn").forEach(b => b.onclick = () => { width = b.dataset.width; render(); });
+  document.querySelectorAll(".v-btn").forEach(b => b.onclick = () => { variant = b.dataset.variant; render(); });
+  document.getElementById("fab").onclick = () => { open = !open; render(); };
+  document.getElementById("top-assistant").onclick = () => { open = !open; render(); };
+  document.getElementById("close").onclick = () => { open = false; render(); };
+  document.getElementById("new-conv").onclick = () => { if (state !== "thinking") { state = "empty"; render(); } };
+  render();
+</script>
+</body>
+</html>

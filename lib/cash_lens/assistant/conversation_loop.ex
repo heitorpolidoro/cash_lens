@@ -36,6 +36,14 @@ defmodule CashLens.Assistant.ConversationLoop do
     end
   end
 
+  @doc """
+  Runs the loop on the saved history as it is, saving no new user message.
+  Behind `CashLens.Assistant.retry/2`.
+  """
+  def resume(user, conversation) do
+    loop(user, conversation, 1, config(:max_iterations, @default_max_iterations))
+  end
+
   defp loop(user, conversation, call, max_iterations) do
     params =
       Prompt.params(

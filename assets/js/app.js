@@ -60,6 +60,91 @@ const liveSocket = new LiveSocket("/live", Socket, {
         this.el.setAttribute("aria-expanded", collapsed ? "false" : "true");
       }
     },
+    // The financial assistant panel (CL-72), a sticky LiveView. The server owns
+    // the conversation; this hook owns what only the browser knows:
+    //   - the screen location, sent with every question (the sticky LiveView
+    //     gets no handle_params from the screen it sits on);
+    //   - the conversation id and open state across full page loads, kept in
+    //     localStorage and sent back with "restore" when the panel mounts;
+    //   - Enter to send (Shift+Enter breaks a line) and scrolling to the
+    //     newest message.
+    AssistantPanel: {
+      mounted() {
+        this.form = () => this.el.querySelector("#assistant-form");
+        this.input = () => this.el.querySelector("[data-assistant-input]");
+
+        this.onSubmit = (event) => {
+          const location = event.target.querySelector("[data-assistant-location]");
+          if (location) location.value = window.location.pathname + window.location.search;
+        };
+
+        this.onKeyDown = (event) => {
+          if (!event.target.matches("[data-assistant-input]")) return;
+          if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+
+          event.preventDefault();
+          const form = this.form();
+          const button = form && form.querySelector("button[type='submit']");
+          // While a reply is pending the send button is disabled: keep the text.
+          if (!form || (button && button.disabled)) return;
+          form.requestSubmit();
+        };
+
+        // Capture phase: runs before LiveView serializes the form.
+        this.el.addEventListener("submit", this.onSubmit, true);
+        this.el.addEventListener("keydown", this.onKeyDown);
+
+        this.handleEvent("assistant:sent", () => {
+          const input = this.input();
+          if (input) input.value = "";
+        });
+
+        this.handleEvent("assistant:forget", () => this.store(this.conversationKey, null));
+
+        this.pushEvent("restore", {
+          conversation_id: this.load(this.conversationKey),
+          open: this.load(this.openKey) === "true"
+        });
+
+        this.scrollToBottom();
+      },
+
+      updated() {
+        this.store(this.conversationKey, this.el.dataset.conversationId || null);
+        this.store(this.openKey, this.el.dataset.open === "true" ? "true" : null);
+        this.scrollToBottom();
+      },
+
+      destroyed() {
+        this.el.removeEventListener("submit", this.onSubmit, true);
+        this.el.removeEventListener("keydown", this.onKeyDown);
+      },
+
+      conversationKey: "cashlens.assistant.conversation",
+      openKey: "cashlens.assistant.open",
+
+      load(key) {
+        try {
+          return localStorage.getItem(key);
+        } catch (_) {
+          return null; /* Storage blocked: every load starts a fresh panel. */
+        }
+      },
+
+      store(key, value) {
+        try {
+          if (value === null) localStorage.removeItem(key);
+          else localStorage.setItem(key, value);
+        } catch (_) {
+          /* Storage blocked: the panel still works, it just won't survive a reload. */
+        }
+      },
+
+      scrollToBottom() {
+        const history = this.el.querySelector("[data-assistant-history]");
+        if (history) history.scrollTop = history.scrollHeight;
+      }
+    },
     // Enter fires a modal's primary action, mirroring Escape closing it.
     //
     // The target button opts in with `data-modal-default`; it is never inferred

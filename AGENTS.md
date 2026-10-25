@@ -193,7 +193,10 @@ lib/cash_lens/                     Business logic ("contexts") — framework-agn
                                       (Conversation, Message — Anthropic content blocks as jsonb,
                                       ordered by the `seq` identity column); `start_conversation/1`,
                                       `ask/4` (returns the saved final message or a typed
-                                      `ask_error` atom, never raises) and `incomplete?/1`
+                                      `ask_error` atom, never raises), `retry/2` (re-runs the loop on
+                                      the saved history, no new user message), `screen_context/3`
+                                      (the screen's path and params; CL-73 fills it in) and
+                                      `incomplete?/1`
   privacy.ex                       Owned-data registry (`@owned`) behind `export/1` and `delete_account/2`
   health.ex                        DB check behind `GET /health`
   ownership.ex                     Tenant isolation helpers: `domain_schemas/0`, `scope/2` (the
@@ -248,6 +251,13 @@ lib/cash_lens/                     Business logic ("contexts") — framework-agn
                                                             caps requests at `max_iterations`, marks
                                                             `max_tokens` replies incomplete (config
                                                             `:cash_lens, CashLens.Assistant`)
+                                      runner.ex           — runs `ask/4`/`retry/2` off the LiveView
+                                                            under `CashLens.Assistant.TaskSupervisor`
+                                                            (not linked), one run per conversation via
+                                                            `CashLens.Assistant.Registry`; a crash
+                                                            becomes `{:error, :unexpected}`; the result
+                                                            is broadcast on
+                                                            `"assistant:<user_id>:<conversation_id>"`
   settings.ex                      Flat-file (settings.json) key/value UI preferences
   workers/                         Oban workers (e.g. recalculate_balance_worker.ex)
   repo.ex                          Runtime repo (app role); binds the current user for row-level security
@@ -263,7 +273,11 @@ lib/cash_lens_web/                 Web layer (Phoenix)
                                       balance_live/, month_live/, reimbursement_live/,
                                       transfer_live/, credit_card_statement_live/, pluggy_live/,
                                       installment_live/, forecast_live/, automation_live/
-                                      (bulk_ignore + transfer_rules), admin_database_live.ex
+                                      (bulk_ignore + transfer_rules), admin_database_live.ex,
+                                      assistant_panel_live.ex (the assistant's floating button and
+                                      side chat panel: a sticky LiveView rendered by the app layout
+                                      for a logged-in user; the `AssistantPanel` hook in app.js sends
+                                      the screen location and keeps the conversation across reloads)
   controllers/api/                 JSON REST controllers (accounts, categories, transactions,
                                       balances, installment_groups)
   components/                      Shared UI components + app layouts

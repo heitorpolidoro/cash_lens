@@ -35,6 +35,14 @@ defmodule CashLensWeb.LayoutsTest do
     assert html =~ "CashLens"
   end
 
+  test "the app layout renders no assistant panel without a current_user" do
+    refute render_app(%{conn: build_conn()}) =~ "assistant-panel"
+  end
+
+  test "assistant_panel renders nothing without a socket or conn" do
+    assert render_component(&Layouts.assistant_panel/1, %{}) == ""
+  end
+
   describe "nav_groups/1" do
     test "organizes navigation in the four semantic groups, in order" do
       assert Enum.map(Layouts.nav_groups(), & &1.title) == [
