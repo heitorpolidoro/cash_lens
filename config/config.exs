@@ -29,6 +29,12 @@ config :cash_lens, CashLens.Assistant.AnthropicClient,
   retry_after_cap_ms: 30_000,
   req_options: []
 
+# The assistant's conversation loop: at most `max_iterations` Messages API
+# requests per question, each with `max_tokens` as the reply limit.
+config :cash_lens, CashLens.Assistant,
+  max_iterations: 8,
+  max_tokens: 4096
+
 # The monitored statement folder used by the import screen when the operator
 # has never saved one. Displayed and scanned, but only persisted on save.
 config :cash_lens, :default_import_root, "~/CashLens/extratos"

@@ -188,7 +188,9 @@ lib/cash_lens/                     Business logic ("contexts") — framework-agn
   audit.ex / audit/                Login audit log (`login_attempts`: one row per attempt, incl. unknown emails)
   assistant.ex / assistant/        Financial assistant: user-scoped conversations and messages
                                       (Conversation, Message — Anthropic content blocks as jsonb,
-                                      ordered by the `seq` identity column)
+                                      ordered by the `seq` identity column); `start_conversation/1`,
+                                      `ask/4` (returns the saved final message or a typed
+                                      `ask_error` atom, never raises) and `incomplete?/1`
   privacy.ex                       Owned-data registry (`@owned`) behind `export/1` and `delete_account/2`
   health.ex                        DB check behind `GET /health`
   ownership.ex                     Tenant isolation helpers: `domain_schemas/0`, `scope/2` (the
@@ -233,6 +235,16 @@ lib/cash_lens/                     Business logic ("contexts") — framework-agn
                                                             user over the context functions above and
                                                             returns `{:ok, map}` or
                                                             `{:error, %{"error" => msg}}`
+                                      prompt.ex           — request building: system prompt embedded
+                                                            from docs/tasks/assistant-system-prompt.md,
+                                                            `cache_control` on it and the last tool,
+                                                            history with same-role turns merged,
+                                                            `<tela_atual>` screen-context block
+                                      conversation_loop.ex — the tool-use loop behind `ask/4`: saves
+                                                            each message as it happens, runs tools,
+                                                            caps requests at `max_iterations`, marks
+                                                            `max_tokens` replies incomplete (config
+                                                            `:cash_lens, CashLens.Assistant`)
   settings.ex                      Flat-file (settings.json) key/value UI preferences
   workers/                         Oban workers (e.g. recalculate_balance_worker.ex)
   repo.ex                          Runtime repo (app role); binds the current user for row-level security

@@ -1,6 +1,7 @@
 defmodule CashLens.Assistant do
   @moduledoc """
-  Persistence of financial-assistant conversations and their messages.
+  The financial assistant: conversations, their messages, and `ask/4`, which
+  turns one question into a saved, answered exchange.
 
   Every function takes the `%CashLens.Users.User{}` it acts for first, reads
   through `Ownership.scope/2` and sets `user_id` on what it creates. Another
@@ -10,8 +11,11 @@ defmodule CashLens.Assistant do
 
   import Ecto.Query
 
+  alias CashLens.Assistant.Client
   alias CashLens.Assistant.Conversation
+  alias CashLens.Assistant.ConversationLoop
   alias CashLens.Assistant.Message
+  alias CashLens.Assistant.Prompt
   alias CashLens.Ownership
   alias CashLens.Repo
   alias CashLens.Users.User
@@ -68,6 +72,65 @@ defmodule CashLens.Assistant do
           Repo.rollback(changeset)
       end
     end)
+  end
+
+  @typedoc """
+  Every reason `ask/4` can fail with: the client's reasons, passed through
+  unchanged, plus the loop's own.
+  """
+  @type ask_error ::
+          :disabled
+          | :no_credits
+          | :rate_limited
+          | :unavailable
+          | :auth
+          | :timeout
+          | :invalid_request
+          | :unexpected
+          | :max_iterations
+          | :not_found
+          | :empty_message
+          | :storage_failed
+
+  @doc "Starts a new, untitled conversation for `user`."
+  def start_conversation(%User{} = user), do: create_conversation(user, %{})
+
+  @doc """
+  Asks the assistant `text` in one of the user's conversations and returns the
+  final assistant message, already saved, or `{:error, t:ask_error/0}`. Never
+  raises toward the caller.
+
+  `screen_context` (a string or a map describing what the user is looking at)
+  is saved with the question as a second `<tela_atual>` text block; `nil`, a
+  blank string and `%{}` add none. Nothing is saved when the conversation is not
+  the user's, the text is blank or the client is disabled. Otherwise every
+  message is saved as it happens (see `CashLens.Assistant.ConversationLoop`),
+  so an error mid-loop keeps what was already saved.
+  """
+  @spec ask(struct(), struct(), String.t(), String.t() | map() | nil) ::
+          {:ok, struct()} | {:error, ask_error()}
+  def ask(%User{} = user, %Conversation{} = conversation, text, screen_context \\ nil) do
+    Repo.with_user(user.id, fn ->
+      with {:ok, conversation} <- get_conversation(user, conversation.id),
+           :ok <- check_text(text),
+           :ok <- check_enabled() do
+        content = Prompt.user_content(text, screen_context)
+        ConversationLoop.run(user, conversation, content)
+      end
+    end)
+  end
+
+  @doc "Whether `message` was cut off by the `max_tokens` limit."
+  def incomplete?(%Message{stop_reason: stop_reason}), do: stop_reason == "max_tokens"
+
+  defp check_text(text) when is_binary(text) do
+    if String.trim(text) == "", do: {:error, :empty_message}, else: :ok
+  end
+
+  defp check_text(_text), do: {:error, :empty_message}
+
+  defp check_enabled do
+    if Client.enabled?(), do: :ok, else: {:error, :disabled}
   end
 
   @doc """
