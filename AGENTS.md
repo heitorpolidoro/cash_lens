@@ -103,6 +103,7 @@ Key architectural facts:
 | Background jobs | Oban ~> 2.19 |
 | Outbound HTTP | Req ~> 0.5 (used for the Pluggy API client and the Anthropic Messages API client) |
 | CSV parsing | NimbleCSV |
+| Markdown | MDEx (comrak + ammonia sanitizer, precompiled NIF) — assistant replies only |
 | Mailer | Swoosh (local adapter in dev) |
 | Frontend build | esbuild + Tailwind CSS v4 + DaisyUI (no JS framework/SPA) |
 | Icons | Heroicons (vendored via git dependency) |
@@ -328,6 +329,11 @@ lib/cash_lens_web/                 Web layer (Phoenix)
   controllers/api/                 JSON REST controllers (accounts, categories, transactions,
                                       balances, installment_groups)
   components/                      Shared UI components + app layouts
+  assistant_markdown.ex            `AssistantMarkdown.to_html/1`: the assistant's Markdown reply as
+                                      sanitized HTML (MDEx: GFM tables/strikethrough/autolinks,
+                                      raw HTML escaped, allow-listed tags, no images, http/https/
+                                      mailto links opening in a new tab); escaped text on failure.
+                                      The only HTML the assistant panel renders unescaped
   dashboard_summary.ex             `DashboardSummary.build/2`: every figure of the dashboard (`/`),
                                       the assigns `PageController.home/2` renders and the
                                       assistant's screen summary reads

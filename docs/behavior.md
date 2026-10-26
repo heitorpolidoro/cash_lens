@@ -120,6 +120,7 @@ What Cash Lens does today, one short line per observable behavior, each with a `
 - Every logged-in screen shows a floating button that opens a side chat panel with the financial assistant, whose conversation survives navigation and reloads. (`lib/cash_lens_web/live/assistant_panel_live.ex`) (CL-72)
 - Assistant API failures appear in the panel as fixed Portuguese messages per error type, with a retry button for transient ones. (`lib/cash_lens_web/live/assistant_panel_live.ex`) (CL-72)
 - A message sent from `/`, `/months/:year/:month`, `/forecast`, `/transactions`, `/categories/:id`, `/accounts/:id`, `/recurring_items`, `/installments`, `/statements` or `/balances` carries a text summary of that screen (at most 60 lines and 4000 bytes) built from the screen's own data for the logged-in user; other routes, and a category, account, recurring-item or statement id the screen would turn away, send only the screen name and path. (`lib/cash_lens/assistant/screen_context.ex`) (CL-80)
+- Assistant replies in the chat panel render as sanitized Markdown (headings, bold, lists, tables, code, links opening in a new tab, no images or scripts); user messages stay plain text. (`lib/cash_lens_web/assistant_markdown.ex`) (CL-83)
 
 ## JSON API and health
 - `/api` serves accounts, categories, transactions (no create), balances (read-only) and installment groups (no create). (`lib/cash_lens_web/router.ex`)

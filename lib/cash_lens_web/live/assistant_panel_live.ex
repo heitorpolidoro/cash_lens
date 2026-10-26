@@ -19,6 +19,7 @@ defmodule CashLensWeb.AssistantPanelLive do
   alias CashLens.Assistant.Client
   alias CashLens.Assistant.Message
   alias CashLens.Assistant.Runner
+  alias CashLensWeb.AssistantMarkdown
 
   on_mount {CashLensWeb.UserAuth, :require_enabled_user}
 
@@ -212,7 +213,8 @@ defmodule CashLensWeb.AssistantPanelLive do
 
   # A user message shows only what was typed (its first text block, never the
   # <tela_atual> block); one holding only tool results is not shown. An
-  # assistant message shows its text blocks; one with no text is not shown.
+  # assistant message shows its text blocks, rendered once here as sanitized
+  # Markdown (`AssistantMarkdown`); one with no text is not shown.
   defp to_item(%Message{role: "user", content: content} = message) do
     case Enum.find(content, &text_block?/1) do
       %{"text" => text} -> [%{id: message.id, role: "user", text: text, incomplete: false}]
@@ -231,6 +233,7 @@ defmodule CashLensWeb.AssistantPanelLive do
             id: message.id,
             role: "assistant",
             text: text,
+            html: AssistantMarkdown.to_html(text),
             incomplete: Assistant.incomplete?(message)
           }
         ]
@@ -369,8 +372,15 @@ defmodule CashLensWeb.AssistantPanelLive do
                 else: "bg-white border border-slate-200 text-slate-800 rounded-bl-md"
               )
             ]}>
-              <%!-- Plain text with its line breaks: HEEx escapes it, no Markdown. --%>
-              <p class="whitespace-pre-wrap break-words">{item.text}</p>
+              <%!-- Assistant: HTML from AssistantMarkdown, already sanitized.
+                   User: plain text with its line breaks, escaped by HEEx, never Markdown. --%>
+              <div
+                :if={item.role == "assistant"}
+                class="assistant-markdown overflow-x-auto min-w-0 break-words"
+              >
+                {item.html}
+              </div>
+              <p :if={item.role == "user"} class="whitespace-pre-wrap break-words">{item.text}</p>
               <div
                 :if={item.incomplete}
                 class="mt-2 inline-flex items-center gap-1 text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-full px-2 py-0.5"

@@ -150,7 +150,10 @@ defmodule CashLensWeb.AssistantPanelLiveTest do
     send(task, :go)
     html = replied(view)
 
-    assert html =~ "Setembro teve mais despesas.\nVeja abaixo."
+    # The single newline becomes a line break inside one paragraph.
+    assert has_element?(view, "[data-role='assistant'] p", "Setembro teve mais despesas.")
+    assert has_element?(view, "[data-role='assistant'] p > br")
+    assert has_element?(view, "[data-role='assistant'] p", "Veja abaixo.")
     refute html =~ @thinking
     refute html =~ "tela_atual"
     refute has_element?(view, "button[aria-label='Enviar'][disabled]")
@@ -498,6 +501,75 @@ defmodule CashLensWeb.AssistantPanelLiveTest do
     expect(ClientMock, :create_message, 0, fn _, _ -> flunk("no request") end)
     view = open_panel(conn)
     refute render_hook(view, "retry", %{}) =~ @thinking
+  end
+
+  describe "Markdown" do
+    @markdown "## Resumo\n\n**Mercado** foi o maior gasto.\n\n- um\n- dois"
+    @assistant_markdown "[data-role='assistant'] .assistant-markdown"
+
+    test "a user message stays plain text", %{conn: conn} do
+      view = open_panel(conn)
+      expect_blocked_reply(final("ok"))
+
+      submit(view, "**x**")
+      assert has_element?(view, "[data-role='user']", "**x**")
+      refute has_element?(view, "[data-role='user'] strong")
+
+      assert_receive {:in_flight, task, _}, 2000
+      send(task, :go)
+      replied(view)
+
+      # Reloaded from the database, the user message is still plain text.
+      assert has_element?(view, "[data-role='user'] p.whitespace-pre-wrap", "**x**")
+      refute has_element?(view, "[data-role='user'] strong")
+      refute has_element?(view, "[data-role='user'] .assistant-markdown")
+    end
+
+    test "a restored assistant message is rendered as Markdown", %{conn: conn, user: user} do
+      {:ok, conversation} = Assistant.start_conversation(user)
+
+      {:ok, _} =
+        Assistant.append_message(user, conversation, %{role: "user", content: [text_block("Oi")]})
+
+      {:ok, _} =
+        Assistant.append_message(user, conversation, %{
+          role: "assistant",
+          content: [text_block(@markdown)],
+          stop_reason: "end_turn"
+        })
+
+      {:ok, view, _html} = live_isolated(conn, AssistantPanelLive)
+      html = render_hook(view, "restore", %{"conversation_id" => conversation.id, "open" => true})
+
+      assert has_element?(view, "#{@assistant_markdown} h2", "Resumo")
+      assert has_element?(view, "#{@assistant_markdown} strong", "Mercado")
+      assert has_element?(view, "#{@assistant_markdown} ul li", "dois")
+      refute html =~ "**Mercado**"
+    end
+
+    test "a new reply is rendered as Markdown", %{conn: conn} do
+      view = open_panel(conn)
+      expect(ClientMock, :create_message, fn _, _ -> final(@markdown) end)
+
+      submit(view, "Resumo?")
+      html = replied(view)
+
+      assert has_element?(view, "#{@assistant_markdown} strong", "Mercado")
+      assert has_element?(view, "#{@assistant_markdown} ul li", "um")
+      refute html =~ "**Mercado**"
+    end
+
+    test "the assistant wrapper scrolls wide content horizontally", %{conn: conn} do
+      view = open_panel(conn)
+      table = "| a | b |\n|---|---|\n| #{String.duplicate("x", 200)} | 2 |"
+      expect(ClientMock, :create_message, fn _, _ -> final(table) end)
+
+      submit(view, "Tabela?")
+      replied(view)
+
+      assert has_element?(view, "[data-role='assistant'] .assistant-markdown.overflow-x-auto")
+      assert has_element?(view, "#{@assistant_markdown} table td")
+    end
   end
 
   test "a reply for another conversation is ignored", %{conn: conn} do
