@@ -10,6 +10,7 @@ defmodule CashLens.UserOwnershipTest do
     {"categories", CashLens.Categories.Category},
     {"installment_groups", CashLens.Installments.InstallmentGroup},
     {"transactions", CashLens.Transactions.Transaction},
+    {"transaction_items", CashLens.Transactions.TransactionItem},
     {"balances", CashLens.Accounting.Balance},
     {"bulk_ignore_patterns", CashLens.Transactions.BulkIgnorePattern},
     {"transfer_rules", CashLens.Transactions.TransferRule},
@@ -150,9 +151,10 @@ defmodule CashLens.UserOwnershipTest do
       assert Repo.current_user_id() == before
     end
 
-    test "domain_schemas lists the 15 owned schemas" do
-      assert length(Ownership.domain_schemas()) == 15
+    test "domain_schemas lists the 16 owned schemas" do
+      assert length(Ownership.domain_schemas()) == 16
       assert CashLens.Transactions.Transaction in Ownership.domain_schemas()
+      assert CashLens.Transactions.TransactionItem in Ownership.domain_schemas()
       assert CashLens.Assistant.Conversation in Ownership.domain_schemas()
       assert CashLens.Assistant.Message in Ownership.domain_schemas()
     end
@@ -162,6 +164,13 @@ defmodule CashLens.UserOwnershipTest do
 
       assert Enum.find_index(schemas, &(&1 == CashLens.Assistant.Message)) <
                Enum.find_index(schemas, &(&1 == CashLens.Assistant.Conversation))
+    end
+
+    test "transaction items come before their transactions (deletion order)" do
+      schemas = Ownership.domain_schemas()
+
+      assert Enum.find_index(schemas, &(&1 == CashLens.Transactions.TransactionItem)) <
+               Enum.find_index(schemas, &(&1 == CashLens.Transactions.Transaction))
     end
   end
 end

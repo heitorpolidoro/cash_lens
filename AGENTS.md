@@ -209,6 +209,8 @@ lib/cash_lens/                     Business logic ("contexts") — framework-agn
                                       `Mix.Error` otherwise. Never called from web or context code.
   transactions.ex / transactions/  Core transaction logic:
                                       transaction.ex          — schema + dedup fingerprinting
+                                      transaction_item.ex     — informational line-item schema (`seq` identity order)
+                                      items.ex                — user-scoped CRUD and `summarize/2` for line items
                                       auto_categorizer.ex      — rule-based categorization
                                       category_suggester.ex    — history-based category suggestions
                                       transfer_matcher.ex      — auto-links transfer pairs
@@ -320,6 +322,10 @@ lib/cash_lens_web/                 Web layer (Phoenix)
                                       raises), `to_query/1` (non-default pairs, alphabetical),
                                       `active?/1`, `map_filters/1` and `sync_period/1`; shared by
                                       `TransactionLive.Index` and the assistant's screen summary
+                                      transaction_live/items_component.ex — the "Itens" section of
+                                      the transaction detail modal (`/transactions/:id`): lists,
+                                      adds, edits and removes a transaction's informational line
+                                      items and shows `Items.summarize/2` totals
                                       balance_live/balance_data.ex — the balances screen's URL
                                       filters (`filters_from_params/2`, `to_query/2`) and its rows
                                       and totals (`load/2`), shared with the assistant's summary
@@ -392,6 +398,13 @@ audit exceptions. Migrations are reviewed against [`docs/migration-checklist.md`
 - **Transaction** — a single money movement. Carries a `source` (`"file"`, `"pluggy"`, or
   `"manual"`), an optional link to a `Category`, and optional links used for the reconciliation
   features below.
+- **Transaction item** — an informational line item (`CashLens.Transactions.TransactionItem`,
+  managed by `CashLens.Transactions.Items`) breaking down what one transaction paid for (e.g. a
+  Mercado Livre charge or supermarket purchase) into individual `description`, signed `amount`
+  (non-zero) and optional `category_id` rows ordered by insertion (`seq`). Shown and edited in
+  the transaction detail modal (`TransactionLive.ItemsComponent`) with `remaining = transaction
+  amount − Σ items` (`:empty`, `:partial`, `:complete`, `:over`). Items are deleted with their
+  transaction and do not affect balances, monthly summaries, category reports or forecasts.
 - **Dedup key / fingerprint** — the mechanism preventing duplicate transactions on re-import or
   re-sync. `dedup_key/1` builds a normalized identity string
   (`account_id|date|time|amount_cents|normalized_description`), where time absent/unparseable

@@ -9,7 +9,7 @@ defmodule CashLens.RlsTest do
   alias CashLens.Accounts.Account
 
   @tables ~w(
-    accounts categories installment_groups transactions balances
+    accounts categories installment_groups transactions transaction_items balances
     bulk_ignore_patterns transfer_rules rejected_reimbursement_pairs
     recurring_items credit_card_statements imported_files import_runs
     pending_import_rows assistant_conversations assistant_messages
@@ -50,6 +50,13 @@ defmodule CashLens.RlsTest do
       category = insert("categories", user_id, %{})
       tx_a = insert("transactions", user_id, %{})
       tx_b = insert("transactions", user_id, %{})
+
+      insert("transaction_items", user_id, %{
+        transaction_id: tx_a,
+        category_id: category,
+        description: "item-#{user_id}",
+        amount: Decimal.new("-10.00")
+      })
 
       insert("installment_groups", user_id, %{
         description_pattern: "x-#{user_id}",

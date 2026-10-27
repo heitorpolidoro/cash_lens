@@ -1,0 +1,639 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>CL-90 — Detalhar uma transação em itens</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+</head>
+<body class="min-h-screen bg-slate-200 font-sans text-slate-800">
+  <div class="mx-auto max-w-5xl space-y-6 p-4 md:p-6">
+
+    <header class="space-y-2">
+      <h1 class="text-xl font-black text-slate-900">CL-90 — Detalhar uma transação em itens</h1>
+      <p class="text-sm text-slate-600">
+        O modal <b>Detalhes da Transação</b> (<code>/transactions/:id</code>) ganha a seção <b>Itens</b>.
+        Tudo na seção 1 é interativo: adicione, edite e remova itens e veja <b>Soma dos itens</b> e
+        <b>Restante</b> mudarem. A seção 2 mostra a pergunta em aberto (A ou B).
+      </p>
+    </header>
+
+    <section class="space-y-3 rounded-2xl border border-slate-300 bg-white p-4">
+      <div class="flex flex-wrap items-center gap-3">
+        <label for="scenario" class="text-xs font-bold uppercase text-slate-500">Cenário</label>
+        <select id="scenario" class="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm">
+          <option value="empty">Despesa sem itens (supermercado)</option>
+          <option value="partial">Cartão Mercado Livre — parcialmente detalhada</option>
+          <option value="complete">Cartão Mercado Livre — totalmente detalhada</option>
+          <option value="over">Cartão Mercado Livre — itens excedem a transação</option>
+          <option value="income">Receita (Pix recebido) — itens com sinal positivo</option>
+        </select>
+        <button id="reset" type="button" class="rounded-xl border border-slate-300 px-3 py-2 text-xs font-bold hover:bg-slate-100">
+          Reiniciar cenário
+        </button>
+      </div>
+      <ul class="list-disc space-y-1 pl-5 text-xs text-slate-600">
+        <li><b>Restante</b> = valor da transação − soma dos itens. Os itens usam o mesmo sinal da transação (despesa com <b>-</b>).</li>
+        <li>Ao adicionar, o valor já vem preenchido com o restante (último item em um clique). Descrição em branco e valor zero são recusados.</li>
+        <li>Itens não mudam saldo, resumo mensal nem totais por categoria; a categoria do item é só informativa (texto sob o campo).</li>
+        <li>Itens a mais que a transação não são bloqueados: a tela avisa quanto excede.</li>
+        <li>Remover pede confirmação (no app, a confirmação do navegador). Mensagens de validação seguem o padrão do app (Ecto, em inglês).</li>
+      </ul>
+    </section>
+
+    <!-- 1. The real screen: the detail modal over the statement -->
+    <section class="space-y-2">
+      <h2 class="text-base font-black text-slate-900">1. Modal “Detalhes da Transação” com a seção Itens</h2>
+      <div class="relative overflow-hidden rounded-2xl border border-slate-300 bg-slate-100">
+
+        <div class="absolute inset-0 select-none p-6 opacity-70" aria-hidden="true">
+          <p class="mb-3 text-lg font-black">Transações</p>
+          <div class="space-y-2 text-sm">
+            <div class="flex justify-between rounded-xl bg-white p-3"><span>PADARIA PAO QUENTE</span><span class="font-mono font-bold text-red-600">R$ -32,90</span></div>
+            <div class="flex justify-between rounded-xl bg-white p-3 ring-2 ring-blue-400"><span id="bg-description"></span><span id="bg-amount" class="font-mono font-bold"></span></div>
+            <div class="flex justify-between rounded-xl bg-white p-3"><span>UBER *TRIP</span><span class="font-mono font-bold text-red-600">R$ -24,50</span></div>
+            <div class="flex justify-between rounded-xl bg-white p-3"><span>SALARIO OUTUBRO</span><span class="font-mono font-bold text-emerald-600">R$ 6.800,00</span></div>
+          </div>
+        </div>
+
+        <div class="relative min-h-[560px] bg-black/40 p-4 md:p-8">
+          <div class="relative mx-auto w-full max-w-3xl rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl md:p-10">
+            <span class="absolute right-4 top-4 rounded-full p-1.5 text-slate-400"><i data-lucide="x" class="h-5 w-5"></i></span>
+
+            <div class="space-y-4">
+              <div>
+                <h2 class="text-2xl font-black uppercase tracking-tighter">Detalhes da Transação</h2>
+                <p id="tx-subtitle" class="text-sm text-slate-500"></p>
+              </div>
+
+              <dl class="grid grid-cols-1 gap-4 text-sm sm:grid-cols-2">
+                <div><dt class="text-xs font-bold uppercase text-slate-400">Data</dt><dd id="tx-date"></dd></div>
+                <div><dt class="text-xs font-bold uppercase text-slate-400">Valor</dt><dd id="tx-amount"></dd></div>
+                <div><dt class="text-xs font-bold uppercase text-slate-400">Conta</dt><dd id="tx-account"></dd></div>
+                <div><dt class="text-xs font-bold uppercase text-slate-400">Categoria</dt><dd id="tx-category"></dd></div>
+                <div id="tx-notes-wrap" class="hidden">
+                  <dt class="text-xs font-bold uppercase text-slate-400">Observações</dt>
+                  <dd id="tx-notes" class="whitespace-pre-wrap"></dd>
+                </div>
+              </dl>
+
+              <!-- NEW in CL-90: rendered by the ItemsComponent -->
+              <section id="transaction-items" class="space-y-3 rounded-2xl border border-slate-200 bg-slate-50 p-4" data-status="empty"></section>
+
+              <div class="flex justify-end gap-2 border-t border-slate-200 pt-2">
+                <span class="rounded-xl px-4 py-2 text-sm font-bold text-slate-600">Fechar</span>
+                <span class="inline-flex items-center gap-1 rounded-xl bg-blue-600 px-4 py-2 text-sm font-bold text-white"><i data-lucide="pencil" class="h-4 w-4"></i> Editar</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. The open question -->
+    <section class="space-y-3 rounded-2xl border border-slate-300 bg-white p-4">
+      <h2 class="text-base font-black text-slate-900">2. Categorias dos itens nos relatórios — responda A ou B</h2>
+      <p class="text-sm text-slate-600">
+        Compra de R$ 300,00 no cartão, categoria da transação <b>Compras</b>, totalmente detalhada em três itens
+        (cenário “totalmente detalhada” acima): Fone Bluetooth R$ 180,00 e Cabo USB-C R$ 60,00, ambos em
+        Eletrônicos, e Shampoo R$ 60,00 em Higiene. Assim ficaria o card “Despesas por categoria” do mês de outubro:
+      </p>
+
+      <div class="grid gap-4 md:grid-cols-2">
+        <div class="space-y-3 rounded-2xl border-2 border-blue-500 p-4">
+          <div class="flex items-center justify-between">
+            <span class="rounded-full bg-blue-600 px-2.5 py-1 text-xs font-black text-white">A — proposta da spec</span>
+            <span class="text-xs font-bold text-slate-500">Itens só informativos</span>
+          </div>
+          <div class="space-y-2 text-sm">
+            <div><div class="flex justify-between"><span>Moradia</span><span class="font-mono">R$ 2.100,00</span></div><div class="h-2 rounded bg-slate-200"><div class="h-2 rounded bg-slate-700" style="width:100%"></div></div></div>
+            <div><div class="flex justify-between"><span>Alimentação</span><span class="font-mono">R$ 842,10</span></div><div class="h-2 rounded bg-slate-200"><div class="h-2 rounded bg-slate-700" style="width:40%"></div></div></div>
+            <div><div class="flex justify-between"><span class="font-bold">Compras</span><span class="font-mono font-bold">R$ 300,00</span></div><div class="h-2 rounded bg-slate-200"><div class="h-2 rounded bg-blue-600" style="width:14%"></div></div></div>
+          </div>
+          <p class="text-xs text-slate-600">Os relatórios seguem usando a categoria da transação. Os itens e suas categorias aparecem só no detalhe da transação. Nada nos relatórios muda.</p>
+        </div>
+
+        <div class="space-y-3 rounded-2xl border border-slate-300 p-4">
+          <div class="flex items-center justify-between">
+            <span class="rounded-full bg-slate-600 px-2.5 py-1 text-xs font-black text-white">B — itens entram nos relatórios</span>
+            <span class="text-xs font-bold text-slate-500">Tarefa separada, maior</span>
+          </div>
+          <div class="space-y-2 text-sm">
+            <div><div class="flex justify-between"><span>Moradia</span><span class="font-mono">R$ 2.100,00</span></div><div class="h-2 rounded bg-slate-200"><div class="h-2 rounded bg-slate-700" style="width:100%"></div></div></div>
+            <div><div class="flex justify-between"><span>Alimentação</span><span class="font-mono">R$ 842,10</span></div><div class="h-2 rounded bg-slate-200"><div class="h-2 rounded bg-slate-700" style="width:40%"></div></div></div>
+            <div><div class="flex justify-between"><span class="font-bold">Eletrônicos</span><span class="font-mono font-bold">R$ 240,00</span></div><div class="h-2 rounded bg-slate-200"><div class="h-2 rounded bg-amber-500" style="width:11%"></div></div></div>
+            <div><div class="flex justify-between"><span class="font-bold">Higiene</span><span class="font-mono font-bold">R$ 60,00</span></div><div class="h-2 rounded bg-slate-200"><div class="h-2 rounded bg-amber-500" style="width:3%"></div></div></div>
+          </div>
+          <p class="text-xs text-slate-600">A compra some de “Compras” e cada item vai para a sua categoria. Exige mudar todo relatório que soma por categoria (mês, página da categoria, painel, previsão, assistente) e decidir o que fazer com o restante não detalhado.</p>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+(function () {
+  'use strict';
+
+  var CATEGORIES = [
+    { id: 'c1', name: 'Compras' },
+    { id: 'c2', name: 'Compras › Eletrônicos' },
+    { id: 'c3', name: 'Casa › Higiene' },
+    { id: 'c4', name: 'Alimentação › Supermercado' },
+    { id: 'c5', name: 'Saúde' }
+  ];
+
+  var ML_TX = {
+    description: 'MERCADOLIVRE*3PRODUTOS',
+    date: '22/10/2026',
+    cents: -30000,
+    account: 'Nubank - Cartão',
+    categoryId: 'c1',
+    notes: 'Pedido #2000011234'
+  };
+
+  var SCENARIOS = {
+    empty: {
+      tx: {
+        description: 'SUPERMERCADO EXTRA 0412',
+        date: '24/10/2026',
+        cents: -18745,
+        account: 'Nubank - Conta',
+        categoryId: 'c4',
+        notes: null
+      },
+      items: []
+    },
+    partial: {
+      tx: ML_TX,
+      items: [
+        { id: 'i1', description: 'Fone Bluetooth', cents: -18000, categoryId: 'c2' },
+        { id: 'i2', description: 'Shampoo (2 un.)', cents: -6000, categoryId: 'c3' }
+      ]
+    },
+    complete: {
+      tx: ML_TX,
+      items: [
+        { id: 'i1', description: 'Fone Bluetooth', cents: -18000, categoryId: 'c2' },
+        { id: 'i2', description: 'Shampoo (2 un.)', cents: -6000, categoryId: 'c3' },
+        { id: 'i3', description: 'Cabo USB-C', cents: -6000, categoryId: 'c2' }
+      ]
+    },
+    over: {
+      tx: ML_TX,
+      items: [
+        { id: 'i1', description: 'Fone Bluetooth', cents: -18000, categoryId: 'c2' },
+        { id: 'i2', description: 'Shampoo (2 un.)', cents: -6000, categoryId: 'c3' },
+        { id: 'i3', description: 'Cabo USB-C', cents: -8000, categoryId: 'c2' }
+      ]
+    },
+    income: {
+      tx: {
+        description: 'PIX RECEBIDO MARIA SOUZA',
+        date: '20/10/2026',
+        cents: 15000,
+        account: 'Nubank - Conta',
+        categoryId: 'c1',
+        notes: null
+      },
+      items: [{ id: 'i1', description: 'Venda — cadeira de escritório', cents: 10000, categoryId: '' }]
+    }
+  };
+
+  var state = {
+    scenario: 'partial',
+    tx: null,
+    items: [],
+    mode: null,
+    editingId: null,
+    confirmId: null,
+    form: null
+  };
+  var counter = 0;
+
+  function byId(id) {
+    return document.getElementById(id);
+  }
+
+  function esc(value) {
+    return String(value == null ? '' : value)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function group(intPart) {
+    return String(intPart).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  }
+
+  function pad2(n) {
+    return (n < 10 ? '0' : '') + n;
+  }
+
+  // "R$ -180,00" — same shape as CashLensWeb.Formatters.format_currency/1.
+  function fmt(cents) {
+    var abs = Math.abs(cents);
+    return 'R$ ' + (cents < 0 ? '-' : '') + group(Math.floor(abs / 100)) + ',' + pad2(abs % 100);
+  }
+
+  // "-120,00" — same shape as AmountInput.to_input_value/1.
+  function toInput(cents) {
+    var abs = Math.abs(cents);
+    return (cents < 0 ? '-' : '') + group(Math.floor(abs / 100)) + ',' + pad2(abs % 100);
+  }
+
+  // A small mirror of CashLens.Transactions.AmountInput.parse/1.
+  function parseAmount(raw) {
+    var s = String(raw || '').replace(/R\$|\s/gi, '');
+    if (s === '') return { empty: true };
+    var sign = 1;
+    if (s.charAt(0) === '-') {
+      sign = -1;
+      s = s.slice(1);
+    } else if (s.charAt(0) === '+') {
+      s = s.slice(1);
+    }
+    var n;
+    if (s.indexOf(',') !== -1) {
+      var parts = s.split(',');
+      if (
+        parts.length !== 2 ||
+        !/^(\d+|\d{1,3}(\.\d{3})+)$/.test(parts[0]) ||
+        !/^\d+$/.test(parts[1])
+      ) {
+        return { error: true };
+      }
+      n = parts[0].replace(/\./g, '') + '.' + parts[1];
+    } else if (/^\d{1,3}(\.\d{3})+$/.test(s)) {
+      n = s.replace(/\./g, '');
+    } else if (/^\d+(\.\d+)?$/.test(s)) {
+      n = s;
+    } else {
+      return { error: true };
+    }
+    return { cents: sign * Math.round(parseFloat(n) * 100) };
+  }
+
+  function kind(raw) {
+    var s = String(raw || '').replace(/R\$|\s/gi, '');
+    if (s === '') return 'neutral';
+    return s.charAt(0) === '-' ? 'expense' : 'income';
+  }
+
+  function categoryName(id) {
+    for (var i = 0; i < CATEGORIES.length; i++) {
+      if (CATEGORIES[i].id === id) return CATEGORIES[i].name;
+    }
+    return '';
+  }
+
+  function findItem(id) {
+    for (var i = 0; i < state.items.length; i++) {
+      if (state.items[i].id === id) return state.items[i];
+    }
+    return null;
+  }
+
+  // transaction amount minus the sum of its items, all signed like the transaction.
+  function summarize() {
+    var sum = 0;
+    for (var i = 0; i < state.items.length; i++) sum += state.items[i].cents;
+    var rem = state.tx.cents - sum;
+    var status;
+    if (state.items.length === 0) status = 'empty';
+    else if (rem === 0) status = 'complete';
+    else if (state.tx.cents !== 0 && (rem < 0) === (state.tx.cents < 0)) status = 'partial';
+    else status = 'over';
+    return { sum: sum, rem: rem, status: status };
+  }
+
+  function amountClass(cents) {
+    return cents < 0 ? 'text-red-600' : 'text-emerald-600';
+  }
+
+  function hintText(k) {
+    if (k === 'expense') return 'Despesa (Saída)';
+    if (k === 'income') return 'Receita (Entrada)';
+    return 'Informe o valor com sinal';
+  }
+
+  function hintClass(k) {
+    var color = k === 'expense' ? 'text-red-600' : k === 'income' ? 'text-emerald-600' : 'text-slate-500';
+    return 'text-xs font-bold ' + color;
+  }
+
+  function amountInputClass(k) {
+    var color = k === 'expense' ? 'text-red-600' : k === 'income' ? 'text-emerald-600' : 'text-slate-800';
+    return 'w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono font-bold ' + color;
+  }
+
+  function errorHtml(message) {
+    if (!message) return '';
+    return (
+      '<p class="mt-1 flex items-center gap-1 text-xs text-red-600">' +
+      '<i data-lucide="alert-circle" class="w-3.5 h-3.5"></i>' + esc(message) + '</p>'
+    );
+  }
+
+  function rowHtml(item) {
+    var cat = item.categoryId ? esc(categoryName(item.categoryId)) : 'Sem categoria';
+    var catClass = item.categoryId ? 'text-slate-500' : 'text-slate-400 italic';
+    var actions;
+    if (state.confirmId === item.id) {
+      actions =
+        '<span class="text-xs font-bold text-slate-700">Remover este item?</span>' +
+        '<button type="button" data-action="delete" data-id="' + item.id + '" class="rounded-lg bg-red-600 px-2 py-1 text-xs font-bold text-white">Sim</button>' +
+        '<button type="button" data-action="no-delete" data-id="' + item.id + '" class="rounded-lg border border-slate-300 px-2 py-1 text-xs font-bold">Não</button>';
+    } else {
+      actions =
+        '<button type="button" id="edit-transaction-item-' + item.id + '" data-action="edit" data-id="' + item.id + '" aria-label="Editar item" class="rounded-lg p-1.5 text-slate-500 hover:bg-slate-200"><i data-lucide="pencil" class="w-4 h-4"></i></button>' +
+        '<button type="button" id="delete-transaction-item-' + item.id + '" data-action="ask-delete" data-id="' + item.id + '" aria-label="Remover item" class="rounded-lg p-1.5 text-slate-500 hover:bg-red-50 hover:text-red-600"><i data-lucide="trash-2" class="w-4 h-4"></i></button>';
+    }
+    return (
+      '<li id="transaction-item-' + item.id + '" class="flex items-center gap-3 py-2">' +
+      '<div class="min-w-0 flex-1">' +
+      '<p class="truncate text-sm font-medium">' + esc(item.description) + '</p>' +
+      '<p class="truncate text-xs ' + catClass + '">' + cat + '</p>' +
+      '</div>' +
+      '<span class="shrink-0 font-mono text-sm font-bold ' + amountClass(item.cents) + '">' + fmt(item.cents) + '</span>' +
+      '<div class="flex shrink-0 items-center gap-1">' + actions + '</div>' +
+      '</li>'
+    );
+  }
+
+  function formHtml() {
+    var f = state.form;
+    var k = kind(f.amount);
+    var options = '<option value="">(Sem categoria)</option>';
+    for (var i = 0; i < CATEGORIES.length; i++) {
+      var c = CATEGORIES[i];
+      options +=
+        '<option value="' + c.id + '"' + (f.categoryId === c.id ? ' selected' : '') + '>' + esc(c.name) + '</option>';
+    }
+    return (
+      '<form id="transaction-item-form" class="space-y-3 rounded-xl border border-blue-300 bg-white p-3" novalidate>' +
+      '<p class="text-xs font-black uppercase tracking-wider text-blue-700">' +
+      (state.mode === 'edit' ? 'Editar item' : 'Novo item') + '</p>' +
+      '<div class="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_11rem]">' +
+      '<div>' +
+      '<label for="item-description" class="mb-1 block text-xs font-bold">Descrição</label>' +
+      '<input id="item-description" type="text" autocomplete="off" value="' + esc(f.description) + '" placeholder="Ex.: Fone Bluetooth" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />' +
+      errorHtml(f.errors.description) +
+      '</div>' +
+      '<div>' +
+      '<label for="item-amount" class="mb-1 flex justify-between text-xs font-bold"><span>Valor (R$)</span>' +
+      '<span id="item-amount-hint" class="' + hintClass(k) + '">' + hintText(k) + '</span></label>' +
+      '<input id="item-amount" type="text" inputmode="decimal" autocomplete="off" value="' + esc(f.amount) + '" placeholder="-80,00" class="' + amountInputClass(k) + '" />' +
+      errorHtml(f.errors.amount) +
+      '</div>' +
+      '</div>' +
+      '<div>' +
+      '<label for="item-category" class="mb-1 block text-xs font-bold">Categoria</label>' +
+      '<select id="item-category" class="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm">' + options + '</select>' +
+      '<p class="mt-1 text-[11px] text-slate-500">Informativa: os relatórios continuam usando a categoria da transação.</p>' +
+      '</div>' +
+      '<p class="text-[11px] text-slate-500">Use o mesmo sinal da transação (despesa com <b>-</b>, ex.: -80,00).</p>' +
+      '<div class="flex justify-end gap-2 border-t border-slate-200 pt-3">' +
+      '<button type="button" data-action="cancel" class="rounded-xl px-3 py-2 text-sm font-bold text-slate-600 hover:bg-slate-100">Cancelar</button>' +
+      '<button type="submit" class="rounded-xl bg-blue-600 px-4 py-2 text-sm font-bold text-white">Salvar item</button>' +
+      '</div>' +
+      '</form>'
+    );
+  }
+
+  function totalsHtml(s) {
+    var chip;
+    if (s.status === 'complete') {
+      chip =
+        '<span class="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-bold text-emerald-700">' +
+        '<i data-lucide="check-circle-2" class="w-3.5 h-3.5"></i>Totalmente detalhada</span>';
+    } else if (s.status === 'over') {
+      chip =
+        '<span class="inline-flex items-center gap-1 rounded-full bg-red-100 px-2.5 py-1 text-xs font-bold text-red-700">' +
+        '<i data-lucide="alert-triangle" class="w-3.5 h-3.5"></i>Itens excedem a transação em ' + fmt(Math.abs(s.rem)) + '</span>';
+    } else {
+      chip =
+        '<span class="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-1 text-xs font-bold text-amber-700">' +
+        '<i data-lucide="clock" class="w-3.5 h-3.5"></i>Falta detalhar</span>';
+    }
+    return (
+      '<div class="space-y-1 border-t border-slate-200 pt-3 text-sm">' +
+      '<div class="flex items-center justify-between"><span class="text-slate-600">Soma dos itens</span>' +
+      '<span id="transaction-items-sum" class="font-mono font-bold">' + fmt(s.sum) + '</span></div>' +
+      '<div class="flex flex-wrap items-center justify-between gap-2"><span class="text-slate-600">Restante</span>' +
+      '<span class="flex items-center gap-2">' +
+      '<span id="transaction-items-remaining" class="font-mono font-bold">' + fmt(s.rem) + '</span>' +
+      '<span id="transaction-items-status" data-status="' + s.status + '">' + chip + '</span>' +
+      '</span></div>' +
+      '</div>'
+    );
+  }
+
+  function renderItems() {
+    var s = summarize();
+    var html = '';
+    var count = state.items.length;
+
+    html += '<div class="flex items-center justify-between gap-2">';
+    html += '<h3 class="text-xs font-black uppercase tracking-wider text-slate-500">Itens';
+    if (count > 0) {
+      html += ' <span class="ml-1 rounded-full bg-slate-200 px-2 py-0.5 text-[10px] text-slate-700">' + count + '</span>';
+    }
+    html += '</h3>';
+    if (!state.mode) {
+      html +=
+        '<button id="add-transaction-item" type="button" data-action="add" class="inline-flex items-center gap-1 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold hover:bg-slate-100">' +
+        '<i data-lucide="plus" class="w-3.5 h-3.5"></i>Adicionar item</button>';
+    }
+    html += '</div>';
+
+    if (count === 0 && !state.mode) {
+      html += '<p class="text-xs text-slate-500">Nenhum item registrado. Detalhe o que esta transação pagou.</p>';
+    }
+
+    if (count > 0 || state.mode === 'add') {
+      html += '<ul id="transaction-items-list" class="divide-y divide-slate-200">';
+      for (var i = 0; i < count; i++) {
+        var item = state.items[i];
+        if (state.mode === 'edit' && state.editingId === item.id) {
+          html += '<li class="py-2">' + formHtml() + '</li>';
+        } else {
+          html += rowHtml(item);
+        }
+      }
+      if (state.mode === 'add') html += '<li class="py-2">' + formHtml() + '</li>';
+      html += '</ul>';
+    }
+
+    if (count > 0) html += totalsHtml(s);
+
+    byId('transaction-items').innerHTML = html;
+    byId('transaction-items').setAttribute('data-status', s.status);
+  }
+
+  function renderTransaction() {
+    var tx = state.tx;
+    byId('tx-subtitle').textContent = tx.description;
+    byId('tx-date').textContent = tx.date;
+    var amount = byId('tx-amount');
+    amount.textContent = fmt(tx.cents);
+    amount.className = 'font-mono font-bold ' + amountClass(tx.cents);
+    byId('tx-account').textContent = tx.account;
+    byId('tx-category').textContent = categoryName(tx.categoryId) || 'Pendente';
+    byId('tx-notes').textContent = tx.notes || '';
+    byId('tx-notes-wrap').className = tx.notes ? 'sm:col-span-2' : 'hidden';
+    byId('bg-description').textContent = tx.description;
+    byId('bg-amount').textContent = fmt(tx.cents);
+    byId('bg-amount').className = 'font-mono font-bold ' + amountClass(tx.cents);
+  }
+
+  function render() {
+    renderTransaction();
+    renderItems();
+    if (window.lucide) window.lucide.createIcons();
+  }
+
+  function loadScenario(name) {
+    var source = SCENARIOS[name];
+    state.scenario = name;
+    state.tx = JSON.parse(JSON.stringify(source.tx));
+    state.items = JSON.parse(JSON.stringify(source.items));
+    state.mode = null;
+    state.editingId = null;
+    state.confirmId = null;
+    state.form = null;
+    render();
+  }
+
+  function openForm(mode, id) {
+    state.mode = mode;
+    state.editingId = id;
+    state.confirmId = null;
+    if (mode === 'edit') {
+      var item = findItem(id);
+      state.form = {
+        description: item.description,
+        amount: toInput(item.cents),
+        categoryId: item.categoryId || '',
+        errors: {}
+      };
+    } else {
+      var s = summarize();
+      var prefill = s.status === 'empty' || s.status === 'partial' ? toInput(s.rem) : '';
+      state.form = { description: '', amount: prefill, categoryId: '', errors: {} };
+    }
+    render();
+    var field = byId('item-description');
+    if (field) field.focus();
+  }
+
+  function closeForm() {
+    state.mode = null;
+    state.editingId = null;
+    state.form = null;
+    render();
+  }
+
+  function saveForm() {
+    var f = state.form;
+    var errors = {};
+    var description = f.description.trim();
+    if (description === '') errors.description = "can't be blank";
+    else if (description.length > 255) errors.description = 'should be at most 255 character(s)';
+
+    var parsed = parseAmount(f.amount);
+    if (parsed.empty) errors.amount = "can't be blank";
+    else if (parsed.error) errors.amount = 'Valor inválido';
+    else if (parsed.cents === 0) errors.amount = 'must be not equal to 0';
+
+    f.errors = errors;
+    if (Object.keys(errors).length > 0) {
+      render();
+      return;
+    }
+
+    var data = { description: description, cents: parsed.cents, categoryId: f.categoryId };
+    if (state.mode === 'edit') {
+      var item = findItem(state.editingId);
+      item.description = data.description;
+      item.cents = data.cents;
+      item.categoryId = data.categoryId;
+    } else {
+      counter += 1;
+      state.items.push({ id: 'n' + counter, description: data.description, cents: data.cents, categoryId: data.categoryId });
+    }
+    closeForm();
+  }
+
+  function removeItem(id) {
+    state.items = state.items.filter(function (item) {
+      return item.id !== id;
+    });
+    state.confirmId = null;
+    render();
+  }
+
+  function updateHint() {
+    var k = kind(state.form.amount);
+    var hint = byId('item-amount-hint');
+    var input = byId('item-amount');
+    if (hint) {
+      hint.textContent = hintText(k);
+      hint.className = hintClass(k);
+    }
+    if (input) input.className = amountInputClass(k);
+  }
+
+  function bind() {
+    var root = byId('transaction-items');
+
+    root.addEventListener('click', function (ev) {
+      var target = ev.target.closest('[data-action]');
+      if (!target) return;
+      var action = target.getAttribute('data-action');
+      var id = target.getAttribute('data-id');
+      if (action === 'add') openForm('add', null);
+      else if (action === 'edit') openForm('edit', id);
+      else if (action === 'cancel') closeForm();
+      else if (action === 'ask-delete') {
+        state.confirmId = id;
+        render();
+      } else if (action === 'no-delete') {
+        state.confirmId = null;
+        render();
+      } else if (action === 'delete') removeItem(id);
+    });
+
+    root.addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      saveForm();
+    });
+
+    var sync = function (ev) {
+      if (!state.form) return;
+      var t = ev.target;
+      if (t.id === 'item-description') state.form.description = t.value;
+      else if (t.id === 'item-amount') {
+        state.form.amount = t.value;
+        updateHint();
+      } else if (t.id === 'item-category') state.form.categoryId = t.value;
+    };
+    root.addEventListener('input', sync);
+    root.addEventListener('change', sync);
+
+    byId('scenario').addEventListener('change', function (ev) {
+      loadScenario(ev.target.value);
+    });
+    byId('reset').addEventListener('click', function () {
+      loadScenario(state.scenario);
+    });
+  }
+
+  bind();
+  byId('scenario').value = state.scenario;
+  loadScenario(state.scenario);
+})();
+  </script>
+</body>
+</html>

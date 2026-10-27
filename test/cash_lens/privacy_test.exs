@@ -63,9 +63,12 @@ defmodule CashLens.PrivacyTest do
       mine = CashLens.CategoriesFixtures.category_fixture(%{name: "Mine cat"})
       account = CashLens.AccountsFixtures.account_fixture()
       {my_conversation, my_message} = conversation_with_message(user, "mine")
+      my_item = item_for_user(user, account, mine, "My item")
       CashLens.Ownership.put_user_id(other.id)
       theirs = CashLens.CategoriesFixtures.category_fixture(%{name: "Theirs cat"})
+      other_account = CashLens.AccountsFixtures.account_fixture(%{user: other})
       {their_conversation, their_message} = conversation_with_message(other, "theirs")
+      their_item = item_for_user(other, other_account, theirs, "Their item")
 
       %{
         mine: mine,
@@ -74,8 +77,29 @@ defmodule CashLens.PrivacyTest do
         my_conversation: my_conversation,
         my_message: my_message,
         their_conversation: their_conversation,
-        their_message: their_message
+        their_message: their_message,
+        my_item: my_item,
+        their_item: their_item
       }
+    end
+
+    defp item_for_user(user, account, category, description) do
+      Repo.with_user(user.id, fn ->
+        tx =
+          CashLens.TransactionsFixtures.transaction_fixture(%{
+            user: user,
+            account_id: account.id,
+            amount: "-100.00"
+          })
+
+        CashLens.TransactionsFixtures.transaction_item_fixture(%{
+          user: user,
+          transaction: tx,
+          category_id: category.id,
+          description: description,
+          amount: "-40.00"
+        })
+      end)
     end
 
     defp conversation_with_message(user, text) do
@@ -128,6 +152,35 @@ defmodule CashLens.PrivacyTest do
       Repo.with_user(other.id, fn ->
         assert Repo.get(CashLens.Assistant.Conversation, their_conversation.id)
         assert Repo.get(CashLens.Assistant.Message, their_message.id)
+      end)
+    end
+
+    test "export includes the user's transaction_items only", %{
+      user: user,
+      my_item: my_item,
+      their_item: their_item
+    } do
+      data = Privacy.export(user)
+
+      assert [exported] = data["transaction_items"]
+      assert exported["id"] == my_item.id
+      assert exported["description"] == "My item"
+      refute exported["id"] == their_item.id
+    end
+
+    test "delete_account removes transaction_items and keeps others", %{
+      user: user,
+      other: other,
+      their_item: their_item
+    } do
+      assert {:ok, _} = Privacy.delete_account(user, valid_user_password())
+
+      Repo.with_user(user.id, fn ->
+        assert Repo.aggregate(CashLens.Transactions.TransactionItem, :count) == 0
+      end)
+
+      Repo.with_user(other.id, fn ->
+        assert Repo.get(CashLens.Transactions.TransactionItem, their_item.id)
       end)
     end
 

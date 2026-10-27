@@ -24,6 +24,7 @@ defmodule CashLens.Ownership do
     CashLens.Assistant.Conversation,
     CashLens.Transactions.PendingImportRow,
     CashLens.Transactions.RejectedReimbursementPair,
+    CashLens.Transactions.TransactionItem,
     CashLens.Transactions.Transaction,
     CashLens.Accounting.Balance,
     CashLens.Transactions.BulkIgnorePattern,

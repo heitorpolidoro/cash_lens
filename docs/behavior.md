@@ -20,6 +20,9 @@ What Cash Lens does today, one short line per observable behavior, each with a `
 - An imported row with the same account, date and amount as a stored transaction is parked as pending for the user to decide. (`lib/cash_lens/transactions/pending_import_row.ex`)
 - Another user's transaction is never read or changed; writes return `{:error, :not_found}`. (`test/cash_lens/transactions_tenancy_test.exs`)
 - The dashboard page lists a limited number of recent transactions within a query budget. (`test/cash_lens_web/controllers/dashboard_query_budget_test.exs`)
+- A transaction's detail screen lists the items it paid for (description, signed amount, optional category), lets the user add, edit and remove them, and shows the amount still to itemise: the transaction amount minus the items. (`lib/cash_lens_web/live/transaction_live/items_component.ex`) (CL-90)
+- Transaction items are informational: they change no balance, monthly summary, category total or forecast, and are deleted with their transaction. (`lib/cash_lens/transactions/items.ex`) (CL-90)
+- Another user's transaction items are never read or changed; writes return `{:error, :not_found}`. (`test/cash_lens/transaction_items_tenancy_test.exs`) (CL-90)
 
 ## Categories
 - Categories form a tree and are managed from a list with create/edit modals. (`lib/cash_lens_web/live/category_live/index.ex`)

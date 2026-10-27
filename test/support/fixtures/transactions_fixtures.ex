@@ -5,6 +5,7 @@ defmodule CashLens.TransactionsFixtures do
   """
 
   alias CashLens.Tenancy
+  alias CashLens.Transactions.Items
 
   @doc """
   Generate a transaction. Accepts `:user` to create it for an explicit owner.
@@ -71,5 +72,36 @@ defmodule CashLens.TransactionsFixtures do
       end)
 
     pattern
+  end
+
+  @doc """
+  Generate a transaction item. Accepts `:user` and `:transaction`.
+  """
+  def transaction_item_fixture(attrs \\ %{}) do
+    {user, attrs} = Tenancy.pop_user(attrs)
+    {tx_opt, attrs} = Map.pop(attrs, :transaction)
+
+    transaction =
+      tx_opt ||
+        case attrs[:transaction_id] do
+          nil ->
+            transaction_fixture(%{user: user, amount: "-100.00"})
+
+          id ->
+            Tenancy.acting_as(user, fn -> CashLens.Transactions.get_transaction!(user, id) end)
+        end
+
+    {:ok, item} =
+      Tenancy.acting_as(user, fn ->
+        attrs
+        |> Map.delete(:transaction_id)
+        |> Enum.into(%{
+          description: "some item",
+          amount: "-25.00"
+        })
+        |> then(&Items.create_item(user, transaction, &1))
+      end)
+
+    item
   end
 end
