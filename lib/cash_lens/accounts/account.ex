@@ -15,6 +15,7 @@ defmodule CashLens.Accounts.Account do
     field :parser_type, :string
     field :is_closed, :boolean, default: false
     field :is_credit_card, :boolean, default: false
+    field :is_order_ledger, :boolean, default: false
     # A label, not an exclusion: an investment account's balance counts
     # everywhere a bank account's does.
     field :is_investment, :boolean, default: false
@@ -44,6 +45,7 @@ defmodule CashLens.Accounts.Account do
       :parser_type,
       :is_closed,
       :is_credit_card,
+      :is_order_ledger,
       :is_investment,
       :position,
       :closing_day,

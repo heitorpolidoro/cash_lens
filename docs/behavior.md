@@ -4,7 +4,7 @@ What Cash Lens does today, one short line per observable behavior, each with a `
 
 ## Accounts
 - Accounts are listed as cards, and create/edit open as a modal over the list. (`lib/cash_lens_web/live/account_live/index.ex`)
-- An account has an `is_credit_card` flag; "cash accounts only" queries exclude credit-card accounts. (`lib/cash_lens/accounts/scopes.ex`)
+- An account has an `is_credit_card` flag; "cash accounts only" queries exclude credit-card accounts and order-ledger accounts (`is_order_ledger`), whose rows never count as cash, income, expenses or balance and which are not listed on `/accounts`. (`lib/cash_lens/accounts/scopes.ex`) (CL-84)
 - Accounts can be linked to each other (for example a card to the account that pays it). (`test/cash_lens/account_links_test.exs`)
 - An account detail page shows one account at `/accounts/:id`. (`lib/cash_lens_web/live/account_live/show.ex`)
 - Another user's account is never read or changed. (`test/cash_lens/accounts_tenancy_test.exs`)
@@ -17,7 +17,7 @@ What Cash Lens does today, one short line per observable behavior, each with a `
 - Auto-categorization rules classify transactions by their description. (`lib/cash_lens/transactions/auto_categorizer.ex`)
 - Bulk ignore patterns exclude matching transactions from the data. (`lib/cash_lens/transactions/bulk_ignore_pattern.ex`)
 - Summaries of income and expenses leave transfers out. (`test/cash_lens/transactions_test.exs`)
-- An imported row with the same account, date and amount as a stored transaction is parked as pending for the user to decide. (`lib/cash_lens/transactions/pending_import_row.ex`)
+- An imported statement-file row with the same account, date and amount as a stored transaction is parked as pending for the user to decide; Mercado Livre order imports are never parked. (`lib/cash_lens/transactions/pending_import_row.ex`) (CL-84)
 - Another user's transaction is never read or changed; writes return `{:error, :not_found}`. (`test/cash_lens/transactions_tenancy_test.exs`)
 - The dashboard page lists a limited number of recent transactions within a query budget. (`test/cash_lens_web/controllers/dashboard_query_budget_test.exs`)
 - A transaction's detail screen lists the items it paid for (description, signed amount, optional category), lets the user add, edit and remove them, and shows the amount still to itemise: the transaction amount minus the items. (`lib/cash_lens_web/live/transaction_live/items_component.ex`) (CL-90)
@@ -36,9 +36,10 @@ What Cash Lens does today, one short line per observable behavior, each with a `
 - A `.account` marker file declares which account a folder belongs to. (`lib/cash_lens/parsers/account_file.ex`)
 - A directory import routes each folder to the account in its `.account` file. (`lib/cash_lens/parsers/directory_importer.ex`)
 - Files already ingested are remembered so they are not imported twice. (`lib/cash_lens/imports.ex`)
-- Every executed import writes a history row, even when it imports zero transactions. (`lib/cash_lens/imports/import_run.ex`)
+- Every executed statement-file import writes a history row, even when it imports zero transactions; the Mercado Livre order import writes none. (`lib/cash_lens/imports/import_run.ex`) (CL-84)
 - The import screen uploads files and reviews pending duplicate rows. (`lib/cash_lens_web/live/import_live/index.ex`)
 - The `mix cash_lens.import` task imports from the command line. (`test/mix/tasks/cash_lens_import_test.exs`)
+- The `mix cash_lens.import_mercado_livre` task imports the Mercado Livre purchase file as one transaction per order id on the user's Mercado Livre order-ledger account; re-importing creates nothing. (`lib/cash_lens/mercado_livre.ex`) (CL-84)
 - Imports are stored per user. (`test/cash_lens/parsers/import_per_user_test.exs`)
 
 ## Credit-card statements

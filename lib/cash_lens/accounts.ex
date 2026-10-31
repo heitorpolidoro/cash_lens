@@ -24,13 +24,13 @@ defmodule CashLens.Accounts do
   end
 
   @doc """
-  Returns the bank accounts and digital wallets (`is_credit_card: false`),
-  in the order the user arranged.
+  Returns the bank accounts and digital wallets (`is_credit_card: false` and
+  `is_order_ledger: false`), in the order the user arranged.
 
   Pass `include_closed: false` to leave closed (archived) accounts out.
   """
   def list_bank_accounts(%User{} = user, opts \\ []) do
-    from(a in Account, where: a.is_credit_card == false)
+    from(a in Account, where: a.is_credit_card == false and a.is_order_ledger == false)
     |> Ownership.scope(user)
     |> in_display_order()
     |> filter_closed(opts)
@@ -296,12 +296,14 @@ defmodule CashLens.Accounts do
   has members cannot be linked, so it has no candidates.
   """
   def link_candidates(%User{} = user, %Account{} = account) do
-    if account.is_credit_card or Account.has_members?(account.id, user.id) do
+    if account.is_credit_card or account.is_order_ledger or
+         Account.has_members?(account.id, user.id) do
       []
     else
       from(a in Account,
         where:
-          a.is_credit_card == false and is_nil(a.linked_to_account_id) and
+          a.is_credit_card == false and a.is_order_ledger == false and
+            is_nil(a.linked_to_account_id) and
             a.id != ^(account.id || Ecto.UUID.generate())
       )
       |> Ownership.scope(user)

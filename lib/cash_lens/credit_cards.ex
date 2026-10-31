@@ -1015,7 +1015,7 @@ defmodule CashLens.CreditCards do
       # was never categorized as a card payment is exactly the one the operator
       # needs to find here.
       where: t.amount < 0,
-      where: not a.is_credit_card,
+      where: not a.is_credit_card and not a.is_order_ledger,
       # A paired internal transfer is money moved between the operator's own
       # accounts, not a bill being settled. Without this, the transfer that
       # funds a payment ties with the payment itself -- same date, same amount

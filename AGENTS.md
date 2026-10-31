@@ -177,6 +177,11 @@ Mix aliases worth knowing (`mix.exs`):
   This is the canonical "is this change safe to commit" command.
 - `mix cash_lens.import [--user <email>] <path>` — bulk-import statement files from account folders marked with a
   `.account` file (see README.md for the full folder-convention rules).
+- `mix cash_lens.import_mercado_livre [--user <email>] [--reference-date YYYY-MM-DD] [<path>]` — import
+  scraped Mercado Livre purchases (`statements/mercado_livre_compras.json` by default) as one transaction per
+  order id on the user's `Mercado Livre` order-ledger account. Two-step refresh: first run
+  `npm --prefix assets run scrape:mercado-livre` (write-only Playwright scraper in
+  `assets/scrapers/mercado_livre_orders.js`), then run `mix cash_lens.import_mercado_livre`.
 - `mix cash_lens.assistant.ask [--user <email>] "<question>"` — asks the financial assistant one
   question in a new saved conversation and prints the answer text; raises naming the reason on
   failure (needs `ANTHROPIC_API_KEY`).
@@ -392,11 +397,16 @@ audit exceptions. Migrations are reviewed against [`docs/migration-checklist.md`
 
 ## Domain Concepts
 
-- **Account** — a bank account or credit card the user owns. Has `is_credit_card`, `closing_day`
+- **Account** — a bank account, credit card (`is_credit_card`), or **order ledger**
+  (`is_order_ledger`, e.g. `Mercado Livre`) the user owns. Has `closing_day`
   and `due_day` (for statement cycles), `accepts_import`, and a `parser_type` selecting which
-  file-format parser handles its statements.
+  file-format parser handles its statements. An order-ledger account holds per-order records
+  of purchases whose money movement already occurred on a bank or card account; its rows
+  never count as cash, income, expenses or balance, no `Balance` row is ever created for it,
+  and it is excluded from `/accounts` (`list_bank_accounts/2`) and `CashLens.Accounts.Scopes`.
 - **Transaction** — a single money movement. Carries a `source` (`"file"`, `"pluggy"`, or
-  `"manual"`), an optional link to a `Category`, and optional links used for the reconciliation
+  `"manual"`), an optional `external_id` (unique per `(account_id, external_id)` when non-null,
+  used for idempotent order-ledger imports), an optional link to a `Category`, and optional links used for the reconciliation
   features below.
 - **Transaction item** — an informational line item (`CashLens.Transactions.TransactionItem`,
   managed by `CashLens.Transactions.Items`) breaking down what one transaction paid for (e.g. a

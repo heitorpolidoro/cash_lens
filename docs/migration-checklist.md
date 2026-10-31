@@ -63,3 +63,17 @@ silent skip is not an outcome.
 | 6 | Encrypted pre-migration backup | pass | `scripts/backup.sh` exists now (`age`-encrypted, retention enforced); take one before migrating production. |
 | 7 | Run as owner role | pass | `MigrationRepo`; the owner needs `BYPASSRLS` or superuser so `pg_dump` and maintenance still work under `FORCE`. |
 | 8 | Rehearsed on a copy | pass | `rls_test.exs` asserts the final catalog state (RLS enabled and forced, one policy) and cross-user isolation; the migration test runs its `down` in a sandboxed transaction (and rolls it back). A restore-to-scratch rehearsal is the operator's step before production. |
+
+### CL-84: `20261027120000_add_order_ledger`
+
+| # | Item | Result | Why |
+|---|---|---|---|
+| 1 | Backward compatible | pass | Adds `accounts.is_order_ledger` with `default: false, null: false` and nullable `transactions.external_id`. Previous release ignores both columns. |
+| 2 | No long exclusive locks | accepted risk | `ADD COLUMN ... DEFAULT false NOT NULL` is fast in PostgreSQL 11+ (catalog metadata only), and the partial unique index on `(account_id, external_id) WHERE external_id IS NOT NULL` indexes zero rows on existing data; single-instance personal finance DB. |
+| 3 | Backfill batched, idempotent | n.a. | No backfill needed; existing accounts default to `is_order_ledger = false` and existing transactions keep `external_id = NULL`. |
+| 4 | `up`/`down` | pass | Reversible via Ecto `change/0` (`alter table` + `create unique_index`). |
+| 5 | New tables: `user_id`, RLS, grants | n.a. | Alters existing `accounts` and `transactions` tables; RLS policies and grants already apply. |
+| 6 | Encrypted pre-migration backup | pass | Operator runs `scripts/backup.sh` before production migration. |
+| 7 | Run as owner role | pass | Runs through `CashLens.MigrationRepo`. |
+| 8 | Rehearsed on a copy | pass | Verified against test DB with `mix quality_check` and `rls_test.exs`. |
+

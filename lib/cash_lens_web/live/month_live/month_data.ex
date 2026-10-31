@@ -206,12 +206,12 @@ defmodule CashLensWeb.MonthLive.MonthData do
       else: Decimal.new("0.0")
   end
 
-  # Consolidated opening/closing cash position of the month. Credit-card accounts
-  # are left out: their balance is a debt, not cash on hand.
+  # Consolidated opening/closing cash position of the month. Credit-card and
+  # order-ledger accounts are left out: their balance is not cash on hand.
   defp consolidated_balances(user, year, month) do
     user
     |> Accounting.list_balances(%{"year" => year, "month" => month}, 1, @balances_page_size)
-    |> Enum.reject(&(&1.account && &1.account.is_credit_card))
+    |> Enum.reject(&(&1.account && (&1.account.is_credit_card or &1.account.is_order_ledger)))
     |> Enum.reduce({Decimal.new(0), Decimal.new(0)}, fn balance, {opening, final} ->
       {Decimal.add(opening, balance.initial_balance || Decimal.new(0)),
        Decimal.add(final, balance.final_balance || Decimal.new(0))}

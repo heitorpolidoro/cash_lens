@@ -207,8 +207,9 @@ defmodule CashLens.Transactions do
   `%{cash: %{income: Decimal, expenses: Decimal, count: integer},
      cards: %{income: Decimal, expenses: Decimal, count: integer}}`.
   A row belongs to `:cards` when its account's `is_credit_card` is `true`, and
-  to `:cash` otherwise. Both keys are always present, zeroed when a side has no
-  matching rows, so callers never pattern-match on a missing key.
+  to `:cash` otherwise; rows on an order-ledger account (`is_order_ledger: true`)
+  belong to neither and are excluded. Both keys are always present, zeroed when
+  a side has no matching rows, so callers never pattern-match on a missing key.
 
   This function is deliberately **not** scoped to cash accounts: it backs the
   `/transactions` list, which shows every account. Mixing the two kinds into a
@@ -224,6 +225,7 @@ defmodule CashLens.Transactions do
       |> apply_filters(user, filters)
       |> exclude_transfer_category(user)
       |> join(:left, [t], a in ^accounts, on: a.id == t.account_id, as: :summary_account)
+      |> where([t, summary_account: a], is_nil(a.id) or a.is_order_ledger == false)
       |> select([t, summary_account: a], %{amount: t.amount, is_credit_card: a.is_credit_card})
 
     from(row in subquery(base),

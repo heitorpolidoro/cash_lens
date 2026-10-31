@@ -33,6 +33,7 @@ defmodule CashLens.Accounting do
   defp do_calculate_monthly_balance(user, account_id, year, month) do
     case fetch_account(user, account_id) do
       nil -> {:error, :not_found}
+      %Account{is_order_ledger: true} -> {:ok, nil}
       account -> calculate_for_account(user, account, year, month)
     end
   end
@@ -307,6 +308,11 @@ defmodule CashLens.Accounting do
     end
   end
 
+  defp do_rebuild_account_balances(user, %Account{id: account_id, is_order_ledger: true}) do
+    Repo.delete_all(from b in Ownership.scope(Balance, user), where: b.account_id == ^account_id)
+    :ok
+  end
+
   defp do_rebuild_account_balances(user, %Account{id: account_id} = account) do
     Repo.delete_all(from b in Ownership.scope(Balance, user), where: b.account_id == ^account_id)
 
@@ -534,7 +540,7 @@ defmodule CashLens.Accounting do
       Repo.all(
         from a in Ownership.scope(Account, user),
           as: :account,
-          where: a.is_closed == false,
+          where: a.is_closed == false and a.is_order_ledger == false,
           where:
             not exists(
               from b in Ownership.scope(Balance, user),

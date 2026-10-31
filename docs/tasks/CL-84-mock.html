@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>CL-84 — Mercado Livre order import (mock)</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://unpkg.com/lucide@latest"></script>
+</head>
+<body class="bg-slate-100 text-slate-800 min-h-screen">
+<div class="max-w-5xl mx-auto p-6">
+  <h1 class="text-2xl font-bold">CL-84 — Mercado Livre orders as transactions</h1>
+  <p class="text-sm text-slate-500 mb-4">What the user sees after the import. Screens are simplified to the parts that change. Data is illustrative. Today's real file has every price at R$ 0,00; the "Scraper repricing" run shows how the replacement scraper (which only writes the file, never reads it) fills them in before the import.</p>
+
+  <div class="flex gap-2 mb-4" id="tabs">
+    <button data-tab="terminal" class="tab px-3 py-1.5 rounded bg-slate-800 text-white text-sm">1. Terminal</button>
+    <button data-tab="transactions" class="tab px-3 py-1.5 rounded bg-white text-sm">2. /transactions</button>
+    <button data-tab="dashboard" class="tab px-3 py-1.5 rounded bg-white text-sm">3. Dashboard</button>
+  </div>
+
+  <!-- Terminal -->
+  <section id="panel-terminal" class="panel">
+    <div class="flex gap-2 mb-2">
+      <button data-run="scrape" class="run px-3 py-1 rounded bg-white text-sm">0. Scraper repricing</button>
+      <button data-run="first" class="run px-3 py-1 rounded bg-emerald-600 text-white text-sm">First run</button>
+      <button data-run="second" class="run px-3 py-1 rounded bg-white text-sm">Second run</button>
+      <button data-run="bad" class="run px-3 py-1 rounded bg-white text-sm">Malformed file</button>
+    </div>
+    <pre id="term" class="bg-slate-900 text-slate-100 rounded-lg p-4 text-sm whitespace-pre-wrap"></pre>
+  </section>
+
+  <!-- Transactions -->
+  <section id="panel-transactions" class="panel hidden">
+    <div class="bg-white rounded-lg shadow p-4">
+      <div class="flex items-center gap-3 mb-3">
+        <label class="text-sm">Conta</label>
+        <select id="acctFilter" class="border rounded px-2 py-1 text-sm">
+          <option value="">Todas</option>
+          <option>Conta Corrente</option>
+          <option>Cartão Itaú</option>
+          <option>Mercado Livre</option>
+        </select>
+        <span class="text-xs text-slate-500">"Mercado Livre" appears because the list offers every account.</span>
+      </div>
+      <div class="grid grid-cols-2 gap-3 mb-3" id="totals"></div>
+      <table class="w-full text-sm">
+        <thead class="text-left text-slate-500 border-b"><tr><th class="py-1">Data</th><th>Descrição</th><th>Conta</th><th class="text-right">Valor</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+      <p class="text-xs text-slate-500 mt-3"><i data-lucide="info" class="inline w-3 h-3"></i> Mercado Livre rows are listed but counted in neither the cash nor the card totals above.</p>
+    </div>
+  </section>
+
+  <!-- Dashboard -->
+  <section id="panel-dashboard" class="panel hidden">
+    <div class="flex gap-2 mb-3">
+      <button data-dash="before" class="dash px-3 py-1 rounded bg-slate-800 text-white text-sm">Before import</button>
+      <button data-dash="after" class="dash px-3 py-1 rounded bg-white text-sm">After import</button>
+    </div>
+    <div class="grid grid-cols-3 gap-4" id="dashCards"></div>
+    <p class="text-xs text-slate-500 mt-3">Identical before and after: the ledger account has no balance rows and is not a cash account. It is not listed on /accounts either.</p>
+  </section>
+</div>
+
+<script>
+const tx = [
+  { date: "2025-02-13", desc: "PIX MERCADO PAGO", account: "Conta Corrente", amount: -65.94 },
+  { date: "2025-02-13", desc: "Produto Mercado Livre (#2000011234567890)", account: "Mercado Livre", amount: -65.94 },
+  { date: "2025-02-06", desc: "MERCADOLIVRE*3PRODUTOS", account: "Cartão Itaú", amount: -1588.90 },
+  { date: "2025-02-06", desc: "Fone Bluetooth (#2000011112223334)", account: "Mercado Livre", amount: -1200.00 },
+  { date: "2025-02-06", desc: "Fone Bluetooth (#2000011112223334-p2)", account: "Mercado Livre", amount: -388.90 },
+  { date: "2025-02-05", desc: "SALARIO", account: "Conta Corrente", amount: 8000.00 }
+];
+const brl = v => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+
+function renderRows() {
+  const f = document.getElementById("acctFilter").value;
+  const list = tx.filter(t => !f || t.account === f);
+  document.getElementById("rows").innerHTML = list.map(t => `
+    <tr class="border-b ${t.account === "Mercado Livre" ? "bg-amber-50" : ""}">
+      <td class="py-1">${t.date}</td><td>${t.desc}</td>
+      <td>${t.account === "Mercado Livre" ? '<span class="px-1.5 py-0.5 rounded bg-amber-200 text-xs">Mercado Livre</span>' : t.account}</td>
+      <td class="text-right ${t.amount < 0 ? "text-red-600" : "text-emerald-600"}">${brl(t.amount)}</td></tr>`).join("");
+  const sum = (pred) => list.filter(pred);
+  const cash = sum(t => t.account === "Conta Corrente");
+  const cards = sum(t => t.account === "Cartão Itaú");
+  const card = (label, rows) => {
+    const inc = rows.filter(r => r.amount > 0).reduce((a, r) => a + r.amount, 0);
+    const exp = rows.filter(r => r.amount < 0).reduce((a, r) => a - r.amount, 0);
+    return `<div class="border rounded p-2"><div class="text-xs text-slate-500">${label}</div>
+      <div class="text-sm">Entradas ${brl(inc)} · Saídas ${brl(exp)} · ${rows.length} itens</div></div>`;
+  };
+  document.getElementById("totals").innerHTML = card("Contas", cash) + card("Cartões", cards);
+}
+
+const runs = {
+  scrape: "$ npm --prefix assets run scrape:mercado-livre\nPressione [ENTER] quando estiver logado na lista de compras...\nExtraindo dados da página 1...\n...\nFim do histórico (botão 'Seguinte' não encontrado).\nReprecificando 622 compras sem valor pela página de detalhe...\n  [1/622] 2000011234567890 → R$ 65,94 · Produto X\n  [2/622] 2000011112223334 → 2 pagamentos: R$ 1.200,00 + R$ 388,90 (…-p2)\n  ...\n✓ 619 reprecificadas, 3 continuam em R$ 0,00 (sem valor na página de detalhe)\nDados gravados com sucesso em: statements/mercado_livre_compras.json",
+  first: "$ mix cash_lens.import_mercado_livre --user heitor@example.com\nConta: Mercado Livre (criada)\n✓ 3 importados, 0 já existiam, 1 ignorados (sem valor ou data)",
+  second: "$ mix cash_lens.import_mercado_livre --user heitor@example.com\nConta: Mercado Livre\n✓ 0 importados, 3 já existiam, 1 ignorados (sem valor ou data)",
+  bad: "$ mix cash_lens.import_mercado_livre --user heitor@example.com broken.json\n✗ statements/broken.json: não é uma lista de pedidos JSON\n(exit 1, nothing created)"
+};
+function setRun(k) {
+  document.getElementById("term").textContent = runs[k];
+  document.querySelectorAll(".run").forEach(b => {
+    const on = b.dataset.run === k;
+    b.className = "run px-3 py-1 rounded text-sm " + (on ? "bg-emerald-600 text-white" : "bg-white");
+  });
+}
+
+function setDash(k) {
+  const cards = [["Saldo Atual", 12450.33], ["Receitas do mês", 8000.00], ["Despesas do mês", 1654.84]];
+  document.getElementById("dashCards").innerHTML = cards.map(([l, v]) =>
+    `<div class="bg-white rounded-lg shadow p-4"><div class="text-xs text-slate-500">${l}</div><div class="text-xl font-semibold">${brl(v)}</div></div>`).join("");
+  document.querySelectorAll(".dash").forEach(b => {
+    b.className = "dash px-3 py-1 rounded text-sm " + (b.dataset.dash === k ? "bg-slate-800 text-white" : "bg-white");
+  });
+}
+
+document.querySelectorAll(".tab").forEach(b => b.addEventListener("click", () => {
+  document.querySelectorAll(".panel").forEach(p => p.classList.add("hidden"));
+  document.getElementById("panel-" + b.dataset.tab).classList.remove("hidden");
+  document.querySelectorAll(".tab").forEach(o => o.className = "tab px-3 py-1.5 rounded text-sm " + (o === b ? "bg-slate-800 text-white" : "bg-white"));
+}));
+document.querySelectorAll(".run").forEach(b => b.addEventListener("click", () => setRun(b.dataset.run)));
+document.querySelectorAll(".dash").forEach(b => b.addEventListener("click", () => setDash(b.dataset.dash)));
+document.getElementById("acctFilter").addEventListener("change", renderRows);
+
+setRun("first"); renderRows(); setDash("before");
+lucide.createIcons();
+</script>
+</body>
+</html>

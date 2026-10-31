@@ -54,10 +54,10 @@ defmodule CashLensWeb.DashboardSummary do
     historical =
       generate_historical_series(start_y, start_m, historical_balances, historical_summary)
 
-    # Credit card and closed accounts are excluded from the dashboard listing.
+    # Credit card, order-ledger and closed accounts are excluded from the dashboard listing.
     accounts_with_data =
       all_accounts
-      |> Enum.reject(&(&1.is_credit_card or &1.is_closed))
+      |> Enum.reject(&(&1.is_credit_card or &1.is_order_ledger or &1.is_closed))
       |> Enum.map(fn account ->
         balance = Enum.find(latest_balances, &(&1.account_id == account.id))
 

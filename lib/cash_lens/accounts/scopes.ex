@@ -1,13 +1,13 @@
 defmodule CashLens.Accounts.Scopes do
   @moduledoc """
   Query scopes expressing "cash accounts only", i.e. accounts whose
-  `is_credit_card` flag is `false`.
+  `is_credit_card` and `is_order_ledger` flags are both `false`.
 
   ## Who uses this
 
   The global screens and reports, which must consider money that actually moved
   through a bank account and never the card charges that will be settled later
-  by a single bill payment:
+  by a single bill payment or the per-order rows of an order-ledger account:
 
     * the dashboard summaries (`CashLens.Transactions.get_monthly_summary/2`
       when no specific account is selected, and
@@ -34,9 +34,9 @@ defmodule CashLens.Accounts.Scopes do
   zeroed totals. The guard tests in `test/cash_lens/installments_scope_guard_test.exs`
   and `test/cash_lens/forecast_scope_guard_test.exs` exist to catch exactly that.
 
-  `CashLens.Accounts.list_bank_accounts/0` and
-  `CashLens.Accounts.list_credit_card_accounts/0` also stay as they are: they
-  *define* the two sets rather than consume them.
+  `CashLens.Accounts.list_bank_accounts/2` and
+  `CashLens.Accounts.list_credit_cards/2` define their own account sets directly
+  (`list_bank_accounts/2` excludes both credit-card and order-ledger accounts).
   """
 
   import Ecto.Query
@@ -80,6 +80,6 @@ defmodule CashLens.Accounts.Scopes do
       |> Scopes.cash_account_binding(:acct)
   """
   def cash_account_binding(query, binding) when is_atom(binding) do
-    where(query, [{^binding, a}], a.is_credit_card == false)
+    where(query, [{^binding, a}], a.is_credit_card == false and a.is_order_ledger == false)
   end
 end

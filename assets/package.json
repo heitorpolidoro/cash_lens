@@ -1,4 +1,7 @@
 {
+  "scripts": {
+    "scrape:mercado-livre": "node scrapers/mercado_livre_orders.js"
+  },
   "dependencies": {
     "chart.js": "^4.5.1",
     "dompurify": "^3.4.0",

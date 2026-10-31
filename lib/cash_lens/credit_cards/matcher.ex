@@ -47,7 +47,7 @@ defmodule CashLens.CreditCards.Matcher do
       # Excluding only the statement's own account let the CARD side of
       # some other card's payment -- a positive credit of the same
       # amount, sitting on that card -- be auto-linked here.
-      where: not a.is_credit_card,
+      where: not a.is_credit_card and not a.is_order_ledger,
       where: is_nil(t.parent_transaction_id),
       where: t.amount == ^target or t.amount == ^Decimal.negate(target)
     )

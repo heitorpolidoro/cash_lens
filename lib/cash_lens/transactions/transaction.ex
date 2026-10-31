@@ -37,6 +37,7 @@ defmodule CashLens.Transactions.Transaction do
     field :installment_suggestion, :any, virtual: true, default: :not_loaded
     field :notes, :string
     field :source, :string
+    field :external_id, :string
     field :installment_number, :integer
     field :parent_transaction_id, :binary_id
     field :import_batch_id, :binary_id
@@ -65,6 +66,7 @@ defmodule CashLens.Transactions.Transaction do
       :reimbursement_protocol,
       :notes,
       :source,
+      :external_id,
       :installment_group_id,
       :installment_number,
       :occurrence_index,
@@ -85,6 +87,9 @@ defmodule CashLens.Transactions.Transaction do
     |> put_dedup_key()
     |> generate_fingerprint()
     |> unique_constraint(:fingerprint)
+    |> unique_constraint([:account_id, :external_id],
+      name: :transactions_account_id_external_id_index
+    )
     |> foreign_key_constraint(:parent_transaction_id)
   end
 
