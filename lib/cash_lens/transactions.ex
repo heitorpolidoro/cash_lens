@@ -1113,7 +1113,8 @@ defmodule CashLens.Transactions do
   defp exclude_transactions_with_children(query, user) do
     linked_parent_ids =
       from(c in Ownership.scope(Transaction, user),
-        where: not is_nil(c.parent_transaction_id),
+        join: a in assoc(c, :account),
+        where: not is_nil(c.parent_transaction_id) and a.is_order_ledger == false,
         distinct: true,
         select: c.parent_transaction_id
       )

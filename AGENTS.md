@@ -182,6 +182,8 @@ Mix aliases worth knowing (`mix.exs`):
   order id on the user's `Mercado Livre` order-ledger account. Two-step refresh: first run
   `npm --prefix assets run scrape:mercado-livre` (write-only Playwright scraper in
   `assets/scrapers/mercado_livre_orders.js`), then run `mix cash_lens.import_mercado_livre`.
+- `mix cash_lens.link_mercado_livre [--user <email>]` — automatically links unlinked Mercado Livre orders
+  to their candidate card charges or Pix-to-Mercado-Pago lines of the same amount within 5 days.
 - `mix cash_lens.assistant.ask [--user <email>] "<question>"` — asks the financial assistant one
   question in a new saved conversation and prints the answer text; raises naming the reason on
   failure (needs `ANTHROPIC_API_KEY`).
@@ -228,6 +230,7 @@ lib/cash_lens/                     Business logic ("contexts") — framework-agn
   credit_cards.ex / credit_cards/  Credit-card statement ("fatura") tracking + payment matching
   installments.ex / installments/  Installment groups spanning multiple months
   forecast.ex / forecast/          Recurring income/expense items → cash-flow forecast
+  mercado_livre.ex / mercado_livre/ Mercado Livre order import (CL-84), manual link/unlink (`order_links.ex`), and automatic matcher (`order_matcher.ex`) (CL-87)
   pluggy.ex / pluggy/              Open Finance integration (items, account links, API client, sync)
   parsers/                         File-format parsers + the Ingestor dispatch/pipeline
     parser.ex        — behaviour all format parsers implement
@@ -470,6 +473,10 @@ audit exceptions. Migrations are reviewed against [`docs/migration-checklist.md`
   ingestion time; `CategorySuggester` is a virtual, non-persisted suggestion
   (`suggested_category` field) computed on the fly from how identically-described transactions
   were categorized historically, shown as a hint in the UI.
+- **Order linking** — ties one or several purchases on an order-ledger account (`Mercado Livre`) to the
+  bank transaction (card charge or Pix line) that paid them via `parent_transaction_id`. Managed by
+  `CashLens.MercadoLivre.OrderLinks` (manual link/unlink with sum rule validation) and
+  `CashLens.MercadoLivre.OrderMatcher` (automatic 1-to-1 matching within 5 days).
 - **Pluggy item / account link** — `Pluggy.Item` is one registered Open Finance bank connection
   (`item_id` from the Pluggy API); `Pluggy.AccountLink` maps one Pluggy-reported account within
   that item to a local `Account`, and tracks `pluggy_balance`/`last_synced_at`. `Pluggy.Sync`

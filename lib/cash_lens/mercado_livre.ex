@@ -17,6 +17,10 @@ defmodule CashLens.MercadoLivre do
   @account_name "Mercado Livre"
   @bank_name "Mercado Livre"
 
+  defdelegate link_orders(user, line_id, order_ids), to: CashLens.MercadoLivre.OrderLinks
+  defdelegate unlink_order(user, order_id), to: CashLens.MercadoLivre.OrderLinks
+  defdelegate auto_link(user), to: CashLens.MercadoLivre.OrderMatcher
+
   @doc """
   Imports orders from the JSON file at `path` for `user`.
 
