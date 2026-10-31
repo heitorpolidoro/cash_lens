@@ -25,6 +25,7 @@ What Cash Lens does today, one short line per observable behavior, each with a `
 - Another user's transaction items are never read or changed; writes return `{:error, :not_found}`. (`test/cash_lens/transaction_items_tenancy_test.exs`) (CL-90)
 - A Mercado Livre order can be linked by hand to the card charge or Pix line that paid it, alone or with other orders whose amounts sum exactly to that line, and unlinked; a link changes no existing report. (`lib/cash_lens/mercado_livre/order_links.ex`) (CL-87)
 - `mix cash_lens.link_mercado_livre` links each unlinked order to its only Mercado Livre/Mercado Pago line of the same amount within 5 days, skips ambiguous ones, and links nothing new on a re-run. (`lib/cash_lens/mercado_livre/order_matcher.ex`) (CL-87)
+- The detail modal of a Mercado Livre paying line lists its linked orders and nearby unlinked ones, links a selection whose amounts sum to the line's remainder, and unlinks an order. (`lib/cash_lens_web/live/transaction_live/mercado_livre_link_component.ex`) (CL-88)
 
 ## Categories
 - Categories form a tree and are managed from a list with create/edit modals. (`lib/cash_lens_web/live/category_live/index.ex`)

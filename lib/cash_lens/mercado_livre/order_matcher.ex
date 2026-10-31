@@ -105,12 +105,19 @@ defmodule CashLens.MercadoLivre.OrderMatcher do
     |> Enum.filter(&candidate_line?(user, &1))
   end
 
-  defp candidate_line?(%User{} = user, %Transaction{} = line) do
-    desc = line.description || ""
+  @doc """
+  True when `description` matches the Mercado Livre / Mercado Pago pattern and
+  carries no installment marker (`PARC 02/10`).
+  """
+  def ml_description?(description) when is_binary(description) do
+    Regex.match?(@candidate_description_regex, description) and
+      not Regex.match?(@installment_marker_regex, description)
+  end
 
-    Regex.match?(@candidate_description_regex, desc) and
-      not Regex.match?(@installment_marker_regex, desc) and
-      OrderLinks.eligible_line?(user, line)
+  def ml_description?(_description), do: false
+
+  defp candidate_line?(%User{} = user, %Transaction{} = line) do
+    ml_description?(line.description) and OrderLinks.eligible_line?(user, line)
   end
 
   defp classify_order(order, [], _line_matches, {pairs, amb, unm}) do

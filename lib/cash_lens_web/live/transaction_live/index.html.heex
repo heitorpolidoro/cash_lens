@@ -996,6 +996,14 @@
         current_user={@current_user}
       />
 
+      <.live_component
+        :if={@show_paying_line?}
+        module={CashLensWeb.TransactionLive.MercadoLivreLinkComponent}
+        id={"ml-link-#{@show_transaction.id}"}
+        transaction={@show_transaction}
+        current_user={@current_user}
+      />
+
       <div class="flex justify-end gap-2 pt-2 border-t border-base-200">
         <button type="button" phx-click="close_transaction_modal" class="btn btn-ghost">
           Fechar

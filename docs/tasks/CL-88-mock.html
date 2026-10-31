@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>CL-88 — Pedidos Mercado Livre no detalhe da transação</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://unpkg.com/lucide@latest"></script>
+<style>
+  body { font-family: ui-sans-serif, system-ui, sans-serif; }
+  .money { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+</style>
+</head>
+<body class="bg-slate-100 min-h-screen">
+  <div class="max-w-5xl mx-auto p-6">
+    <h1 class="text-xl font-black uppercase tracking-tight">CL-88 mock — link Mercado Livre orders from the transaction modal</h1>
+    <p class="text-sm text-slate-500 mb-4">
+      The statement list sits behind the modal (dimmed). Pick a scenario; tick orders and click
+      Vincular / Desvincular to walk the flow. Data is mock only.
+    </p>
+
+    <div id="scenario-tabs" class="flex flex-wrap gap-2 mb-6"></div>
+
+    <!-- Dimmed list behind the modal -->
+    <div class="relative">
+      <div class="bg-white rounded-2xl p-4 opacity-40 select-none pointer-events-none">
+        <div class="h-4 w-40 bg-slate-200 rounded mb-3"></div>
+        <div class="space-y-2">
+          <div class="h-10 bg-slate-100 rounded"></div>
+          <div class="h-10 bg-slate-100 rounded"></div>
+          <div class="h-10 bg-slate-100 rounded"></div>
+          <div class="h-10 bg-slate-100 rounded"></div>
+        </div>
+      </div>
+
+      <div class="absolute inset-0 flex items-start justify-center pt-4">
+        <div id="flash" class="hidden fixed top-4 right-4 z-50 bg-emerald-600 text-white text-sm font-bold px-4 py-3 rounded-xl shadow-lg"></div>
+
+        <!-- #transaction-show-modal -->
+        <div class="bg-white w-full max-w-2xl rounded-3xl shadow-2xl p-6 space-y-4">
+          <div>
+            <h2 class="text-2xl font-black uppercase tracking-tighter">Detalhes da Transação</h2>
+            <p id="tx-description" class="text-sm text-slate-500"></p>
+          </div>
+
+          <dl class="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
+            <div><dt class="text-xs font-bold uppercase text-slate-400">Data</dt><dd id="tx-date"></dd></div>
+            <div><dt class="text-xs font-bold uppercase text-slate-400">Valor</dt><dd id="tx-amount" class="money font-bold text-red-600"></dd></div>
+            <div><dt class="text-xs font-bold uppercase text-slate-400">Conta</dt><dd id="tx-account"></dd></div>
+            <div><dt class="text-xs font-bold uppercase text-slate-400">Categoria</dt><dd id="tx-category"></dd></div>
+          </dl>
+
+          <!-- #ml-link-section (only for paying lines) -->
+          <section id="ml-link-section" class="rounded-2xl border border-amber-300 bg-amber-50/50 p-4 space-y-4">
+            <div class="flex items-center justify-between gap-3">
+              <h3 class="flex items-center gap-2 text-sm font-black uppercase tracking-wide">
+                <i data-lucide="shopping-bag" class="w-4 h-4 text-amber-600"></i> Pedidos Mercado Livre
+              </h3>
+              <div class="text-[11px] text-right leading-tight">
+                <div>Linha <span id="ml-line-total" class="money font-bold"></span></div>
+                <div>Vinculado <span id="ml-linked-total" class="money font-bold"></span></div>
+                <div>Restante <span id="ml-remainder" class="money font-black"></span></div>
+              </div>
+            </div>
+
+            <div>
+              <div class="text-[10px] font-bold uppercase text-slate-400 mb-1">Vinculados</div>
+              <div id="ml-linked-orders" class="space-y-2"></div>
+            </div>
+
+            <div>
+              <div class="text-[10px] font-bold uppercase text-slate-400 mb-1">Pedidos sem vínculo perto desta data</div>
+              <div id="ml-candidate-orders" class="space-y-2 max-h-64 overflow-y-auto pr-1"></div>
+            </div>
+
+            <div id="ml-link-error" class="hidden rounded-xl border border-red-300 bg-red-50 text-red-700 text-xs font-bold p-3 flex items-start gap-2">
+              <i data-lucide="alert-triangle" class="w-4 h-4 shrink-0"></i><span id="ml-link-error-text"></span>
+            </div>
+
+            <div id="ml-footer" class="flex items-center justify-between gap-3 pt-2 border-t border-amber-200">
+              <div class="text-xs">
+                Selecionado <span id="ml-selected-total" class="money font-bold">R$ 0,00</span>
+                de <span id="ml-selected-target" class="money font-bold"></span>
+              </div>
+              <button id="ml-link-btn" type="button" class="inline-flex items-center gap-1 rounded-xl bg-amber-500 text-white font-bold text-sm px-4 py-2 disabled:opacity-40 disabled:cursor-not-allowed">
+                <i data-lucide="link" class="w-4 h-4"></i> Vincular
+              </button>
+            </div>
+          </section>
+
+          <div class="flex justify-end gap-2 pt-2 border-t border-slate-100">
+            <button class="px-4 py-2 rounded-xl text-sm font-bold hover:bg-slate-100">Fechar</button>
+            <button class="px-4 py-2 rounded-xl text-sm font-bold bg-indigo-600 text-white inline-flex items-center gap-1"><i data-lucide="pencil" class="w-4 h-4"></i> Editar</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="h-[46rem]"></div>
+  </div>
+
+<script>
+  const ORDERS = [
+    { id: "o1", date: "2026-09-12", description: "Fone Bluetooth JBL Tune 520 (#2000011)", amount: -249.90 },
+    { id: "o2", date: "2026-09-12", description: "Capa silicone iPhone 15 (#2000012)", amount: -39.90 },
+    { id: "o3", date: "2026-09-10", description: "Cabo USB-C 2m (#2000009)", amount: -29.90 },
+    { id: "o4", date: "2026-09-02", description: "Filtro de água Europa (#1999870)", amount: -189.00 },
+    { id: "o5", date: "2026-09-20", description: "Kit chaves de precisão (#2000140)", amount: -89.80 },
+  ];
+
+  const SCENARIOS = {
+    partial: {
+      label: "A. Paying line, one order linked",
+      paying: true,
+      tx: { description: "MERCADO*MERCADOLIVRE", date: "2026-09-13", amount: -319.70, account: "Nubank (cartão)", category: "Compras" },
+      linked: ["o1"],
+    },
+    empty: {
+      label: "B. Paying line, nothing linked yet",
+      paying: true,
+      tx: { description: "PIX ENVIADO MERCADO PAGO", date: "2026-09-11", amount: -69.80, account: "Itaú", category: "Pendente" },
+      linked: [],
+    },
+    full: {
+      label: "C. Line fully explained",
+      paying: true,
+      tx: { description: "MERCADOLIVRE*2PRODUTOS", date: "2026-09-13", amount: -289.80, account: "Nubank (cartão)", category: "Compras" },
+      linked: ["o1", "o2"],
+    },
+    other: {
+      label: "D. Not a paying line (no section)",
+      paying: false,
+      tx: { description: "SUPERMERCADO DIA", date: "2026-09-13", amount: -152.37, account: "Nubank (cartão)", category: "Mercado" },
+      linked: [],
+    },
+    none_nearby: {
+      label: "E. Paying line, no orders nearby",
+      paying: true,
+      tx: { description: "MERCADOLIVRE*COMPRA", date: "2026-11-20", amount: -150.00, account: "Nubank (cartão)", category: "Compras" },
+      linked: [],
+    },
+  };
+
+  let state = null;
+
+  const el = (id) => document.getElementById(id);
+  const brl = (v) => (v < 0 ? "-" : "") + "R$ " + Math.abs(v).toFixed(2).replace(".", ",").replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+  const fmtDate = (d) => d.split("-").reverse().join("/");
+  const round2 = (v) => Math.round(v * 100) / 100;
+  const daysBetween = (a, b) => Math.abs((new Date(a) - new Date(b)) / 86400000);
+
+  function loadScenario(key) {
+    const s = SCENARIOS[key];
+    state = { key, tx: s.tx, paying: s.paying, linked: new Set(s.linked), ticked: new Set(), error: null };
+    renderTabs();
+    render();
+  }
+
+  function renderTabs() {
+    const tabs = el("scenario-tabs");
+    tabs.innerHTML = "";
+    Object.entries(SCENARIOS).forEach(([key, s]) => {
+      const b = document.createElement("button");
+      b.textContent = s.label;
+      b.className = "px-3 py-1.5 rounded-full text-xs font-bold border " +
+        (state && state.key === key ? "bg-slate-900 text-white border-slate-900" : "bg-white border-slate-300 hover:border-slate-500");
+      b.onclick = () => loadScenario(key);
+      tabs.appendChild(b);
+    });
+  }
+
+  function linkedTotal() { return round2(ORDERS.filter(o => state.linked.has(o.id)).reduce((s, o) => s + o.amount, 0)); }
+  function remainder() { return round2(state.tx.amount - linkedTotal()); }
+  function tickedTotal() { return round2(ORDERS.filter(o => state.ticked.has(o.id)).reduce((s, o) => s + o.amount, 0)); }
+
+  function candidates() {
+    const rem = remainder();
+    return ORDERS
+      .filter(o => !state.linked.has(o.id) && daysBetween(o.date, state.tx.date) <= 30)
+      .sort((a, b) => {
+        const ea = round2(a.amount) === rem, eb = round2(b.amount) === rem;
+        if (ea !== eb) return ea ? -1 : 1;
+        return daysBetween(a.date, state.tx.date) - daysBetween(b.date, state.tx.date);
+      })
+      .slice(0, 50);
+  }
+
+  function orderRow(o, kind) {
+    const exact = kind === "candidate" && round2(o.amount) === remainder();
+    const left = kind === "candidate"
+      ? `<input type="checkbox" data-id="${o.id}" class="ml-tick w-4 h-4 accent-amber-500" ${state.ticked.has(o.id) ? "checked" : ""}>`
+      : `<i data-lucide="link-2" class="w-4 h-4 text-emerald-600"></i>`;
+    const right = kind === "linked"
+      ? `<button data-id="${o.id}" class="ml-unlink text-[11px] font-bold text-red-600 border border-red-300 rounded-lg px-2 py-1 hover:bg-red-50 inline-flex items-center gap-1"><i data-lucide="unlink" class="w-3 h-3"></i> Desvincular</button>`
+      : "";
+    return `<label class="flex items-center gap-3 p-2 rounded-xl border ${exact ? "border-emerald-400 bg-emerald-50" : "border-slate-200 bg-white"}">
+      ${left}
+      <div class="min-w-0 flex-1">
+        <div class="text-[10px] uppercase text-slate-400 font-bold">${fmtDate(o.date)}${exact ? ' · <span class="text-emerald-600">valor exato do restante</span>' : ""}</div>
+        <div class="text-sm font-bold truncate">${o.description}</div>
+      </div>
+      <span class="money text-sm font-bold text-red-600 whitespace-nowrap">${brl(o.amount)}</span>
+      ${right}
+    </label>`;
+  }
+
+  function render() {
+    const tx = state.tx;
+    el("tx-description").textContent = tx.description;
+    el("tx-date").textContent = fmtDate(tx.date);
+    el("tx-amount").textContent = brl(tx.amount);
+    el("tx-account").textContent = tx.account;
+    el("tx-category").textContent = tx.category;
+
+    const section = el("ml-link-section");
+    section.classList.toggle("hidden", !state.paying);
+    if (!state.paying) { lucide.createIcons(); return; }
+
+    el("ml-line-total").textContent = brl(tx.amount);
+    el("ml-linked-total").textContent = brl(linkedTotal());
+    el("ml-remainder").textContent = brl(remainder());
+    el("ml-remainder").className = "money font-black " + (remainder() === 0 ? "text-emerald-600" : "text-amber-700");
+
+    const linked = ORDERS.filter(o => state.linked.has(o.id));
+    el("ml-linked-orders").innerHTML = linked.length
+      ? linked.map(o => orderRow(o, "linked")).join("")
+      : '<div class="text-xs italic text-slate-400 py-2">Nenhum pedido vinculado.</div>';
+
+    const full = remainder() === 0;
+    const cands = candidates();
+    el("ml-candidate-orders").innerHTML = full
+      ? '<div class="text-xs font-bold text-emerald-700 py-2 flex items-center gap-1"><i data-lucide="check-circle" class="w-4 h-4"></i> Todos os pedidos desta linha já estão vinculados.</div>'
+      : cands.length
+        ? cands.map(o => orderRow(o, "candidate")).join("")
+        : '<div class="text-xs italic text-slate-400 py-2">Nenhum pedido sem vínculo perto desta data.</div>';
+
+    el("ml-footer").classList.toggle("hidden", full);
+    el("ml-selected-total").textContent = brl(tickedTotal());
+    el("ml-selected-target").textContent = brl(remainder());
+    el("ml-selected-total").className = "money font-bold " + (state.ticked.size && tickedTotal() === remainder() ? "text-emerald-600" : "");
+    el("ml-link-btn").disabled = state.ticked.size === 0;
+
+    el("ml-link-error").classList.toggle("hidden", !state.error);
+    el("ml-link-error-text").textContent = state.error || "";
+
+    document.querySelectorAll(".ml-tick").forEach(cb => cb.onchange = () => {
+      cb.checked ? state.ticked.add(cb.dataset.id) : state.ticked.delete(cb.dataset.id);
+      state.error = null;
+      render();
+    });
+    document.querySelectorAll(".ml-unlink").forEach(b => b.onclick = (e) => {
+      e.preventDefault();
+      state.linked.delete(b.dataset.id);
+      state.error = null;
+      flash("Pedido desvinculado.");
+      render();
+    });
+    lucide.createIcons();
+  }
+
+  function flash(msg) {
+    const f = el("flash");
+    f.textContent = msg;
+    f.classList.remove("hidden");
+    clearTimeout(flash.t);
+    flash.t = setTimeout(() => f.classList.add("hidden"), 2200);
+  }
+
+  el("ml-link-btn").onclick = () => {
+    if (tickedTotal() !== remainder()) {
+      state.error = `A soma dos pedidos selecionados (${brl(tickedTotal())}) não fecha com o restante da linha (${brl(remainder())}).`;
+      render();
+      return;
+    }
+    state.ticked.forEach(id => state.linked.add(id));
+    state.ticked.clear();
+    state.error = null;
+    flash("Pedidos vinculados.");
+    render();
+  };
+
+  loadScenario("partial");
+</script>
+</body>
+</html>

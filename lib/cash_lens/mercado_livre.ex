@@ -9,6 +9,8 @@ defmodule CashLens.MercadoLivre do
   alias CashLens.Accounts
   alias CashLens.Accounts.Account
   alias CashLens.MercadoLivre.OrderFile
+  alias CashLens.MercadoLivre.OrderLinks
+  alias CashLens.MercadoLivre.OrderMatcher
   alias CashLens.Ownership
   alias CashLens.Repo
   alias CashLens.Transactions.Transaction
@@ -20,6 +22,87 @@ defmodule CashLens.MercadoLivre do
   defdelegate link_orders(user, line_id, order_ids), to: CashLens.MercadoLivre.OrderLinks
   defdelegate unlink_order(user, order_id), to: CashLens.MercadoLivre.OrderLinks
   defdelegate auto_link(user), to: CashLens.MercadoLivre.OrderMatcher
+
+  @candidate_window_days 30
+  @candidate_limit 50
+
+  @doc """
+  True when `transaction` is a Mercado Livre paying line for `user`: an eligible
+  line by `OrderLinks.eligible_line?/2` whose description matches
+  `OrderMatcher.ml_description?/1`, or that already has a linked order.
+  """
+  def paying_line?(%User{} = user, %Transaction{} = transaction) do
+    case with_account(user, transaction) do
+      %Transaction{account: %Account{}} = line ->
+        OrderLinks.eligible_line?(user, line) and
+          (OrderMatcher.ml_description?(line.description) or has_linked_orders?(user, line))
+
+      _ ->
+        false
+    end
+  end
+
+  @doc """
+  The orders linked to `line`, oldest first.
+  """
+  def list_linked_orders(%User{} = user, %Transaction{id: line_id}) do
+    Repo.all(
+      from t in Ownership.scope(Transaction, user),
+        join: a in assoc(t, :account),
+        where: a.is_order_ledger == true,
+        where: t.parent_transaction_id == ^line_id,
+        order_by: [asc: t.date, asc: t.id]
+    )
+  end
+
+  @doc """
+  The user's unlinked orders dated within #{@candidate_window_days} days either
+  side of `line`, those whose amount equals the line's remainder first, then by
+  distance in days to the line date; at most #{@candidate_limit} rows.
+  """
+  def list_candidate_orders(%User{} = user, %Transaction{} = line) do
+    remainder = remainder(line, list_linked_orders(user, line))
+    from_date = Date.add(line.date, -@candidate_window_days)
+    to_date = Date.add(line.date, @candidate_window_days)
+
+    Repo.all(
+      from t in Ownership.scope(Transaction, user),
+        join: a in assoc(t, :account),
+        where: a.is_order_ledger == true,
+        where: is_nil(t.parent_transaction_id),
+        where: t.date >= ^from_date and t.date <= ^to_date,
+        order_by: [
+          desc: t.amount == ^remainder,
+          asc: fragment("abs(? - ?::date)", t.date, ^line.date),
+          asc: t.date,
+          asc: t.id
+        ],
+        limit: @candidate_limit
+    )
+  end
+
+  @doc """
+  The part of `line`'s amount its `linked_orders` do not explain yet.
+  """
+  def remainder(%Transaction{amount: amount}, linked_orders) do
+    Enum.reduce(linked_orders, amount, &Decimal.sub(&2, &1.amount))
+  end
+
+  defp has_linked_orders?(%User{} = user, %Transaction{id: line_id}) do
+    Repo.exists?(
+      from t in Ownership.scope(Transaction, user),
+        join: a in assoc(t, :account),
+        where: a.is_order_ledger == true,
+        where: t.parent_transaction_id == ^line_id
+    )
+  end
+
+  defp with_account(_user, %Transaction{account: %Account{}} = transaction), do: transaction
+
+  defp with_account(%User{} = user, %Transaction{account_id: account_id} = transaction) do
+    account = Repo.one(from a in Ownership.scope(Account, user), where: a.id == ^account_id)
+    %{transaction | account: account}
+  end
 
   @doc """
   Imports orders from the JSON file at `path` for `user`.

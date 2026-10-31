@@ -4,6 +4,7 @@ defmodule CashLensWeb.TransactionLive.Index do
   alias CashLens.Accounts
   alias CashLens.Categories
   alias CashLens.Categories.Category
+  alias CashLens.MercadoLivre
   alias CashLens.Transactions
   alias CashLens.Transactions.CategorySuggester
   alias CashLens.Transactions.Transaction
@@ -63,6 +64,7 @@ defmodule CashLensWeb.TransactionLive.Index do
      |> assign(:form_action, nil)
      |> assign(:form_transaction, nil)
      |> assign(:show_transaction, nil)
+     |> assign(:show_paying_line?, false)
      |> assign(:return_to, nil)
      |> assign(:url_query, [])
      |> assign(
@@ -193,6 +195,10 @@ defmodule CashLensWeb.TransactionLive.Index do
         |> assign(:form_action, nil)
         |> assign(:form_transaction, nil)
         |> assign(:show_transaction, transaction)
+        |> assign(
+          :show_paying_line?,
+          MercadoLivre.paying_line?(socket.assigns.current_user, transaction)
+        )
     end
   end
 
@@ -867,6 +873,11 @@ defmodule CashLensWeb.TransactionLive.Index do
      |> assign(:show_transfer_modal, false)
      |> assign(:show_quick_transfer_modal, false)
      |> put_flash(:error, message)}
+  end
+
+  @impl true
+  def handle_info({:ml_link_flash, message}, socket) do
+    {:noreply, put_flash(socket, :success, message)}
   end
 
   @impl true
