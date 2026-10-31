@@ -23,7 +23,7 @@ What Cash Lens does today, one short line per observable behavior, each with a `
 - A transaction's detail screen lists the items it paid for (description, signed amount, optional category), lets the user add, edit and remove them, and shows the amount still to itemise: the transaction amount minus the items. (`lib/cash_lens_web/live/transaction_live/items_component.ex`) (CL-90)
 - Transaction items are informational: they change no balance, monthly summary, category total or forecast, and are deleted with their transaction. (`lib/cash_lens/transactions/items.ex`) (CL-90)
 - Another user's transaction items are never read or changed; writes return `{:error, :not_found}`. (`test/cash_lens/transaction_items_tenancy_test.exs`) (CL-90)
-- A Mercado Livre order can be linked by hand to the card charge or Pix line that paid it, alone or with other orders whose amounts sum exactly to that line, and unlinked; a link changes no existing report. (`lib/cash_lens/mercado_livre/order_links.ex`) (CL-87)
+- A Mercado Livre order can be linked by hand to the card charge or Pix line that paid it, alone or with other orders whose amounts sum exactly to that line, and unlinked; a link changes no total, and only the month screen's Despesas category rows reflect it (the line is opened into its orders' categories). (`lib/cash_lens/mercado_livre/order_links.ex`) (CL-87, CL-89)
 - `mix cash_lens.link_mercado_livre` links each unlinked order to its only Mercado Livre/Mercado Pago line of the same amount within 5 days, skips ambiguous ones, and links nothing new on a re-run. (`lib/cash_lens/mercado_livre/order_matcher.ex`) (CL-87)
 - The detail modal of a Mercado Livre paying line lists its linked orders and nearby unlinked ones, links a selection whose amounts sum to the line's remainder, and unlinks an order. (`lib/cash_lens_web/live/transaction_live/mercado_livre_link_component.ex`) (CL-88)
 
@@ -92,7 +92,7 @@ What Cash Lens does today, one short line per observable behavior, each with a `
 - A balance gap against the bank is booked as `rendimento` income or as a `correcao` of the opening balance. (`lib/cash_lens/accounting/balance_adjuster.ex`)
 - The balances screen lists the balance history, with its year, month and account filters kept in the URL query string (reloading or sharing the URL keeps them). (`lib/cash_lens_web/live/balance_live/index.ex`) (CL-80)
 - The month screen at `/months/:year/:month` shows one month's panel. (`lib/cash_lens_web/live/month_live/show.ex`)
-- The month screen's Despesas show card-bill payments opened into their purchase categories (counted in the month of the payment), with the part the purchases do not explain in a "Cartão de Crédito (não detalhado)" row. (`lib/cash_lens/transactions.ex`)
+- The month screen's Despesas show card-bill payments opened into their purchase categories (counted in the month of the payment), with the part the purchases do not explain in a "Cartão de Crédito (não detalhado)" row; a Pix line or card charge with linked Mercado Livre orders is opened again into its orders' categories, with what they do not explain in a "Mercado Livre (não detalhado)" row. (`lib/cash_lens/transactions.ex`) (CL-89)
 
 ## Automation Center
 - The Automation Center at `/automation` has a transfers tab (default) and an exclusions tab, chosen by the `tab` query param. (`lib/cash_lens_web/live/automation_live/index.ex`)

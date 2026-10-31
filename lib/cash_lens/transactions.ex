@@ -359,9 +359,29 @@ defmodule CashLens.Transactions do
     |> apply_filters(user, filters)
     |> filter_cash_accounts_only(user, filters["cash_accounts_only"])
     |> filter_out_reimbursement_linked(filters["exclude_reimbursement_linked"])
+    |> filter_out_opened_lines(user, filters)
     |> order_by_date(sort_order)
     |> Repo.all()
   end
+
+  # Opt-in: only the month closing screen drill-down passes this key, together
+  # with "month" and "year". The breakdown replaces the cash lines of that month
+  # that have linked Mercado Livre orders by those orders
+  # (`list_month_line_orders/4` lists them), so the expansion must drop the
+  # lines. Without a month and a year the key does nothing.
+  defp filter_out_opened_lines(query, user, %{"exclude_opened_lines" => flag} = filters)
+       when flag in [true, "true"] do
+    with {year, ""} <- Integer.parse(to_string(filters["year"])),
+         {month, ""} when month in 1..12 <- Integer.parse(to_string(filters["month"])) do
+      {first, last} = month_range(year, month)
+      opened_ids = opened_lines_query(user, first, last, :cash) |> select([t], t.id)
+      where(query, [t], t.id not in subquery(opened_ids))
+    else
+      _ -> query
+    end
+  end
+
+  defp filter_out_opened_lines(query, _user, _filters), do: query
 
   # Opt-in: only the month closing screen drill-down passes this key, because
   # its totals no longer count reimbursement pairs and the expansion must add up
@@ -622,6 +642,14 @@ defmodule CashLens.Transactions do
   every transaction carrying a `reimbursement_link_key` — both legs of a
   reimbursement pair cancel out, as `get_historical_summary/2` already assumes.
 
+  A line with linked Mercado Livre orders (an *opened line*: a cash line counted
+  here, or a card purchase distributed from a detailed bill payment) is opened a
+  second time: it leaves the row it would sit in and its orders join their root
+  categories (Uncategorized when they have none), counted in the month of the
+  line (of the bill payment, for a card purchase). What the orders do not
+  explain goes to one "Mercado Livre (não detalhado)" row, keyed on
+  `order_remainder_key/0`, so no total moves.
+
   Returns list of maps: %{name: str, category_id: binary, type: str, total: Decimal}
   sorted by total descending (Uncategorized first when present).
   """
@@ -632,6 +660,7 @@ defmodule CashLens.Transactions do
     categories = owned_query(:category, user)
     excluded_ids = excluded_cash_summary_category_ids(user)
     detailed_ids = detailed_payments_query(user, first, last) |> select([t], t.id)
+    opened_ids = opened_lines_query(user, first, last, :cash) |> select([t], t.id)
 
     categorized =
       from(t in Ownership.scope(Transaction, user),
@@ -653,6 +682,8 @@ defmodule CashLens.Transactions do
         where: is_nil(t.reimbursement_link_key),
         # Opened into their purchases by `merge_card_bill_rows/4`.
         where: t.id not in subquery(detailed_ids),
+        # Opened into their orders by `merge_order_rows/4`.
+        where: t.id not in subquery(opened_ids),
         group_by: [
           fragment("COALESCE(?, ?, ?)", g.name, p.name, c.name),
           fragment("COALESCE(?, ?, ?)", g.id, p.id, c.id),
@@ -676,6 +707,7 @@ defmodule CashLens.Transactions do
         where: t.amount < 0,
         where: t.date >= ^first and t.date <= ^last,
         where: is_nil(t.reimbursement_link_key),
+        where: t.id not in subquery(opened_ids),
         select: sum(fragment("ABS(?)", t.amount))
       )
       |> Scopes.cash_accounts_only(user)
@@ -688,6 +720,7 @@ defmodule CashLens.Transactions do
 
     (uncategorized_rows ++ categorized)
     |> merge_card_bill_rows(user, first, last)
+    |> merge_order_rows(user, first, last)
     |> Enum.filter(&Decimal.gt?(&1.total, 0))
     |> Enum.sort_by(& &1.total, {:desc, Decimal})
     |> then(fn rows ->
@@ -721,7 +754,10 @@ defmodule CashLens.Transactions do
 
       payments ->
         children = detailed_children_rows(user, first, last)
-        spent = Enum.reduce(children, Decimal.new(0), &Decimal.sub(&2, &1.total))
+        # Over every distributed child, opened ones included: what a card
+        # purchase's orders do not explain goes to the Mercado Livre row, so the
+        # card row must not change when a purchase is opened.
+        spent = Decimal.negate(detailed_children_total(user, first, last))
 
         payments_total =
           Enum.reduce(payments, Decimal.new(0), &Decimal.add(&2, Decimal.abs(&1.amount)))
@@ -803,46 +839,254 @@ defmodule CashLens.Transactions do
     |> where([c], is_nil(c.category_id) or c.category_id not in ^excluded_ids)
   end
 
-  # Children summed per root category (signed: negative = spending).
+  # Children summed per root category (signed: negative = spending), the
+  # opened ones left out: `merge_order_rows/4` distributes their orders.
   defp detailed_children_rows(user, first, last) do
-    categories = owned_query(:category, user)
+    opened_ids = opened_lines_query(user, first, last, :card) |> select([c], c.id)
 
     Ownership.scope(Transaction, user)
     |> detailed_children_query(user, first, last)
-    |> join(:left, [c], cat in ^categories, on: cat.id == c.category_id)
-    |> join(:left, [_c, _a, cat], p in ^categories, on: p.id == cat.parent_id)
-    |> join(:left, [_c, _a, _cat, p], g in ^categories, on: g.id == p.parent_id)
-    |> then(fn q ->
-      from([c, _a, cat, p, g] in q,
-        group_by: [
-          fragment("COALESCE(?, ?, ?)", g.name, p.name, cat.name),
-          fragment("COALESCE(?, ?, ?)", g.id, p.id, cat.id),
-          fragment("COALESCE(?, ?, ?)", g.type, p.type, cat.type)
-        ],
-        select: %{
-          name: fragment("COALESCE(?, ?, ?)", g.name, p.name, cat.name),
-          category_id: type(fragment("COALESCE(?, ?, ?)", g.id, p.id, cat.id), :binary_id),
-          type: fragment("COALESCE(?, ?, ?)", g.type, p.type, cat.type),
-          total: sum(c.amount)
-        }
-      )
-    end)
+    |> where([c], c.id not in subquery(opened_ids))
+    |> sum_by_root_category(user)
+  end
+
+  # Signed sum of every distributed child of the month's detailed payments.
+  defp detailed_children_total(user, first, last) do
+    Ownership.scope(Transaction, user)
+    |> detailed_children_query(user, first, last)
+    |> select([c], coalesce(sum(c.amount), 0))
+    |> Repo.one()
+    |> Decimal.new()
+  end
+
+  # `query`'s rows summed per root category (grandparent → parent → category;
+  # `nil` id for uncategorized rows). Signed: negative = spending. `query` is
+  # already owner-scoped; scoping again keeps the guard explicit.
+  defp sum_by_root_category(query, user) do
+    categories = owned_query(:category, user)
+
+    query
+    |> Ownership.scope(user)
+    |> join(:left, [t], cat in ^categories, on: cat.id == t.category_id, as: :root_cat)
+    |> join(:left, [root_cat: cat], p in ^categories, on: p.id == cat.parent_id, as: :root_parent)
+    |> join(:left, [root_parent: p], g in ^categories, on: g.id == p.parent_id, as: :root_grand)
+    |> group_by([root_cat: cat, root_parent: p, root_grand: g], [
+      fragment("COALESCE(?, ?, ?)", g.name, p.name, cat.name),
+      fragment("COALESCE(?, ?, ?)", g.id, p.id, cat.id),
+      fragment("COALESCE(?, ?, ?)", g.type, p.type, cat.type)
+    ])
+    |> select([t, root_cat: cat, root_parent: p, root_grand: g], %{
+      name: fragment("COALESCE(?, ?, ?)", g.name, p.name, cat.name),
+      category_id: type(fragment("COALESCE(?, ?, ?)", g.id, p.id, cat.id), :binary_id),
+      type: fragment("COALESCE(?, ?, ?)", g.type, p.type, cat.type),
+      total: sum(t.amount)
+    })
     |> Repo.all()
   end
 
   @doc """
   Lists the card purchases `get_month_category_breakdown/3` distributes into the
   root category `category_id` (`"nil"` for uncategorized) for `year`/`month`,
-  i.e. the children of the bill payments made that month. Same predicate as the
-  breakdown, so the listed rows add up to the row.
+  i.e. the children of the bill payments made that month. A purchase with
+  linked Mercado Livre orders is replaced by those of its orders the breakdown
+  distributes into that root category, exactly as in the breakdown. Same
+  predicate as the breakdown, so the listed rows add up to the row.
   """
   def list_month_card_children(%User{} = user, year, month, category_id)
       when is_integer(year) and is_integer(month) do
-    first = Date.new!(year, month, 1)
-    last = Date.end_of_month(first)
+    {first, last} = month_range(year, month)
+    opened_ids = opened_lines_query(user, first, last, :card) |> select([c], c.id)
 
+    children =
+      Ownership.scope(Transaction, user)
+      |> detailed_children_query(user, first, last)
+      |> where([c], c.id not in subquery(opened_ids))
+      |> filter_by_category(user, category_id)
+      |> join_associations(user)
+      |> order_by_date(:asc)
+      |> Repo.all()
+
+    orders = list_distributed_orders(user, first, last, :card, category_id)
+
+    Enum.sort_by(children ++ orders, & &1.date, Date)
+  end
+
+  @order_remainder_key "mercado-livre-nao-detalhado"
+  @order_remainder_name "Mercado Livre (não detalhado)"
+
+  @doc """
+  The `category_id` of the "Mercado Livre (não detalhado)" row of
+  `get_month_category_breakdown/3`. No such category exists: the key only lets
+  the row be compared across months and expanded.
+  """
+  def order_remainder_key, do: @order_remainder_key
+
+  @doc """
+  Lists the Mercado Livre orders `get_month_category_breakdown/3` distributes
+  into the root category `category_id` (`"nil"` for uncategorized orders) from
+  the opened cash lines of `year`/`month` (e.g. a Pix to Mercado Pago). The
+  orders of opened card purchases are listed by `list_month_card_children/4`.
+  """
+  def list_month_line_orders(%User{} = user, year, month, category_id)
+      when is_integer(year) and is_integer(month) do
+    {first, last} = month_range(year, month)
+    list_distributed_orders(user, first, last, :cash, category_id)
+  end
+
+  @doc """
+  Lists the opened lines of `year`/`month` (both shapes) whose orders do not
+  explain all of their amount, at their full amount: what the
+  "Mercado Livre (não detalhado)" row of `get_month_category_breakdown/3`
+  holds the remainder of.
+  """
+  def list_month_order_remainder_lines(%User{} = user, year, month)
+      when is_integer(year) and is_integer(month) do
+    {first, last} = month_range(year, month)
+
+    ids =
+      user
+      |> opened_line_remainders(first, last)
+      |> Enum.reject(&Decimal.eq?(&1.remainder, 0))
+      |> Enum.map(& &1.id)
+
+    from(t in Ownership.scope(Transaction, user), where: t.id in ^ids)
+    |> join_associations(user)
+    |> order_by_date(:asc)
+    |> Repo.all()
+  end
+
+  defp month_range(year, month) do
+    first = Date.new!(year, month, 1)
+    {first, Date.end_of_month(first)}
+  end
+
+  # Opens the lines of the month that have linked orders (already left out of
+  # `rows`): their distributed orders join their root category and what they
+  # do not explain lands in the Mercado Livre remainder row.
+  defp merge_order_rows(rows, user, first, last) do
+    case opened_line_remainders(user, first, last) do
+      [] ->
+        rows
+
+      lines ->
+        orders =
+          user
+          |> distributed_orders_query(first, last, [:cash, :card])
+          |> sum_by_root_category(user)
+          |> Enum.map(&%{&1 | total: Decimal.negate(&1.total)})
+
+        remainder = Enum.reduce(lines, Decimal.new(0), &Decimal.add(&2, &1.remainder))
+
+        rows
+        |> add_to_rows(orders)
+        |> add_to_rows([
+          %{
+            name: @order_remainder_name,
+            category_id: @order_remainder_key,
+            type: nil,
+            total: remainder
+          }
+        ])
+    end
+  end
+
+  # Every opened line of the month with the spending its orders do not explain
+  # (`|line| − net spending of its distributed orders`, signed). The queries are
+  # already owner-scoped; scoping again keeps the guard explicit.
+  defp opened_line_remainders(user, first, last) do
+    explained =
+      user
+      |> distributed_orders_query(first, last, [:cash, :card])
+      |> Ownership.scope(user)
+      |> group_by([o], o.parent_transaction_id)
+      |> select([o], {o.parent_transaction_id, sum(o.amount)})
+      |> Repo.all()
+      |> Map.new()
+
+    for shape <- [:cash, :card],
+        line <-
+          user
+          |> opened_lines_query(first, last, shape)
+          |> Ownership.scope(user)
+          |> select([t], %{id: t.id, amount: t.amount})
+          |> Repo.all() do
+      orders_total = Map.get(explained, line.id, Decimal.new(0))
+      %{id: line.id, remainder: Decimal.sub(orders_total, line.amount)}
+    end
+  end
+
+  # Opened lines: lines with at least one order child that the breakdown counts
+  # as spending today, and only those, so opening them never moves a total.
+  #
+  # `:cash` — a cash-account line counted in a category row (same predicate as
+  # the categorized query of `get_month_category_breakdown/3`) or in
+  # Uncategorized. `:card` — a child `detailed_children_query/4` distributes
+  # from a detailed bill payment of the month.
+  defp opened_lines_query(user, first, last, :cash) do
+    excluded_ids = excluded_cash_summary_category_ids(user)
+    detailed_ids = detailed_payments_query(user, first, last) |> select([t], t.id)
+    hidden_ids = cash_children_parent_ids(user)
+
+    from(t in Ownership.scope(Transaction, user),
+      where: t.date >= ^first and t.date <= ^last,
+      where: t.amount < 0,
+      where: is_nil(t.reimbursement_link_key),
+      where: t.id in subquery(order_parent_ids(user)),
+      where:
+        is_nil(t.category_id) or
+          (t.category_id not in ^excluded_ids and t.id not in subquery(detailed_ids) and
+             t.id not in subquery(hidden_ids))
+    )
+    |> Scopes.cash_accounts_only(user)
+  end
+
+  defp opened_lines_query(user, first, last, :card) do
     Ownership.scope(Transaction, user)
     |> detailed_children_query(user, first, last)
+    |> where([c], c.id in subquery(order_parent_ids(user)))
+  end
+
+  # Ids of the transactions that have at least one order child.
+  defp order_parent_ids(user) do
+    accounts = owned_query(:account, user)
+
+    from(o in Ownership.scope(Transaction, user),
+      join: a in ^accounts,
+      on: a.id == o.account_id,
+      where: a.is_order_ledger == true and not is_nil(o.parent_transaction_id),
+      select: o.parent_transaction_id
+    )
+  end
+
+  # Distributed orders: orders of the month's opened lines of `shapes` that are
+  # not reimbursement-linked and not in the transfer / opening-value /
+  # card-payment subtrees (the exclusion `detailed_children_query/4` applies to
+  # card children). The other orders stay in the remainder.
+  defp distributed_orders_query(user, first, last, shapes) do
+    accounts = owned_query(:account, user)
+    excluded_ids = excluded_report_category_ids(user)
+
+    of_opened_lines =
+      Enum.reduce(shapes, dynamic(false), fn shape, acc ->
+        ids = opened_lines_query(user, first, last, shape) |> select([t], t.id)
+        dynamic([o], ^acc or o.parent_transaction_id in subquery(ids))
+      end)
+
+    from(o in Ownership.scope(Transaction, user),
+      join: a in ^accounts,
+      on: a.id == o.account_id,
+      where: a.is_order_ledger == true,
+      where: ^of_opened_lines,
+      where: is_nil(o.reimbursement_link_key),
+      where: is_nil(o.category_id) or o.category_id not in ^excluded_ids
+    )
+  end
+
+  defp list_distributed_orders(user, first, last, shape, category_id) do
+    user
+    |> distributed_orders_query(first, last, [shape])
+    # Already owner-scoped; scoping again keeps the guard explicit.
+    |> Ownership.scope(user)
     |> filter_by_category(user, category_id)
     |> join_associations(user)
     |> order_by_date(:asc)
@@ -1129,15 +1373,16 @@ defmodule CashLens.Transactions do
   # parent. A parent is therefore hidden only when at least one of its children
   # is itself on a cash account and thus already reported here.
   defp exclude_transactions_with_cash_children(query, user) do
-    linked_parent_ids =
-      from(c in Ownership.scope(Transaction, user),
-        where: not is_nil(c.parent_transaction_id),
-        distinct: true,
-        select: c.parent_transaction_id
-      )
-      |> Scopes.cash_accounts_only(user)
+    where(query, [t], t.id not in subquery(cash_children_parent_ids(user)))
+  end
 
-    where(query, [t], t.id not in subquery(linked_parent_ids))
+  defp cash_children_parent_ids(user) do
+    from(c in Ownership.scope(Transaction, user),
+      where: not is_nil(c.parent_transaction_id),
+      distinct: true,
+      select: c.parent_transaction_id
+    )
+    |> Scopes.cash_accounts_only(user)
   end
 
   defp group_by_month_year(item) do

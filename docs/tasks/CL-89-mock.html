@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>CL-89 — Fechamento do Mês: linhas do Mercado Livre abertas em pedidos</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+</head>
+<body class="bg-slate-50 text-slate-800 p-8">
+  <div class="max-w-3xl mx-auto space-y-6">
+    <div>
+      <h1 class="text-2xl font-extrabold tracking-tight">Fechamento do Mês — Outubro 2026</h1>
+      <p class="text-sm text-slate-500 mt-1">
+        CL-89 mock. Only the Despesas table changes: rows and their contents. No new control.
+        Click a row to expand it.
+      </p>
+    </div>
+
+    <div class="inline-flex rounded-lg border border-slate-200 bg-white p-1 text-xs font-semibold">
+      <button id="btn-before" class="px-3 py-1.5 rounded-md">Today (before CL-89)</button>
+      <button id="btn-after" class="px-3 py-1.5 rounded-md">After CL-89</button>
+    </div>
+
+    <div class="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
+      <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
+        <h2 class="font-extrabold uppercase tracking-tight text-xs text-slate-800">Despesas</h2>
+        <span id="row-count" class="text-xs text-slate-400 font-medium"></span>
+      </div>
+      <table class="w-full text-xs text-left">
+        <thead class="bg-slate-50/50 border-b border-slate-100 text-slate-500 font-bold text-[11px]">
+          <tr>
+            <th class="py-2.5 px-6">Categoria</th>
+            <th class="py-2.5 px-4 text-right">Valor</th>
+            <th class="py-2.5 px-6 text-right w-56">% do total</th>
+          </tr>
+        </thead>
+        <tbody id="rows" class="divide-y divide-slate-100"></tbody>
+        <tfoot>
+          <tr class="border-t border-slate-200 font-bold">
+            <td class="py-3 px-6">Total Despesas</td>
+            <td id="grand-total" class="py-3 px-4 text-right font-mono text-rose-600"></td>
+            <td></td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+
+    <div class="text-xs text-slate-500 space-y-1">
+      <p><b>Data:</b> Pix "PIX MERCADO PAGO" −389,90 (Compras) linked to two orders; bill payment −1.000,00
+        holding a card charge "MERCADOLIVRE*PEDIDO" −450,00 (Compras) with one remaining linked order −320,00.</p>
+      <p>The total is the same in both views: only where the money is shown changes.</p>
+    </div>
+  </div>
+
+  <script>
+    const tx = {
+      pix: { d: "05", desc: "PIX MERCADO PAGO", cat: "Compras", amt: -389.90 },
+      mlCharge: { d: "12", desc: "MERCADOLIVRE*PEDIDO", cat: "Compras", amt: -450.00 },
+      o1: { d: "04", desc: "Fone Bluetooth (#2000011)", cat: "Casa", amt: -249.90 },
+      o2: { d: "04", desc: "Capa de celular (#2000012)", cat: null, amt: -140.00 },
+      o3: { d: "11", desc: "Cafeteira elétrica (#2000020)", cat: "Casa", amt: -320.00 },
+      rent: { d: "01", desc: "ALUGUEL OUTUBRO", cat: "Moradia", amt: -2500.00 },
+      food1: { d: "08", desc: "SUPERMERCADO BOM PRECO", cat: "Alimentação", amt: -1200.00 },
+      food2: { d: "15", desc: "IFOOD *RESTAURANTE", cat: "Alimentação", amt: -200.00 },
+      uber: { d: "20", desc: "UBER *TRIP", cat: "Transporte", amt: -300.00 },
+      bill: { d: "10", desc: "PAGTO FATURA CARTAO", cat: "Cartão de Crédito", amt: -1000.00 }
+    };
+
+    const views = {
+      before: [
+        { name: "Moradia", tag: "fixo", total: 2500.00, tx: ["rent"] },
+        { name: "Alimentação", tag: "variável", total: 1400.00, tx: ["food1", "food2"] },
+        { name: "Compras", tag: "variável", total: 839.90, tx: ["pix", "mlCharge"] },
+        { name: "Transporte", tag: "variável", total: 300.00, tx: ["uber"] },
+        { name: "Cartão de Crédito (não detalhado)", tag: null, total: 50.00, tx: ["bill"] }
+      ],
+      after: [
+        { name: "Uncategorized", tag: null, total: 140.00, tx: ["o2"], changed: true },
+        { name: "Moradia", tag: "fixo", total: 2500.00, tx: ["rent"] },
+        { name: "Alimentação", tag: "variável", total: 1400.00, tx: ["food1", "food2"] },
+        { name: "Casa", tag: "variável", total: 569.90, tx: ["o1", "o3"], changed: true },
+        { name: "Transporte", tag: "variável", total: 300.00, tx: ["uber"] },
+        { name: "Mercado Livre (não detalhado)", tag: null, total: 130.00, tx: ["mlCharge"], changed: true,
+          note: "Lists the lines their orders do not fully explain, at full amount (remainder 130,00 of 450,00)." },
+        { name: "Cartão de Crédito (não detalhado)", tag: null, total: 50.00, tx: ["bill"] }
+      ]
+    };
+
+    let current = "after";
+    const open = new Set();
+
+    const brl = v => (v < 0 ? "-" : "") + "R$ " + Math.abs(v).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+    function render() {
+      const rows = views[current];
+      const total = rows.reduce((s, r) => s + r.total, 0);
+      document.getElementById("row-count").textContent = rows.length + " categorias";
+      document.getElementById("grand-total").textContent = brl(total);
+      document.getElementById("btn-before").className = "px-3 py-1.5 rounded-md " + (current === "before" ? "bg-slate-800 text-white" : "text-slate-600");
+      document.getElementById("btn-after").className = "px-3 py-1.5 rounded-md " + (current === "after" ? "bg-slate-800 text-white" : "text-slate-600");
+
+      const body = document.getElementById("rows");
+      body.innerHTML = "";
+      rows.forEach((r, i) => {
+        const key = current + ":" + i;
+        const isOpen = open.has(key);
+        const pct = (r.total / total * 100);
+        const tr = document.createElement("tr");
+        tr.className = "hover:bg-slate-50/60 cursor-pointer select-none" + (r.changed ? " bg-amber-50/60" : "");
+        tr.innerHTML = `
+          <td class="py-3 px-6">
+            <div class="flex items-center gap-2">
+              <span class="text-slate-400 text-[10px] font-mono">${isOpen ? "⌄" : "›"}</span>
+              <span class="font-semibold text-slate-800">${r.name}</span>
+              ${r.tag ? `<span class="text-[9px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-slate-100 text-slate-500">${r.tag}</span>` : ""}
+            </div>
+          </td>
+          <td class="py-3 px-4 text-right font-mono font-medium text-rose-600">${brl(r.total)}</td>
+          <td class="py-3 px-6 text-right">
+            <div class="inline-flex items-center gap-2">
+              <div class="w-28 h-1.5 bg-slate-100 rounded"><div class="h-1.5 bg-rose-400 rounded" style="width:${pct.toFixed(1)}%"></div></div>
+              <span class="font-mono text-slate-500 w-12 text-right">${pct.toFixed(1)}%</span>
+            </div>
+          </td>`;
+        tr.addEventListener("click", () => { isOpen ? open.delete(key) : open.add(key); render(); });
+        body.appendChild(tr);
+
+        if (isOpen) {
+          const detail = document.createElement("tr");
+          const items = r.tx.map(id => tx[id]);
+          const sum = items.reduce((s, t) => s + t.amt, 0);
+          detail.innerHTML = `
+            <td colspan="3" class="p-0 bg-slate-50/60">
+              <table class="w-full text-xs"><tbody class="divide-y divide-slate-100">
+                ${items.map(t => `
+                  <tr>
+                    <td class="pl-10 py-2 w-24 font-mono text-slate-400">${t.d} out</td>
+                    <td class="py-2"><div class="font-medium text-slate-700">${t.desc}</div>
+                      ${t.cat ? `<div class="text-[9px] text-slate-400 uppercase tracking-wider">${t.cat}</div>` : ""}</td>
+                    <td class="py-2 pr-6 text-right font-mono text-rose-500">${brl(t.amt)}</td>
+                  </tr>`).join("")}
+                <tr><td></td><td class="py-2 text-[10px] text-slate-400 italic">${r.note || "Listed sum: " + brl(sum)}</td><td></td></tr>
+              </tbody></table>
+            </td>`;
+          body.appendChild(detail);
+        }
+      });
+    }
+
+    document.getElementById("btn-before").addEventListener("click", () => { current = "before"; render(); });
+    document.getElementById("btn-after").addEventListener("click", () => { current = "after"; render(); });
+    render();
+    lucide.createIcons();
+  </script>
+</body>
+</html>

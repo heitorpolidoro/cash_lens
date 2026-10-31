@@ -310,6 +310,45 @@ defmodule CashLensWeb.MonthLiveTest do
       refute html =~ "Mercado reembolsado"
     end
 
+    test "expanded rows add up with linked orders", %{conn: conn} do
+      %{casa: casa, ml_key: ml_key} = linked_orders_month()
+
+      {:ok, live, _html} = live(conn, ~p"/months/2026/10")
+
+      html = live |> element("tr[phx-value-category_id='debit:#{casa.id}']") |> render_click()
+      # Casa = 90 cash + 249,90 Pix order + 320 card order
+      assert html =~ "R$ 659,90"
+      assert html =~ "Loja casa"
+      assert html =~ "Pedido Casa Pix"
+      assert html =~ "Pedido Casa cartao"
+      refute html =~ "Pix Mercado Pago"
+      refute html =~ "MERCADOLIVRE compra"
+
+      assert expanded_sum(live, "debit:#{casa.id}") == Decimal.new("-659.90")
+
+      live |> element("tr[phx-value-category_id='debit:#{casa.id}']") |> render_click()
+      html = live |> element("tr[phx-value-category_id='debit:nil']") |> render_click()
+      assert html =~ "Pedido sem categoria"
+      assert expanded_sum(live, "debit:nil") == Decimal.new("-140.00")
+
+      live |> element("tr[phx-value-category_id='debit:nil']") |> render_click()
+
+      html =
+        live |> element("tr[phx-value-category_id='debit:#{ml_key}']") |> render_click()
+
+      assert html =~ "Mercado Livre (não detalhado)"
+      # 450 - 320 card charge remainder
+      assert html =~ "R$ 130,00"
+      assert html =~ "MERCADOLIVRE compra"
+      refute html =~ "Pix Mercado Pago"
+
+      {:ok, compare, _html} =
+        live(conn, ~p"/months/2026/10?compare_year=2026&compare_month=9")
+
+      assert has_element?(compare, "#analysis-expense-row-#{ml_key}")
+      assert has_element?(compare, "#base-expense-row-#{ml_key}")
+    end
+
     test "toggle_category expands an income row", %{conn: conn, income_cat: cat} do
       {:ok, live, _html} = live(conn, ~p"/months/2026/3")
 
@@ -737,6 +776,63 @@ defmodule CashLensWeb.MonthLiveTest do
       |> CashLens.Repo.update_all(set: [parent_transaction_id: payment.id])
 
     %{cc: cc, payment: payment}
+  end
+
+  # October 2026: a Pix opened into two orders and a card charge (inside a bill
+  # payment) opened into one; September has a partly explained Pix of its own.
+  defp linked_orders_month do
+    user = CashLens.Repo.get!(CashLens.Users.User, CashLens.Repo.current_user_id())
+
+    cc =
+      CashLens.Categories.get_category_by_slug(user, "cartao-de-credito") ||
+        category_fixture(%{name: "Cartão de Crédito", slug: "cartao-de-credito"})
+
+    casa = category_fixture(%{name: "Casa", slug: "casa"})
+    compras = category_fixture(%{name: "Compras", slug: "compras"})
+    bank = account_fixture(%{is_credit_card: false})
+    card = account_fixture(%{is_credit_card: true})
+
+    ledger =
+      account_fixture(%{name: "Mercado Livre", is_order_ledger: true, accepts_import: false})
+
+    tx = fn account, category, amount, date, description ->
+      transaction_fixture(%{
+        account_id: account.id,
+        category_id: category && category.id,
+        amount: amount,
+        date: date,
+        description: description
+      })
+    end
+
+    parent = fn child, parent ->
+      {1, _} =
+        from(t in CashLens.Transactions.Transaction, where: t.id == ^child.id)
+        |> CashLens.Repo.update_all(set: [parent_transaction_id: parent.id])
+    end
+
+    tx.(bank, casa, "-90.00", ~D[2026-10-03], "Loja casa")
+    pix = tx.(bank, compras, "-389.90", ~D[2026-10-05], "Pix Mercado Pago")
+    parent.(tx.(ledger, casa, "-249.90", ~D[2026-10-01], "Pedido Casa Pix"), pix)
+    parent.(tx.(ledger, nil, "-140.00", ~D[2026-10-01], "Pedido sem categoria"), pix)
+
+    payment = tx.(bank, cc, "-1000.00", ~D[2026-10-10], "Fatura outubro")
+    charge = tx.(card, compras, "-450.00", ~D[2026-09-15], "MERCADOLIVRE compra")
+    parent.(charge, payment)
+    parent.(tx.(ledger, casa, "-320.00", ~D[2026-09-14], "Pedido Casa cartao"), charge)
+
+    september = tx.(bank, compras, "-50.00", ~D[2026-09-20], "Pix setembro")
+    parent.(tx.(ledger, casa, "-30.00", ~D[2026-09-19], "Pedido setembro"), september)
+
+    %{casa: casa, ml_key: CashLens.Transactions.order_remainder_key()}
+  end
+
+  defp expanded_sum(live, row_key) do
+    %{socket: socket} = :sys.get_state(live.pid)
+
+    socket.assigns.single.transactions
+    |> Map.fetch!(row_key)
+    |> Enum.reduce(Decimal.new(0), &Decimal.add(&2, &1.amount))
   end
 
   defp rendered_row_ids(live, prefix) do

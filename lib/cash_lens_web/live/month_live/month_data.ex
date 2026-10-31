@@ -180,7 +180,9 @@ defmodule CashLensWeb.MonthLive.MonthData do
   # purchase is not a cash movement; it reaches the month through the bill
   # payment, which is opened into the purchases' categories (dated by the
   # payment). What the purchases do not explain stays in the
-  # "Cartão de Crédito (não detalhado)" expense row.
+  # "Cartão de Crédito (não detalhado)" expense row. A line with linked Mercado
+  # Livre orders is opened into its orders the same way, its remainder in the
+  # "Mercado Livre (não detalhado)" expense row.
   #
   # So both `Receitas`/`Despesas` totals are summed straight from the rows of
   # `get_month_income_breakdown/2` and `get_month_category_breakdown/2` rather

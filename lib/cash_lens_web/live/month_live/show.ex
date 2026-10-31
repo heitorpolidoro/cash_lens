@@ -91,6 +91,16 @@ defmodule CashLensWeb.MonthLive.Show do
   defp load_row_transactions(user, single, row_key) do
     [type, category_id] = String.split(row_key, ":", parts: 2)
 
+    if type in ["debit", "expense"] and category_id == Transactions.order_remainder_key() do
+      # The one row whose listing does not add up to its header: it lists the
+      # partly explained lines at their full amount.
+      Transactions.list_month_order_remainder_lines(user, single.year, single.month)
+    else
+      load_category_transactions(user, single, type, category_id)
+    end
+  end
+
+  defp load_category_transactions(user, single, type, category_id) do
     cash =
       Transactions.list_all_transactions(user, %{
         "category_id" => category_id,
@@ -101,15 +111,21 @@ defmodule CashLensWeb.MonthLive.Show do
         # The rows also drop both legs of every reimbursement pair, so the
         # expansion must drop them too or it would not add up to its header.
         "exclude_reimbursement_linked" => true,
+        # Cash lines with linked Mercado Livre orders are replaced by their
+        # orders (listed below), as in the rows. Only expense rows open them.
+        "exclude_opened_lines" => type in ["debit", "expense"],
         "month" => to_string(single.month),
         "year" => to_string(single.year),
         "sort_order" => "asc"
       })
 
-    # Expense rows also hold the card purchases of the bills paid this month.
+    # Expense rows also hold the card purchases of the bills paid this month
+    # (opened purchases replaced by their orders) and the orders of the opened
+    # cash lines.
     if type in ["debit", "expense"] do
       card = Transactions.list_month_card_children(user, single.year, single.month, category_id)
-      Enum.sort_by(cash ++ card, & &1.date, Date)
+      orders = Transactions.list_month_line_orders(user, single.year, single.month, category_id)
+      Enum.sort_by(cash ++ card ++ orders, & &1.date, Date)
     else
       cash
     end
