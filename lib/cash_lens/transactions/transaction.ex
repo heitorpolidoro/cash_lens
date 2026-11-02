@@ -40,6 +40,9 @@ defmodule CashLens.Transactions.Transaction do
     field :external_id, :string
     field :installment_number, :integer
     field :parent_transaction_id, :binary_id
+    # The Mercado Livre order (a row on an order-ledger account) this credit
+    # reverses. Managed by CashLens.MercadoLivre.Refunds (CL-86).
+    field :refunded_order_id, :binary_id
     field :import_batch_id, :binary_id
     belongs_to :account, CashLens.Accounts.Account
     belongs_to :category, CashLens.Categories.Category
@@ -71,6 +74,7 @@ defmodule CashLens.Transactions.Transaction do
       :installment_number,
       :occurrence_index,
       :parent_transaction_id,
+      :refunded_order_id,
       :import_batch_id
     ])
     |> validate_required([:date, :description, :amount, :account_id])
@@ -83,6 +87,7 @@ defmodule CashLens.Transactions.Transaction do
       CashLens.Installments.InstallmentGroup
     )
     |> CashLens.Ownership.validate_owned(:parent_transaction_id, __MODULE__)
+    |> CashLens.Ownership.validate_owned(:refunded_order_id, __MODULE__)
     |> CashLens.Ownership.validate_owned(:import_batch_id, CashLens.CreditCards.Statement)
     |> put_dedup_key()
     |> generate_fingerprint()
@@ -91,6 +96,7 @@ defmodule CashLens.Transactions.Transaction do
       name: :transactions_account_id_external_id_index
     )
     |> foreign_key_constraint(:parent_transaction_id)
+    |> foreign_key_constraint(:refunded_order_id)
   end
 
   # Callers that don't know or care about provenance (the manual "new

@@ -20,6 +20,8 @@ defmodule CashLensWeb.TransactionLive.Index do
      |> assign(:page_title, "Transações")
      |> assign(:show_quick_category_modal, false)
      |> assign(:show_reimbursement_modal, false)
+     |> assign(:show_refund_order_modal, false)
+     |> assign(:refund_order_credit, nil)
      |> assign(:show_transfer_modal, false)
      |> assign(:show_quick_transfer_modal, false)
      |> assign(:show_notes_modal, false)
@@ -372,6 +374,16 @@ defmodule CashLensWeb.TransactionLive.Index do
   end
 
   @impl true
+  def handle_event("open_refund_order_link", %{"id" => id}, socket) do
+    with_own_transaction(socket, id, fn credit_tx ->
+      {:noreply,
+       socket
+       |> assign(:show_refund_order_modal, true)
+       |> assign(:refund_order_credit, credit_tx)}
+    end)
+  end
+
+  @impl true
   def handle_event("open_transfer_link", %{"id" => id}, socket) do
     with_own_transaction(socket, id, fn origin_tx ->
       {:noreply,
@@ -440,6 +452,8 @@ defmodule CashLensWeb.TransactionLive.Index do
      socket
      |> assign(:show_quick_category_modal, false)
      |> assign(:show_reimbursement_modal, false)
+     |> assign(:show_refund_order_modal, false)
+     |> assign(:refund_order_credit, nil)
      |> assign(:show_transfer_modal, false)
      |> assign(:show_quick_transfer_modal, false)
      |> assign(:show_notes_modal, false)
@@ -906,6 +920,25 @@ defmodule CashLensWeb.TransactionLive.Index do
      |> assign(:show_reimbursement_modal, false)
      |> put_flash(:success, "Reembolso vinculado e categorizado!")
      |> refresh_transactions_page1(socket.assigns.filters)}
+  end
+
+  # From `RefundOrderLinkComponent`: the refund row (and its category) may have
+  # changed, so it is re-read; `close?` ends the modal, otherwise it stays open.
+  @impl true
+  def handle_info({:refund_order_changed, refund_id, kind, message, close?}, socket) do
+    socket =
+      case Transactions.get_transaction(socket.assigns.current_user, refund_id) do
+        nil -> socket
+        refund -> stream_update_transaction(socket, refund)
+      end
+
+    socket =
+      if close?,
+        do:
+          socket |> assign(:show_refund_order_modal, false) |> assign(:refund_order_credit, nil),
+        else: socket
+
+    {:noreply, socket |> put_flash(kind, message) |> calculate_summary()}
   end
 
   @impl true

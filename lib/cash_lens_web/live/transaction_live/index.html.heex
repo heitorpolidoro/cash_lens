@@ -508,6 +508,17 @@
                     >
                       {transaction.description}
                     </div>
+                    <button
+                      :if={transaction.refunded_order_id}
+                      type="button"
+                      data-role="refund-order-badge"
+                      phx-click="open_refund_order_link"
+                      phx-value-id={transaction.id}
+                      title="Estorno de um pedido Mercado Livre — clique para ver/desvincular"
+                      class="badge badge-sm badge-warning badge-outline gap-1 text-[9px] uppercase font-black cursor-pointer hover:bg-warning hover:text-warning-content transition-colors"
+                    >
+                      <.icon name="hero-shopping-bag" class="size-3" /> Estorno de pedido
+                    </button>
                   </div>
                   <div
                     :if={transaction.notes || transaction.installment_group_id}
@@ -707,6 +718,18 @@
                       </button>
                     </div>
                   <% end %>
+                  <%= if is_nil(transaction.refunded_order_id) && CashLens.MercadoLivre.Refunds.linkable?(transaction) do %>
+                    <div class="tooltip tooltip-left" data-tip="Pedido Mercado Livre">
+                      <button
+                        type="button"
+                        phx-click="open_refund_order_link"
+                        phx-value-id={transaction.id}
+                        class="btn btn-ghost btn-xs text-warning"
+                      >
+                        <.icon name="hero-shopping-bag" class="size-3" />
+                      </button>
+                    </div>
+                  <% end %>
                   <%= if transaction.category && transaction.category.slug == "transfer" && is_nil(transaction.transfer_key) do %>
                     <div class="tooltip tooltip-left" data-tip="Vincular Transferência">
                       <button
@@ -873,6 +896,14 @@
     reimbursement_credit={@reimbursement_credit}
     reimbursement_search={@reimbursement_search}
     pending_reimbursements={@pending_reimbursements}
+    current_user={@current_user}
+  />
+
+  <.live_component
+    module={CashLensWeb.TransactionLive.RefundOrderLinkComponent}
+    id="refund-order-link-modal"
+    show={@show_refund_order_modal}
+    refund={@refund_order_credit}
     current_user={@current_user}
   />
   

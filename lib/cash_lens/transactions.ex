@@ -1682,6 +1682,8 @@ defmodule CashLens.Transactions do
           rebuild_balances(user, old_account_id)
         end
 
+        maybe_propagate_category_to_refunds(user, current, updated_transaction)
+
         {:ok, updated_transaction}
 
       error ->
@@ -1724,12 +1726,32 @@ defmodule CashLens.Transactions do
       {:ok, updated} ->
         maybe_match_credit_card_payment(user, updated)
         rebuild_balances(user, updated.account_id)
+        maybe_propagate_category_to_refunds(user, transaction, updated)
         {:ok, updated}
 
       error ->
         error
     end
   end
+
+  # A refund linked to a Mercado Livre order (`refunded_order_id`, see
+  # `CashLens.MercadoLivre.Refunds`) books as the reversal of the order's
+  # category, so a category change on the order is carried to its refunds.
+  defp maybe_propagate_category_to_refunds(_user, %{category_id: same}, %{category_id: same}),
+    do: :ok
+
+  defp maybe_propagate_category_to_refunds(user, _before, %Transaction{} = order) do
+    {_count, account_ids} =
+      from(r in Ownership.scope(Transaction, user),
+        where: r.refunded_order_id == ^order.id,
+        select: r.account_id
+      )
+      |> Repo.update_all(set: [category_id: order.category_id, updated_at: now_utc()])
+
+    account_ids |> Enum.uniq() |> Enum.each(&rebuild_balances(user, &1))
+  end
+
+  defp now_utc, do: DateTime.utc_now() |> DateTime.truncate(:second)
 
   @doc """
   Deletes one of the user's transactions; `{:error, :not_found}` (and no

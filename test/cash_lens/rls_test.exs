@@ -13,6 +13,7 @@ defmodule CashLens.RlsTest do
     bulk_ignore_patterns transfer_rules rejected_reimbursement_pairs
     recurring_items credit_card_statements imported_files import_runs
     pending_import_rows assistant_conversations assistant_messages
+    rejected_refund_order_pairs
   )
 
   @moduletag :no_current_user
@@ -76,6 +77,8 @@ defmodule CashLens.RlsTest do
         transaction_a_id: tx_a,
         transaction_b_id: tx_b
       })
+
+      insert("rejected_refund_order_pairs", user_id, %{refund_id: tx_a, order_id: tx_b})
 
       insert("recurring_items", user_id, %{
         category_id: category,

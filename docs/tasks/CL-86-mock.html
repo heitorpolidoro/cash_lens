@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>CL-86 — Vincular estorno ao pedido Mercado Livre (mock)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+</head>
+<body class="bg-slate-100 text-slate-800 min-h-screen">
+  <div class="max-w-5xl mx-auto p-6">
+    <h1 class="text-xl font-black tracking-tight">CL-86 — Estorno Mercado Pago → Pedido Mercado Livre</h1>
+    <p class="text-sm text-slate-500 mb-4">Mock of <code>/transactions</code>: the row action, the badge and the "Pedido Mercado Livre" modal. Pick a state:</p>
+
+    <div class="flex flex-wrap gap-2 mb-6" id="state-tabs">
+      <button data-state="list" class="tab-btn px-3 py-1.5 rounded-full text-xs font-bold">1. Lista</button>
+      <button data-state="suggest" class="tab-btn px-3 py-1.5 rounded-full text-xs font-bold">2. Modal — sugestões</button>
+      <button data-state="search" class="tab-btn px-3 py-1.5 rounded-full text-xs font-bold">3. Modal — sem sugestão, busca manual</button>
+      <button data-state="linked" class="tab-btn px-3 py-1.5 rounded-full text-xs font-bold">4. Modal — vinculado</button>
+      <button data-state="error" class="tab-btn px-3 py-1.5 rounded-full text-xs font-bold">5. Vínculo recusado</button>
+    </div>
+
+    <div id="flash" class="hidden mb-4"></div>
+
+    <!-- Transactions list -->
+    <div class="bg-white rounded-2xl shadow overflow-hidden">
+      <table class="w-full text-sm">
+        <thead class="bg-slate-50 text-[10px] uppercase text-slate-400">
+          <tr><th class="text-left px-4 py-2">Data</th><th class="text-left px-4">Descrição</th><th class="text-left px-4">Categoria</th><th class="text-right px-4">Valor</th><th class="text-left px-4">Conta</th><th class="px-4 text-right">Ações</th></tr>
+        </thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <p class="text-xs text-slate-400 mt-2">Row actions are always visible here; in the app they appear on hover, like the existing ones.</p>
+  </div>
+
+  <!-- Modal -->
+  <div id="modal" class="hidden fixed inset-0 bg-black/40 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-xl w-full max-w-xl p-6 relative">
+      <button id="modal-close" class="absolute right-4 top-4 text-slate-400 hover:text-slate-700"><i data-lucide="x"></i></button>
+      <h2 class="text-2xl font-black uppercase tracking-tighter text-amber-600 mb-2">Pedido Mercado Livre</h2>
+      <div id="modal-body"></div>
+    </div>
+  </div>
+
+<script>
+  const refund = { id: "r1", date: "06/02/2025", description: "Pix-Envio devolvido - MERCADO PAGO INSTITUICAO D", amount: 1588.90, account: "Conta Corrente", category: "Compras" };
+  const refund2 = { id: "r2", date: "13/02/2025", description: "Pix-Envio devolvido - MERCADO PAGO INSTITUICAO D", amount: 65.94, account: "Conta Corrente", category: "Compras" };
+  const orders = [
+    { id: "o1", date: "28/01/2025", description: "Cadeira de escritório ergonômica (#2000010234567890)", amount: -1588.90, category: "Casa" },
+    { id: "o2", date: "15/12/2024", description: "Monitor 27\" IPS (#2000009876543210)", amount: -1588.90, category: "Eletrônicos" },
+    { id: "o3", date: "09/02/2025", description: "Capa de celular (#2000011112223334)", amount: -65.94, category: null },
+    { id: "o4", date: "02/02/2025", description: "Fone bluetooth (#2000010998877665)", amount: -1899.00, category: "Eletrônicos" }
+  ];
+  const brl = v => (v < 0 ? "-" : "") + "R$ " + Math.abs(v).toLocaleString("pt-BR", { minimumFractionDigits: 2 });
+
+  let state = "list";
+  let keptCategory = false; // true after an unlink: the refund keeps the order's category
+
+  function rowsHtml() {
+    const linked = state === "linked";
+    const r1cat = (linked || keptCategory) ? "Casa" : "Compras";
+    const badge = linked ? `<button data-open="linked" class="ml-2 text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-amber-100 text-amber-700">Estorno de pedido</button>` : "";
+    const action = (open, hidden) => hidden ? "" :
+      `<button data-open="${open}" title="Pedido Mercado Livre" class="p-1 rounded hover:bg-amber-50 text-amber-600"><i data-lucide="shopping-bag" class="w-4 h-4"></i></button>`;
+    const common = `<button title="Vincular Reembolso" class="p-1 text-emerald-600"><i data-lucide="refresh-cw" class="w-4 h-4"></i></button><button title="Editar" class="p-1"><i data-lucide="pencil" class="w-4 h-4"></i></button>`;
+    return `
+      <tr class="border-t"><td class="px-4 py-3 text-xs">${refund.date}</td><td class="px-4 font-bold">${refund.description}${badge}</td>
+        <td class="px-4"><span class="text-xs px-2 py-0.5 rounded-full ${linked ? "bg-sky-100 text-sky-700" : "bg-slate-100"}">${r1cat}</span></td>
+        <td class="px-4 text-right font-black text-emerald-600">${brl(refund.amount)}</td><td class="px-4 text-xs text-slate-500">Bradesco<br>${refund.account}</td>
+        <td class="px-4 text-right whitespace-nowrap">${action("suggest", linked)}${common}</td></tr>
+      <tr class="border-t"><td class="px-4 py-3 text-xs">${refund2.date}</td><td class="px-4 font-bold">${refund2.description}</td>
+        <td class="px-4"><span class="text-xs px-2 py-0.5 rounded-full bg-slate-100">Compras</span></td>
+        <td class="px-4 text-right font-black text-emerald-600">${brl(refund2.amount)}</td><td class="px-4 text-xs text-slate-500">Bradesco<br>${refund2.account}</td>
+        <td class="px-4 text-right whitespace-nowrap">${action("suggest", false)}${common}</td></tr>
+      <tr class="border-t"><td class="px-4 py-3 text-xs">${orders[0].date}</td><td class="px-4">${orders[0].description}</td>
+        <td class="px-4"><span class="text-xs px-2 py-0.5 rounded-full bg-sky-100 text-sky-700">Casa</span></td>
+        <td class="px-4 text-right font-black text-rose-600">${brl(orders[0].amount)}</td><td class="px-4 text-xs text-slate-500">Mercado Livre<br>Mercado Livre</td>
+        <td class="px-4 text-right text-[10px] text-slate-400">order (ledger) — no refund action</td></tr>
+      <tr class="border-t"><td class="px-4 py-3 text-xs">01/02/2025</td><td class="px-4">Salário</td>
+        <td class="px-4"><span class="text-xs px-2 py-0.5 rounded-full bg-slate-100">Salário</span></td>
+        <td class="px-4 text-right font-black text-emerald-600">${brl(9000)}</td><td class="px-4 text-xs text-slate-500">Bradesco<br>Conta Corrente</td>
+        <td class="px-4 text-right whitespace-nowrap">${action("search", false)}${common}</td></tr>`;
+  }
+
+  function refundCard(r) {
+    return `<div class="bg-slate-100 rounded-xl p-3 mb-5 flex items-center justify-between">
+      <div><div class="text-[9px] font-bold uppercase text-slate-400">${r.date} — ${r.account}</div><div class="font-black text-sm">${r.description}</div>
+      <div class="text-[10px] text-slate-500">Categoria atual: ${r.category}</div></div>
+      <div class="font-black text-emerald-600 text-lg">${brl(r.amount)}</div></div>`;
+  }
+
+  function orderCard(o, buttons) {
+    return `<div class="flex items-center justify-between p-3 border-2 rounded-xl border-slate-200 mb-2">
+      <div><div class="text-[9px] font-bold uppercase text-slate-400">${o.date} — Mercado Livre</div>
+        <div class="font-black text-sm">${o.description}</div>
+        <div class="text-[9px] font-black uppercase ${o.category ? "text-sky-600" : "text-amber-600"}">${o.category || "Sem categoria"}</div></div>
+      <div class="text-right"><div class="font-black text-rose-600">${brl(o.amount)}</div><div class="flex gap-1 justify-end mt-1">${buttons}</div></div></div>`;
+  }
+
+  const linkBtn = `<button data-action="link" class="text-xs font-bold px-3 py-1 rounded-lg bg-emerald-600 text-white">Vincular</button>`;
+  const rejectBtn = `<button data-action="reject" class="text-xs font-bold px-3 py-1 rounded-lg border border-rose-300 text-rose-600">Rejeitar</button>`;
+
+  function searchBlock(results) {
+    return `<h3 class="text-[10px] font-black uppercase text-slate-400 mb-2 mt-5">Buscar pedido</h3>
+      <input class="w-full h-11 rounded-2xl bg-slate-100 px-4 mb-3 text-sm" placeholder="Buscar por descrição ou valor..." value="">
+      <div class="max-h-60 overflow-y-auto">${results.length ? results.map(o => orderCard(o, linkBtn)).join("") :
+      `<div class="text-center py-6 text-slate-400 italic text-sm">Nenhum pedido com valor restante suficiente.</div>`}</div>`;
+  }
+
+  function modalHtml(which) {
+    if (which === "suggest" || which === "error") {
+      return refundCard(refund) +
+        `<h3 class="text-[10px] font-black uppercase text-slate-400 mb-2">Sugestões — mesmo valor, até 180 dias antes</h3>` +
+        orderCard(orders[0], linkBtn + rejectBtn) + orderCard(orders[1], linkBtn + rejectBtn) +
+        `<p class="text-[10px] text-slate-400 mb-1">Ao vincular, o estorno passa para a categoria do pedido.</p>` +
+        searchBlock([orders[0], orders[1], orders[3]]);
+    }
+    if (which === "search") {
+      const salary = { ...refund, description: "Salário", amount: 9000, date: "01/02/2025", category: "Salário" };
+      return refundCard(salary) +
+        `<h3 class="text-[10px] font-black uppercase text-slate-400 mb-2">Sugestões</h3>
+         <div class="text-center py-4 text-slate-400 italic text-sm border-2 border-dashed rounded-xl">Nenhuma sugestão para este crédito.</div>` +
+        searchBlock([]);
+    }
+    if (which === "linked") {
+      return refundCard({ ...refund, category: "Casa" }) +
+        `<h3 class="text-[10px] font-black uppercase text-slate-400 mb-2">Estorno do pedido</h3>` +
+        orderCard(orders[0], `<button data-action="unlink" class="text-xs font-bold px-3 py-1 rounded-lg border border-rose-300 text-rose-600">Desvincular</button>`) +
+        `<p class="text-[10px] text-slate-400">A categoria do estorno acompanha a do pedido. Desvincular mantém a categoria atual.</p>`;
+    }
+    return "";
+  }
+
+  function flash(kind, text) {
+    const el = document.getElementById("flash");
+    if (!kind) { el.className = "hidden mb-4"; el.innerHTML = ""; return; }
+    el.className = "mb-4 rounded-xl px-4 py-3 text-sm font-bold " + (kind === "error" ? "bg-rose-100 text-rose-700" : "bg-emerald-100 text-emerald-700");
+    el.textContent = text;
+  }
+
+  function openModal(which) {
+    document.getElementById("modal-body").innerHTML = modalHtml(which);
+    document.getElementById("modal").classList.remove("hidden");
+    lucide.createIcons();
+  }
+  function closeModal() { document.getElementById("modal").classList.add("hidden"); }
+
+  function render() {
+    document.getElementById("rows").innerHTML = rowsHtml();
+    document.querySelectorAll(".tab-btn").forEach(b => {
+      b.className = "tab-btn px-3 py-1.5 rounded-full text-xs font-bold " + (b.dataset.state === state ? "bg-slate-800 text-white" : "bg-white text-slate-600");
+    });
+    flash(null);
+    closeModal();
+    if (state === "suggest" || state === "search" || state === "linked") openModal(state);
+    if (state === "error") { openModal("error"); flash("error", "O estorno excede o valor restante do pedido (R$ 1.588,90 já estornados)."); }
+    lucide.createIcons();
+  }
+
+  document.getElementById("state-tabs").addEventListener("click", e => {
+    const b = e.target.closest("[data-state]"); if (!b) return; state = b.dataset.state; keptCategory = false; render();
+  });
+  document.getElementById("rows").addEventListener("click", e => {
+    const b = e.target.closest("[data-open]"); if (b) openModal(b.dataset.open);
+  });
+  document.getElementById("modal-close").addEventListener("click", closeModal);
+  document.getElementById("modal-body").addEventListener("click", e => {
+    const b = e.target.closest("[data-action]"); if (!b) return;
+    if (b.dataset.action === "link") { state = "linked"; render(); flash("ok", "Estorno vinculado ao pedido."); }
+    if (b.dataset.action === "unlink") { state = "list"; keptCategory = true; render(); flash("ok", "Vínculo removido. O estorno manteve a categoria Casa."); }
+    if (b.dataset.action === "reject") { b.closest(".border-2").remove(); flash("ok", "Sugestão rejeitada; não será sugerida novamente."); }
+  });
+
+  render();
+</script>
+</body>
+</html>

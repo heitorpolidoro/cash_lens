@@ -225,6 +225,10 @@ lib/cash_lens/                     Business logic ("contexts") — framework-agn
                                       installment_detector.ex  — detects "parcelado" purchases
                                       bulk_ignore_pattern.ex   — regex rules to skip noise txns
                                       rejected_reimbursement_pair.ex — "don't suggest again" list
+  mercado_livre.ex / mercado_livre/ Mercado Livre order import (order_file.ex) and refund links:
+                                      refunds.ex — suggestions, manual search, link/unlink/reject of
+                                      a refund credit to the order it reverses (`refunded_order_id`)
+                                      rejected_refund_order_pair.ex — "don't suggest again" list
   categories.ex / categories/      Hierarchical spending categories (Category schema, parent/child)
   accounting.ex / accounting/      Monthly balance calculation (Balance schema)
   credit_cards.ex / credit_cards/  Credit-card statement ("fatura") tracking + payment matching
@@ -334,6 +338,9 @@ lib/cash_lens_web/                 Web layer (Phoenix)
                                       the transaction detail modal (`/transactions/:id`): lists,
                                       adds, edits and removes a transaction's informational line
                                       items and shows `Items.summarize/2` totals
+                                      transaction_live/refund_order_link_component.ex — the
+                                      "Pedido Mercado Livre" modal: a credit's suggested orders
+                                      (Vincular/Rejeitar), order search, and Desvincular
                                       balance_live/balance_data.ex — the balances screen's URL
                                       filters (`filters_from_params/2`, `to_query/2`) and its rows
                                       and totals (`load/2`), shared with the assistant's summary
@@ -465,6 +472,16 @@ audit exceptions. Migrations are reviewed against [`docs/migration-checklist.md`
   `reimbursement_status`/`reimbursement_link_key` on `Transaction` track the link between the
   original expense and the incoming reimbursement payment; `RejectedReimbursementPair` remembers
   pairs the user explicitly said are *not* a match, so they aren't suggested again.
+- **Refund link (estorno de pedido)** — a credit on a non-ledger account (not a transfer or
+  reimbursement) can point at the Mercado Livre order it reverses through
+  `refunded_order_id` (an order = a debit on an `is_order_ledger` account). Managed by
+  `CashLens.MercadoLivre.Refunds`: credits starting with `Pix-Envio devolvido - MERCADO PAGO`
+  get suggestions (same absolute amount, order dated on or up to 180 days before, no refund
+  linked yet, not rejected); any credit can be linked by hand. One refund → one order; the refunds
+  of an order never exceed its absolute amount (checked with the order row locked). Linking
+  gives the refund the order's category and `Transactions` carries later category changes of
+  the order to its refunds; unlinking keeps the refund's category.
+  `RejectedRefundOrderPair` remembers rejected suggestions.
 - **Bulk ignore pattern** — a user-defined regex (`CashLens.Transactions.BulkIgnorePattern`)
   matched against transaction descriptions to bulk-exclude recurring noise (e.g. informational
   bank notices) from import.
