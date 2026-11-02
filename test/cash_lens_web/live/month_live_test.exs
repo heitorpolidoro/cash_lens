@@ -741,6 +741,200 @@ defmodule CashLensWeb.MonthLiveTest do
     end
   end
 
+  describe "comparison drill-down" do
+    @compare_path "/months/2026/3?compare_year=2026&compare_month=2"
+
+    setup %{acc: acc, expense_cat: expense_cat, income_cat: income_cat} do
+      transaction_fixture(%{
+        account_id: acc.id,
+        category_id: expense_cat.id,
+        amount: "-80.00",
+        date: ~D[2026-02-10],
+        description: "Mercado fevereiro"
+      })
+
+      transaction_fixture(%{
+        account_id: acc.id,
+        category_id: income_cat.id,
+        amount: "100.00",
+        date: ~D[2026-02-12],
+        description: "Renda fevereiro"
+      })
+
+      :ok
+    end
+
+    test "clicking a row in either panel opens and closes it in both panels", %{
+      conn: conn,
+      expense_cat: cat
+    } do
+      {:ok, live, _html} = live(conn, @compare_path)
+
+      refute has_element?(live, "[id*='-detail-']")
+
+      live |> element("#analysis-expense-row-#{cat.id}") |> render_click()
+
+      base_detail = live |> element("#base-expense-detail-#{cat.id}") |> render()
+      analysis_detail = live |> element("#analysis-expense-detail-#{cat.id}") |> render()
+
+      assert base_detail =~ "Mercado fevereiro"
+      assert base_detail =~ "R$ -80,00"
+      refute base_detail =~ "Compra mercado"
+      assert analysis_detail =~ "Compra mercado"
+      assert analysis_detail =~ "R$ -120,00"
+      refute analysis_detail =~ "Mercado fevereiro"
+      assert live |> element("#analysis-expense-row-#{cat.id}") |> render() =~ "⌄"
+
+      live |> element("#analysis-expense-row-#{cat.id}") |> render_click()
+      refute has_element?(live, "[id*='-detail-']")
+
+      live |> element("#base-expense-row-#{cat.id}") |> render_click()
+      assert has_element?(live, "#base-expense-detail-#{cat.id}")
+      assert has_element?(live, "#analysis-expense-detail-#{cat.id}")
+
+      live |> element("#base-expense-row-#{cat.id}") |> render_click()
+      refute has_element?(live, "[id*='-detail-']")
+    end
+
+    test "row amounts, section totals and deltas do not change while expanding", %{
+      conn: conn,
+      expense_cat: cat,
+      income_cat: income_cat
+    } do
+      {:ok, live, _html} = live(conn, @compare_path)
+
+      before = figures(live, [cat.id], [income_cat.id])
+
+      live |> element("#analysis-expense-row-#{cat.id}") |> render_click()
+      live |> element("#base-income-row-#{income_cat.id}") |> render_click()
+      assert figures(live, [cat.id], [income_cat.id]) == before
+
+      live |> element("#analysis-expense-row-#{cat.id}") |> render_click()
+      live |> element("#base-income-row-#{income_cat.id}") |> render_click()
+      assert figures(live, [cat.id], [income_cat.id]) == before
+    end
+
+    test "each side's listed amounts add up to that side's row amount", %{
+      conn: conn,
+      expense_cat: cat
+    } do
+      # base: 80 cash + 100 card purchase; analysis: 120 cash + 300 card purchase.
+      card_bill(cat, "-500.00", "-100.00", ~D[2026-02-20])
+      card_bill(cat, "-500.00", "-300.00", ~D[2026-03-20], "Fatura marco")
+
+      {:ok, live, _html} = live(conn, @compare_path)
+
+      assert live |> element("#base-expense-row-#{cat.id}") |> render() =~ "R$ 180,00"
+      assert live |> element("#analysis-expense-row-#{cat.id}") |> render() =~ "R$ 420,00"
+
+      live |> element("#base-expense-row-#{cat.id}") |> render_click()
+
+      assert compare_sum(live, :base, "debit:#{cat.id}") == Decimal.new("-180.00")
+      assert compare_sum(live, :analysis, "debit:#{cat.id}") == Decimal.new("-420.00")
+
+      assert live |> element("#analysis-expense-detail-#{cat.id}") |> render() =~
+               "Mercado no cartao"
+    end
+
+    test "an income row expands the same way", %{conn: conn, income_cat: cat} do
+      {:ok, live, _html} = live(conn, @compare_path)
+
+      live |> element("#base-income-row-#{cat.id}") |> render_click()
+
+      assert live |> element("#base-income-detail-#{cat.id}") |> render() =~ "Renda fevereiro"
+      assert live |> element("#analysis-income-detail-#{cat.id}") |> render() =~ "Salário"
+      assert compare_sum(live, :base, "credit:#{cat.id}") == Decimal.new("100.00")
+      assert compare_sum(live, :analysis, "credit:#{cat.id}") == Decimal.new("500.00")
+    end
+
+    test "a zero side has no expand control and says it has no entries when opened", %{
+      conn: conn,
+      acc: acc
+    } do
+      only_analysis = category_fixture(%{name: "SoMarco", slug: "so-marco", type: "variable"})
+
+      transaction_fixture(%{
+        account_id: acc.id,
+        category_id: only_analysis.id,
+        amount: "-45.00",
+        date: ~D[2026-03-08],
+        description: "Só em março"
+      })
+
+      {:ok, live, _html} = live(conn, @compare_path)
+
+      refute has_element?(live, "#base-expense-row-#{only_analysis.id}[phx-click]")
+      refute live |> element("#base-expense-row-#{only_analysis.id}") |> render() =~ "›"
+      assert has_element?(live, "#analysis-expense-row-#{only_analysis.id}[phx-click]")
+      assert live |> element("#analysis-expense-row-#{only_analysis.id}") |> render() =~ "›"
+
+      live |> element("#analysis-expense-row-#{only_analysis.id}") |> render_click()
+
+      base_detail = live |> element("#base-expense-detail-#{only_analysis.id}") |> render()
+      assert base_detail =~ "Sem lançamentos neste mês."
+      refute base_detail =~ "Só em março"
+
+      assert live |> element("#analysis-expense-detail-#{only_analysis.id}") |> render() =~
+               "Só em março"
+    end
+
+    test "changing the compared months collapses every row", %{conn: conn, expense_cat: cat} do
+      {:ok, live, _html} = live(conn, @compare_path)
+
+      live |> element("#analysis-expense-row-#{cat.id}") |> render_click()
+      assert has_element?(live, "#base-expense-detail-#{cat.id}")
+
+      live |> element("#base-prev-month") |> render_click()
+      assert_patch(live, ~p"/months/2026/3?compare_year=2026&compare_month=1")
+      refute has_element?(live, "[id*='-detail-']")
+
+      live |> form("#base-month-form", %{"month" => "2"}) |> render_change()
+      assert_patch(live, ~p"/months/2026/3?compare_year=2026&compare_month=2")
+      refute has_element?(live, "[id*='-detail-']")
+
+      live |> element("#analysis-expense-row-#{cat.id}") |> render_click()
+      assert has_element?(live, "#analysis-expense-detail-#{cat.id}")
+
+      live |> element("#toggle-compare") |> render_click()
+      assert_patch(live, ~p"/months/2026/3")
+      live |> element("#toggle-compare") |> render_click()
+      assert_patch(live, ~p"/months/2026/3?compare_year=2026&compare_month=2")
+      refute has_element?(live, "[id*='-detail-']")
+
+      %{socket: socket} = :sys.get_state(live.pid)
+      assert MapSet.size(socket.assigns.comparison.expanded) == 0
+    end
+  end
+
+  # The rendered money of the given rows and of the section totals, with the
+  # chevron left out, in both panels.
+  defp figures(live, expense_ids, income_ids) do
+    rows =
+      for side <- ["base", "analysis"],
+          {section, ids} <- [{"expense", expense_ids}, {"income", income_ids}],
+          id <- ids,
+          do: "##{side}-#{section}-row-#{id}"
+
+    totals =
+      for side <- ["base", "analysis"], section <- ["expense", "income"] do
+        "##{side}-#{section}-total"
+      end
+
+    Map.new(rows ++ totals, fn selector ->
+      html = live |> element(selector) |> render()
+      {selector, Regex.scan(~r/[+-]?R\$ [\d.,]+|[\d.]+%/, html)}
+    end)
+  end
+
+  defp compare_sum(live, side, row_key) do
+    %{socket: socket} = :sys.get_state(live.pid)
+
+    socket.assigns.comparison.transactions
+    |> Map.fetch!(side)
+    |> Map.fetch!(row_key)
+    |> Enum.reduce(Decimal.new(0), &Decimal.add(&2, &1.amount))
+  end
+
   # A bill payment on a cash account with one card purchase of `cat` linked to it.
   defp card_bill(cat, payment_amount, child_amount, date, description \\ "Fatura") do
     cc =

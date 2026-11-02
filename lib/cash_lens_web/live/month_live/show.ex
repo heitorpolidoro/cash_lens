@@ -65,42 +65,73 @@ defmodule CashLensWeb.MonthLive.Show do
 
   @impl true
   def handle_event("toggle_category", %{"category_id" => row_key}, socket) do
-    single = socket.assigns.single
+    user = socket.assigns.current_user
 
+    case socket.assigns do
+      %{comparison: %{} = comparison} ->
+        {:noreply, assign(socket, :comparison, toggle_comparison_row(user, comparison, row_key))}
+
+      %{single: single} ->
+        {:noreply, assign(socket, :single, toggle_single_row(user, single, row_key))}
+    end
+  end
+
+  defp toggle_single_row(user, single, row_key) do
     if MapSet.member?(single.expanded, row_key) do
-      {:noreply,
-       assign(socket, :single, %{single | expanded: MapSet.delete(single.expanded, row_key)})}
+      %{single | expanded: MapSet.delete(single.expanded, row_key)}
     else
       transactions =
         Map.get_lazy(single.transactions, row_key, fn ->
-          load_row_transactions(socket.assigns.current_user, single, row_key)
+          load_row_transactions(user, period_of(single), row_key)
         end)
 
-      {:noreply,
-       assign(socket, :single, %{
-         single
-         | expanded: MapSet.put(single.expanded, row_key),
-           transactions: Map.put(single.transactions, row_key, transactions)
-       })}
+      %{
+        single
+        | expanded: MapSet.put(single.expanded, row_key),
+          transactions: Map.put(single.transactions, row_key, transactions)
+      }
+    end
+  end
+
+  # One expansion state for both panels: opening a row lists each compared
+  # month's own transactions behind it, cached per side for this pair only
+  # (`handle_params` rebuilds the comparison, collapsed, on every change).
+  defp toggle_comparison_row(user, comparison, row_key) do
+    if MapSet.member?(comparison.expanded, row_key) do
+      %{comparison | expanded: MapSet.delete(comparison.expanded, row_key)}
+    else
+      transactions =
+        Map.new(comparison.transactions, fn {side, cache} ->
+          period = period_of(Map.fetch!(comparison, side))
+
+          {side,
+           Map.put_new_lazy(cache, row_key, fn -> load_row_transactions(user, period, row_key) end)}
+        end)
+
+      %{
+        comparison
+        | expanded: MapSet.put(comparison.expanded, row_key),
+          transactions: transactions
+      }
     end
   end
 
   # row_key is namespaced as "<type>:<category_id>" so the income and expense
   # sections never collide (e.g. both have an "Uncategorized" row) and each
   # expansion only loads transactions of the matching sign.
-  defp load_row_transactions(user, single, row_key) do
+  defp load_row_transactions(user, {year, month} = period, row_key) do
     [type, category_id] = String.split(row_key, ":", parts: 2)
 
     if type in ["debit", "expense"] and category_id == Transactions.order_remainder_key() do
       # The one row whose listing does not add up to its header: it lists the
       # partly explained lines at their full amount.
-      Transactions.list_month_order_remainder_lines(user, single.year, single.month)
+      Transactions.list_month_order_remainder_lines(user, year, month)
     else
-      load_category_transactions(user, single, type, category_id)
+      load_category_transactions(user, period, type, category_id)
     end
   end
 
-  defp load_category_transactions(user, single, type, category_id) do
+  defp load_category_transactions(user, {year, month}, type, category_id) do
     cash =
       Transactions.list_all_transactions(user, %{
         "category_id" => category_id,
@@ -114,8 +145,8 @@ defmodule CashLensWeb.MonthLive.Show do
         # Cash lines with linked Mercado Livre orders are replaced by their
         # orders (listed below), as in the rows. Only expense rows open them.
         "exclude_opened_lines" => type in ["debit", "expense"],
-        "month" => to_string(single.month),
-        "year" => to_string(single.year),
+        "month" => to_string(month),
+        "year" => to_string(year),
         "sort_order" => "asc"
       })
 
@@ -123,8 +154,8 @@ defmodule CashLensWeb.MonthLive.Show do
     # (opened purchases replaced by their orders) and the orders of the opened
     # cash lines.
     if type in ["debit", "expense"] do
-      card = Transactions.list_month_card_children(user, single.year, single.month, category_id)
-      orders = Transactions.list_month_line_orders(user, single.year, single.month, category_id)
+      card = Transactions.list_month_card_children(user, year, month, category_id)
+      orders = Transactions.list_month_line_orders(user, year, month, category_id)
       Enum.sort_by(cash ++ card ++ orders, & &1.date, Date)
     else
       cash

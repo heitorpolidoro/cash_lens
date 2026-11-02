@@ -226,6 +226,8 @@ defmodule CashLensWeb.MonthLive.MonthPanel do
         amount_class="text-teal-600"
         bar_class="bg-teal-500"
         polarity={:up_good}
+        expanded={@comparison.expanded}
+        transactions={side_transactions(@comparison, @side)}
       />
 
       <.compare_table
@@ -240,6 +242,8 @@ defmodule CashLensWeb.MonthLive.MonthPanel do
         amount_class="text-rose-500"
         bar_class="bg-blue-500"
         polarity={:down_good}
+        expanded={@comparison.expanded}
+        transactions={side_transactions(@comparison, @side)}
       />
     </div>
     """
@@ -256,8 +260,19 @@ defmodule CashLensWeb.MonthLive.MonthPanel do
   attr :amount_class, :string, required: true
   attr :bar_class, :string, required: true
   attr :polarity, :atom, required: true
+  attr :expanded, :any, required: true
+  attr :transactions, :map, required: true
 
+  # A row opens in both panels at once, under the same key the single view uses.
+  # Only a side with an amount gets the chevron and the click; a zero side shows
+  # a single muted line when opened from the other panel, keeping the pair aligned.
   defp compare_table(assigns) do
+    assigns =
+      assign(assigns,
+        row_type: if(assigns.section == "income", do: "credit", else: "debit"),
+        colspan: if(assigns.side == "analysis", do: 4, else: 3)
+      )
+
     ~H"""
     <div class="space-y-2">
       <div class="flex items-center justify-between pb-1 border-b border-slate-100 gap-3">
@@ -267,7 +282,7 @@ defmodule CashLensWeb.MonthLive.MonthPanel do
           </h3>
           <span class="text-[10px] text-slate-400 font-medium">{length(@rows)} categorias</span>
         </div>
-        <div class="text-right">
+        <div id={"#{@side}-#{@section}-total"} class="text-right">
           <span class="text-[9px] font-bold text-slate-400 uppercase tracking-wider block">
             {@total_label}
           </span>
@@ -297,27 +312,56 @@ defmodule CashLensWeb.MonthLive.MonthPanel do
           </tr>
         </thead>
         <tbody class="divide-y divide-slate-100">
-          <tr
-            :for={row <- @rows}
-            id={"#{@side}-#{@section}-row-#{row.category_id || "nil"}"}
-            class={zero?(side_total(row, @side)) && "opacity-40"}
-          >
-            <td class="py-2.5">
-              <span class="font-semibold text-slate-800">{row.name}</span>
-              <.category_tag section={@section} type={row.type} />
-            </td>
-            <td class={["py-2.5 text-right font-mono font-medium", @amount_class]}>
-              {format_currency(side_total(row, @side))}
-            </td>
-            <td class="py-2.5 text-right">
-              <.percentage_bar pct={side_pct(row, @side)} bar_class={@bar_class} width_class="w-12" />
-            </td>
-            <td :if={@side == "analysis"} class="py-2.5 text-right">
-              <span class={["font-mono font-bold text-[11px]", delta_class(row.delta, @polarity)]}>
-                {format_delta(row.delta)}
-              </span>
-            </td>
-          </tr>
+          <%= for row <- @rows do %>
+            <% id = row.category_id || "nil" %>
+            <% row_key = "#{@row_type}:#{id}" %>
+            <% open? = MapSet.member?(@expanded, row_key) %>
+            <% zero? = zero?(side_total(row, @side)) %>
+            <tr
+              id={"#{@side}-#{@section}-row-#{id}"}
+              class={
+                if zero?,
+                  do: "opacity-40",
+                  else: "hover:bg-slate-50/60 transition cursor-pointer select-none"
+              }
+              phx-click={!zero? && "toggle_category"}
+              phx-value-category_id={!zero? && row_key}
+            >
+              <td class="py-2.5">
+                <div class="flex items-center gap-2">
+                  <span class="w-3 text-slate-400 text-[10px] font-mono">
+                    {cond do
+                      zero? -> ""
+                      open? -> "⌄"
+                      true -> "›"
+                    end}
+                  </span>
+                  <div>
+                    <span class="font-semibold text-slate-800">{row.name}</span>
+                    <.category_tag section={@section} type={row.type} />
+                  </div>
+                </div>
+              </td>
+              <td class={["py-2.5 text-right font-mono font-medium", @amount_class]}>
+                {format_currency(side_total(row, @side))}
+              </td>
+              <td class="py-2.5 text-right">
+                <.percentage_bar pct={side_pct(row, @side)} bar_class={@bar_class} width_class="w-12" />
+              </td>
+              <td :if={@side == "analysis"} class="py-2.5 text-right">
+                <span class={["font-mono font-bold text-[11px]", delta_class(row.delta, @polarity)]}>
+                  {format_delta(row.delta)}
+                </span>
+              </td>
+            </tr>
+            <.transactions_row
+              :if={open?}
+              id={"#{@side}-#{@section}-detail-#{id}"}
+              colspan={@colspan}
+              transactions={if zero?, do: [], else: Map.get(@transactions, row_key, [])}
+              empty_msg={if zero?, do: "Sem lançamentos neste mês.", else: nil}
+            />
+          <% end %>
         </tbody>
       </table>
     </div>
@@ -390,13 +434,16 @@ defmodule CashLensWeb.MonthLive.MonthPanel do
   end
 
   attr :transactions, :list, required: true
+  attr :id, :string, default: nil
+  attr :colspan, :integer, default: 3
+  attr :empty_msg, :string, default: nil
 
   defp transactions_row(assigns) do
     ~H"""
-    <tr>
-      <td colspan="3" class="p-0 bg-slate-50/60">
+    <tr id={@id}>
+      <td colspan={@colspan} class="p-0 bg-slate-50/60">
         <p :if={@transactions == []} class="px-10 py-3 text-xs text-slate-400 italic">
-          Nenhuma transação encontrada.
+          {@empty_msg || "Nenhuma transação encontrada."}
         </p>
         <table :if={@transactions != []} class="w-full text-xs">
           <tbody class="divide-y divide-slate-100">
@@ -563,6 +610,9 @@ defmodule CashLensWeb.MonthLive.MonthPanel do
 
   defp side_total(row, "base"), do: row.base_total
   defp side_total(row, _analysis), do: row.analysis_total
+
+  defp side_transactions(comparison, "base"), do: comparison.transactions.base
+  defp side_transactions(comparison, _analysis), do: comparison.transactions.analysis
 
   defp side_pct(row, "base"), do: row.base_pct
   defp side_pct(row, _analysis), do: row.analysis_pct

@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<title>CL-95 — Comparison drill-down mock</title>
+<script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-50 text-slate-900">
+<div class="max-w-7xl mx-auto px-6 py-8 space-y-6">
+  <div class="pb-2 border-b border-slate-200 flex justify-between items-center">
+    <div>
+      <h1 class="text-2xl font-bold tracking-tight">Fechamento do Mês</h1>
+      <p class="text-xs text-slate-500 mt-0.5">Mock CL-95 — click any category row in either panel. Both panels open together.</p>
+    </div>
+    <button id="change-month" class="border font-bold px-3.5 py-2 rounded-xl text-xs bg-white border-slate-200">
+      Simulate "Mês anterior" (resets expansion)
+    </button>
+  </div>
+
+  <div class="bg-blue-50/60 border border-blue-100 rounded-xl px-4 py-2.5 text-xs text-blue-900 flex justify-between">
+    <span><b>Modo de Comparação Ativo:</b> Compare mês a mês ou o mesmo mês em anos diferentes.</span>
+    <span class="text-[11px] text-blue-700 bg-white px-2 py-0.5 rounded border border-blue-200">Diferença = Mês em Análise (Direita) − Mês Base (Esquerda)</span>
+  </div>
+
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+    <div id="panel-base" class="bg-white border border-slate-200 rounded-2xl shadow-sm p-5 space-y-6"></div>
+    <div id="panel-analysis" class="bg-white border-2 border-blue-500/30 rounded-2xl shadow-sm p-5 space-y-6"></div>
+  </div>
+</div>
+
+<script>
+const months = { base: "Fevereiro / 2026", analysis: "Março / 2026" };
+const sections = [
+  { key: "income", type: "credit", title: "Receitas por Categoria", totalLabel: "Total Receitas",
+    amount: "text-teal-600", bar: "bg-teal-500", polarity: "up",
+    rows: [
+      { id: "sal", name: "Salário", tag: "receita", base: 8000, analysis: 8000,
+        tx: { base: [["05 Fev", "Salário empresa", "Salário", 8000]],
+              analysis: [["05 Mar", "Salário empresa", "Salário", 8000]] } },
+      { id: "free", name: "Freelance", tag: "receita", base: 0, analysis: 1200,
+        tx: { base: [], analysis: [["18 Mar", "Projeto site", "Freelance", 1200]] } }
+    ] },
+  { key: "expense", type: "debit", title: "Gastos por Categoria", totalLabel: "Total Gastos",
+    amount: "text-rose-500", bar: "bg-blue-500", polarity: "down",
+    rows: [
+      { id: "merc", name: "Mercado", tag: "variable", base: 100, analysis: 420,
+        tx: { base: [["20 Fev", "Mercado no cartao", "Supermercado", -100]],
+              analysis: [["10 Mar", "Compra mercado", "Supermercado", -120],
+                         ["20 Mar", "Mercado no cartao", "Supermercado", -180],
+                         ["20 Mar", "Padaria no cartao", "Padaria", -120]] } },
+      { id: "casa", name: "Casa", tag: "fixed", base: 1500, analysis: 1500,
+        tx: { base: [["01 Fev", "Aluguel", "Aluguel", -1500]],
+              analysis: [["01 Mar", "Aluguel", "Aluguel", -1500]] } },
+      { id: "cc", name: "Cartão de Crédito (não detalhado)", tag: "variable", base: 400, analysis: 200,
+        tx: { base: [["20 Fev", "Fatura fevereiro", "Cartão de Crédito", -500]],
+              analysis: [["20 Mar", "Fatura marco", "Cartão de Crédito", -500]] } },
+      { id: "lazer", name: "Lazer", tag: "variable", base: 250, analysis: 0,
+        tx: { base: [["14 Fev", "Cinema", "Lazer", -250]], analysis: [] } }
+    ] }
+];
+
+let expanded = new Set();
+
+const brl = v => "R$ " + Math.abs(v).toLocaleString("pt-BR", { minimumFractionDigits: 2 });
+const signed = v => (v > 0 ? "+" : v < 0 ? "−" : "") + brl(v);
+function deltaClass(d, polarity) {
+  if (d === 0) return "text-slate-400";
+  return (d < 0) === (polarity === "down") ? "text-emerald-600" : "text-rose-500";
+}
+
+function renderPanel(side) {
+  const isA = side === "analysis";
+  const cols = isA ? 4 : 3;
+  let html = `<div class="pb-4 border-b border-slate-100">
+    <span class="text-[10px] font-extrabold uppercase tracking-wider ${isA ? "text-blue-600" : "text-slate-400"}">${isA ? "Mês em Análise (Foco)" : "Mês Base (Referência)"}</span>
+    <div class="font-extrabold text-sm mt-1">‹ ${months[side]} ›</div></div>`;
+
+  for (const s of sections) {
+    const total = s.rows.reduce((a, r) => a + r[side], 0);
+    const otherTotal = s.rows.reduce((a, r) => a + r[isA ? "base" : "analysis"], 0);
+    html += `<div class="space-y-2">
+      <div class="flex justify-between items-center pb-1 border-b border-slate-100">
+        <div><h3 class="font-extrabold uppercase text-[11px] text-slate-700">${s.title}</h3>
+        <span class="text-[10px] text-slate-400">${s.rows.length} categorias</span></div>
+        <div class="text-right"><span class="text-[9px] font-bold text-slate-400 uppercase block">${s.totalLabel}</span>
+        <span class="font-mono font-bold text-xs ${s.amount}">${brl(total)}</span>
+        ${isA ? `<span class="font-mono font-bold text-xs ml-2 ${deltaClass(total - otherTotal, s.polarity)}">${signed(total - otherTotal)}</span>` : ""}</div>
+      </div>
+      <table class="w-full text-xs text-left">
+        <thead class="bg-slate-50/50 border-b border-slate-100 text-slate-500 font-bold text-[10px]"><tr>
+          <th class="py-2">Categoria</th><th class="py-2 text-right">Valor</th><th class="py-2 text-right w-20">% total</th>
+          ${isA ? `<th class="py-2 text-right w-24">Diferença</th>` : ""}</tr></thead>
+        <tbody class="divide-y divide-slate-100">`;
+    for (const r of s.rows) {
+      const key = `${s.type}:${r.id}`;
+      const val = r[side];
+      const zero = val === 0;
+      const open = expanded.has(key);
+      const pct = total ? (val / total * 100).toFixed(1) : "0.0";
+      const delta = r.analysis - r.base;
+      html += `<tr id="${side}-${s.key}-row-${r.id}" class="${zero ? "opacity-40" : "hover:bg-slate-50/60 cursor-pointer select-none"}" ${zero ? "" : `data-key="${key}"`}>
+        <td class="py-2.5"><div class="flex items-center gap-2">
+          <span class="w-3 text-slate-400 text-[10px] font-mono">${zero ? "" : (open ? "⌄" : "›")}</span>
+          <div><span class="font-semibold text-slate-800">${r.name}</span>
+          <span class="text-[9px] font-bold uppercase tracking-wider block mt-0.5 ${r.tag === "receita" ? "text-teal-600" : r.tag === "fixed" ? "text-blue-600" : "text-amber-600"}">${r.tag}</span></div></div></td>
+        <td class="py-2.5 text-right font-mono ${s.amount}">${brl(val)}</td>
+        <td class="py-2.5 text-right"><div class="flex items-center justify-end gap-2"><div class="w-12 bg-slate-100 rounded-full h-1.5"><div class="${s.bar} h-1.5 rounded-full" style="width:${pct}%"></div></div><span class="w-12 text-slate-500">${pct}%</span></div></td>
+        ${isA ? `<td class="py-2.5 text-right"><span class="font-mono font-bold text-[11px] ${deltaClass(delta, s.polarity)}">${signed(delta)}</span></td>` : ""}
+      </tr>`;
+      if (open) {
+        const txs = r.tx[side];
+        html += `<tr id="${side}-${s.key}-detail-${r.id}"><td colspan="${cols}" class="p-0 bg-slate-50/60">`;
+        if (!txs.length) {
+          html += `<p class="px-6 py-2.5 text-xs text-slate-400 italic">Sem lançamentos neste mês.</p>`;
+        } else {
+          html += `<table class="w-full text-xs"><tbody class="divide-y divide-slate-100">` +
+            txs.map(([d, desc, cat, amt]) => `<tr><td class="pl-6 py-2 w-16 font-mono text-slate-400 whitespace-nowrap">${d}</td>
+              <td class="py-2"><div class="font-medium text-slate-700">${desc}</div><div class="text-[9px] text-slate-400 uppercase tracking-wider">${cat}</div></td>
+              <td class="py-2 pr-3 text-right font-mono whitespace-nowrap ${amt < 0 ? "text-rose-500" : "text-teal-600"}">${amt < 0 ? "-" : ""}${brl(amt)}</td></tr>`).join("") +
+            `</tbody></table>`;
+        }
+        html += `</td></tr>`;
+      }
+    }
+    html += `</tbody></table></div>`;
+  }
+  document.getElementById(`panel-${side}`).innerHTML = html;
+}
+
+function render() { renderPanel("base"); renderPanel("analysis"); }
+
+document.addEventListener("click", e => {
+  const row = e.target.closest("tr[data-key]");
+  if (row) {
+    const k = row.dataset.key;
+    expanded.has(k) ? expanded.delete(k) : expanded.add(k);
+    render();
+  }
+});
+document.getElementById("change-month").addEventListener("click", () => { expanded = new Set(); render(); });
+render();
+</script>
+</body>
+</html>

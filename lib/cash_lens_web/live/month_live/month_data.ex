@@ -79,6 +79,10 @@ defmodule CashLensWeb.MonthLive.MonthData do
   @doc """
   Two months side by side: both months' totals, the deltas and the union rows.
   `base` must come before `analysis`.
+
+  `expanded` holds the row keys opened in both panels at once, and
+  `transactions` caches each side's listing per row key; both start empty, so a
+  new pair always renders collapsed.
   """
   def build_comparison(user, base, analysis) do
     base_totals = month_totals(user, base)
@@ -104,7 +108,9 @@ defmodule CashLensWeb.MonthLive.MonthData do
       income_delta: Decimal.sub(analysis_totals.income_total, base_totals.income_total),
       expense_delta: Decimal.sub(analysis_totals.expense_total, base_totals.expense_total),
       net_delta: Decimal.sub(analysis_totals.net, base_totals.net),
-      blocked: blocked_moves(base, analysis)
+      blocked: blocked_moves(base, analysis),
+      expanded: MapSet.new(),
+      transactions: %{base: %{}, analysis: %{}}
     }
   end
 
