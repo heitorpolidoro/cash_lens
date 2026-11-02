@@ -256,5 +256,137 @@ defmodule CashLens.MercadoLivreTest do
         assert Repo.aggregate(Ownership.scope(Transaction, user_b), :count) == b_txs_before
       end)
     end
+
+    test "clean: true removes unlinked orders and preserves linked orders", %{user: user} do
+      # 1. Import initial orders to create account and 2 orders
+      initial_fixture =
+        write_fixture!([
+          %{
+            "orderId" => "ORD-UNLINKED-1",
+            "title" => "Old Unlinked Order",
+            "priceStr" => "50,00",
+            "dateStr" => "10 de janeiro de 2025"
+          },
+          %{
+            "orderId" => "ORD-LINKED-1",
+            "title" => "Linked Order",
+            "priceStr" => "120,00",
+            "dateStr" => "10 de janeiro de 2025"
+          }
+        ])
+
+      assert {:ok, %{imported: 2}} =
+               MercadoLivre.import_orders(user, initial_fixture, reference_date: ~D[2025-02-01])
+
+      [ledger_account] = Repo.all(Ownership.scope(Account, user))
+
+      # Create a card transaction to link ORD-LINKED-1
+      card_account =
+        CashLens.AccountsFixtures.account_fixture(%{
+          user: user,
+          name: "Cartão",
+          bank: "Banco",
+          is_credit_card: true,
+          is_order_ledger: false
+        })
+
+      card_line =
+        CashLens.TransactionsFixtures.transaction_fixture(%{
+          user: user,
+          account_id: card_account.id,
+          amount: Decimal.new("-120.00"),
+          date: ~D[2025-01-10],
+          description: "MERCADOLIVRE COMPRA"
+        })
+
+      linked_order =
+        Repo.one!(
+          from t in Ownership.scope(Transaction, user),
+            where: t.account_id == ^ledger_account.id and t.external_id == "ORD-LINKED-1"
+        )
+
+      unlinked_order =
+        Repo.one!(
+          from t in Ownership.scope(Transaction, user),
+            where: t.account_id == ^ledger_account.id and t.external_id == "ORD-UNLINKED-1"
+        )
+
+      assert {:ok, _} = MercadoLivre.link_orders(user, card_line.id, [linked_order.id])
+
+      # 2. Re-import with clean: true and a new fixture
+      new_fixture =
+        write_fixture!([
+          %{
+            "orderId" => "ORD-NEW-1",
+            "title" => "New Order",
+            "priceStr" => "80,00",
+            "dateStr" => "15 de janeiro de 2025"
+          }
+        ])
+
+      assert {:ok, %{cleaned: 1, imported: 1, existing: 0, skipped: 0}} =
+               MercadoLivre.import_orders(user, new_fixture,
+                 clean: true,
+                 reference_date: ~D[2025-02-01]
+               )
+
+      # ORD-UNLINKED-1 was removed
+      assert is_nil(Repo.get(Transaction, unlinked_order.id))
+
+      # ORD-LINKED-1 was preserved with parent_transaction_id intact
+      reloaded_linked = Repo.get!(Transaction, linked_order.id)
+      assert reloaded_linked.parent_transaction_id == card_line.id
+
+      # ORD-NEW-1 was imported
+      assert Repo.exists?(
+               from t in Ownership.scope(Transaction, user),
+                 where: t.external_id == "ORD-NEW-1"
+             )
+    end
+
+    test "imports individual items from pack fixture", %{user: user} do
+      # Pack fixture containing distinct items (including 1.588,90 and 65,94)
+      pack_fixture =
+        write_fixture!([
+          %{
+            "orderId" => "2000007149045711-1",
+            "title" => "Nobreak Ragtech Laser 1400VA",
+            "priceStr" => "1.588,90",
+            "dateStr" => "6 de fevereiro de 2025",
+            "url" => "https://myaccount.mercadolivre.com.br/my_purchases/2000007149045711/status"
+          },
+          %{
+            "orderId" => "2000007149045711-2",
+            "title" => "Cabo Adaptador Força",
+            "priceStr" => "65,94",
+            "dateStr" => "6 de fevereiro de 2025",
+            "url" => "https://myaccount.mercadolivre.com.br/my_purchases/2000007149045711/status"
+          }
+        ])
+
+      assert {:ok, %{cleaned: 0, imported: 2, existing: 0, skipped: 0}} =
+               MercadoLivre.import_orders(user, pack_fixture,
+                 clean: true,
+                 reference_date: ~D[2025-03-01]
+               )
+
+      txs =
+        Transaction
+        |> Ownership.scope(user)
+        |> order_by([t], asc: t.external_id)
+        |> Repo.all()
+
+      assert [tx1, tx2] = txs
+
+      assert tx1.external_id == "2000007149045711-1"
+      assert tx1.description == "Nobreak Ragtech Laser 1400VA (#2000007149045711-1)"
+      assert Decimal.equal?(tx1.amount, Decimal.new("-1588.90"))
+      assert tx1.date == ~D[2025-02-06]
+
+      assert tx2.external_id == "2000007149045711-2"
+      assert tx2.description == "Cabo Adaptador Força (#2000007149045711-2)"
+      assert Decimal.equal?(tx2.amount, Decimal.new("-65.94"))
+      assert tx2.date == ~D[2025-02-06]
+    end
   end
 end

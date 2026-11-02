@@ -9,7 +9,13 @@ const PLACEHOLDER_TITLE = "Produto Mercado Livre";
 const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
 const question = (query) => new Promise((resolve) => rl.question(query, resolve));
 
-async function extractDetailPage(page, fallbackOrderId, fallbackDateStr, fallbackTitle) {
+async function extractDetailPage(
+  page,
+  fallbackOrderId,
+  fallbackDateStr,
+  fallbackTitle,
+  fallbackOrderIds = []
+) {
   try {
     const expandBtn = await page.$("button.bf-ui-expandable__button");
     if (expandBtn) {
@@ -25,7 +31,7 @@ async function extractDetailPage(page, fallbackOrderId, fallbackDateStr, fallbac
   }
 
   return page.evaluate(
-    ({ fallbackId, fallbackDate, fallbackItemTitle, placeholder }) => {
+    ({ fallbackId, fallbackDate, fallbackItemTitle, placeholder, fallbackIds }) => {
       const subtitleEl = document.querySelector(".bf-ui-ticket__subtitle");
       const subtitleText = subtitleEl ? subtitleEl.innerText : "";
 
@@ -38,6 +44,87 @@ async function extractDetailPage(page, fallbackOrderId, fallbackDateStr, fallbac
       }
 
       const titleEls = Array.from(document.querySelectorAll(".bf-ui-row-with-ellipsis__title"));
+      const isMultiItem = titleEls.length > 1 || (fallbackIds && fallbackIds.length > 1);
+
+      // On multi-item pack pages, extract each item's individual title and price
+      // instead of duplicating checkout payment rows across items.
+      if (isMultiItem && titleEls.length > 0) {
+        const items = [];
+        for (let idx = 0; idx < titleEls.length; idx++) {
+          const titleEl = titleEls[idx];
+          const itemTitle = titleEl.innerText.trim() || placeholder;
+          const container =
+            titleEl.closest(
+              ".bf-ui-card, .bf-ui-item-row, .bf-ui-row-with-ellipsis, .bf-ui-row, [class*='item'], [class*='product'], li, tr"
+            ) || titleEl.parentElement;
+
+          let itemPrice = "0,00";
+          if (container) {
+            const priceMeta = container.querySelector('meta[itemprop="price"]');
+            if (
+              priceMeta &&
+              priceMeta.content &&
+              priceMeta.content !== "null" &&
+              priceMeta.content !== "0,00"
+            ) {
+              itemPrice = priceMeta.content.replace("null", ",");
+            } else {
+              const richPriceEl = container.querySelector(".bf-ui-rich-price");
+              if (richPriceEl) {
+                const match = richPriceEl.innerText.match(/R\$\s*([\d.]+,\d{2})/);
+                if (match) itemPrice = match[1];
+              }
+
+              if (itemPrice === "0,00") {
+                const priceSmallEl = container.querySelector(
+                  '.bf-ui-price-small, [class*="price-small"]'
+                );
+                if (priceSmallEl) {
+                  const centsEl = container.querySelector(
+                    '.bf-ui-price-small-cents, [class*="price-cents"]'
+                  );
+                  const cents = centsEl ? centsEl.innerText.trim() : "00";
+                  itemPrice = `${priceSmallEl.innerText.trim()},${cents}`;
+                }
+              }
+
+              if (itemPrice === "0,00") {
+                const match = (container.innerText || "").match(/R\$\s*([\d.]+,\d{2})/);
+                if (match) itemPrice = match[1];
+              }
+            }
+          }
+
+          let itemOrderId = "";
+          if (container) {
+            const link = container.querySelector('a[href*="orderId="], a[href*="order_id="]');
+            if (link) {
+              const m = link.href.match(/order[I_]d=(\d+)/);
+              if (m) itemOrderId = m[1];
+            }
+          }
+
+          if (!itemOrderId) {
+            if (fallbackIds && fallbackIds[idx]) {
+              itemOrderId = fallbackIds[idx];
+            } else if (idx === 0) {
+              itemOrderId = fallbackId;
+            } else {
+              itemOrderId = `${fallbackId}-${idx + 1}`;
+            }
+          }
+
+          items.push({
+            orderId: itemOrderId,
+            dateStr,
+            priceStr: itemPrice,
+            title: itemTitle
+          });
+        }
+
+        return items;
+      }
+
       const titles = titleEls.map((el) => el.innerText.trim()).filter((t) => t !== "");
       const title =
         titles.join(" + ") ||
@@ -129,7 +216,8 @@ async function extractDetailPage(page, fallbackOrderId, fallbackDateStr, fallbac
       fallbackId: fallbackOrderId,
       fallbackDate: fallbackDateStr,
       fallbackItemTitle: fallbackTitle,
-      placeholder: PLACEHOLDER_TITLE
+      placeholder: PLACEHOLDER_TITLE,
+      fallbackIds: fallbackOrderIds
     }
   );
 }
@@ -207,6 +295,7 @@ async function main() {
           const packId = packIdMatch ? packIdMatch[1] : "";
 
           const finalId = orderId || packId || purchaseId;
+          const packKey = purchaseId || packId || finalId;
 
           if (finalId) {
             const card =
@@ -272,6 +361,7 @@ async function main() {
 
             results.push({
               orderId: finalId,
+              packKey,
               title: title || placeholder,
               priceStr,
               dateStr: dateStr || "Data não encontrada",
@@ -315,13 +405,26 @@ async function main() {
     }
   }
 
-  const needsDetail = listPurchases.filter(
-    (entry) => entry.priceStr === "0,00" || entry.title === PLACEHOLDER_TITLE
-  );
+  // Group listPurchases by pack/purchase identifier in the URL
+  const packGroups = new Map();
+  for (const entry of listPurchases) {
+    const key = entry.packKey || entry.orderId;
+    if (!packGroups.has(key)) {
+      packGroups.set(key, []);
+    }
+    packGroups.get(key).push(entry);
+  }
 
-  if (needsDetail.length > 0) {
+  const groupsNeedingDetail = [];
+  for (const [key, entries] of packGroups.entries()) {
+    if (entries.some((entry) => entry.priceStr === "0,00" || entry.title === PLACEHOLDER_TITLE)) {
+      groupsNeedingDetail.push({ key, entries });
+    }
+  }
+
+  if (groupsNeedingDetail.length > 0) {
     console.log(
-      `Reprecificando ${needsDetail.length} compras sem valor pela página de detalhe...`
+      `Reprecificando ${groupsNeedingDetail.length} compras/pacotes sem valor pela página de detalhe...`
     );
   }
 
@@ -330,18 +433,26 @@ async function main() {
   let detailIdx = 0;
   const finalPurchases = [];
 
-  for (const entry of listPurchases) {
-    if (entry.priceStr === "0,00" || entry.title === PLACEHOLDER_TITLE) {
+  for (const [key, entries] of packGroups.entries()) {
+    const needsDetail = entries.some(
+      (entry) => entry.priceStr === "0,00" || entry.title === PLACEHOLDER_TITLE
+    );
+
+    if (needsDetail) {
       detailIdx++;
+      const firstEntry = entries[0];
+      const entryOrderIds = entries.map((e) => e.orderId).filter(Boolean);
+
       try {
-        await page.goto(entry.url, { waitUntil: "domcontentloaded", timeout: 30000 });
+        await page.goto(firstEntry.url, { waitUntil: "domcontentloaded", timeout: 30000 });
         await page.waitForTimeout(1500);
 
         const extracted = await extractDetailPage(
           page,
-          entry.orderId,
-          entry.dateStr,
-          entry.title
+          firstEntry.orderId,
+          firstEntry.dateStr,
+          firstEntry.title,
+          entryOrderIds
         );
 
         const hasValidPrice = extracted.some((item) => item.priceStr !== "0,00");
@@ -349,18 +460,18 @@ async function main() {
           repricedCount++;
           if (extracted.length === 1) {
             console.log(
-              `  [${detailIdx}/${needsDetail.length}] ${entry.orderId} → R$ ${extracted[0].priceStr} · ${extracted[0].title}`
+              `  [${detailIdx}/${groupsNeedingDetail.length}] ${firstEntry.orderId} → R$ ${extracted[0].priceStr} · ${extracted[0].title}`
             );
           } else {
             const parts = extracted.map((p) => `R$ ${p.priceStr}`).join(" + ");
             console.log(
-              `  [${detailIdx}/${needsDetail.length}] ${entry.orderId} → ${extracted.length} pagamentos: ${parts} (…-p${extracted.length})`
+              `  [${detailIdx}/${groupsNeedingDetail.length}] Pacote ${key} (${extracted.length} itens) → ${parts}`
             );
           }
         } else {
           zeroCount++;
           console.log(
-            `  [${detailIdx}/${needsDetail.length}] ${entry.orderId} → R$ 0,00 · ${extracted[0].title}`
+            `  [${detailIdx}/${groupsNeedingDetail.length}] ${firstEntry.orderId} → R$ 0,00 · ${extracted[0].title}`
           );
         }
 
@@ -370,18 +481,22 @@ async function main() {
             title: item.title,
             priceStr: item.priceStr,
             dateStr: item.dateStr,
-            url: entry.url
+            url: firstEntry.url
           });
         }
       } catch (err) {
         zeroCount++;
         console.log(
-          `  [${detailIdx}/${needsDetail.length}] ${entry.orderId} → erro ao abrir detalhe (${err.message}), mantendo R$ 0,00`
+          `  [${detailIdx}/${groupsNeedingDetail.length}] ${firstEntry.orderId} → erro ao abrir detalhe (${err.message}), mantendo originais`
         );
-        finalPurchases.push(entry);
+        for (const entry of entries) {
+          finalPurchases.push(entry);
+        }
       }
     } else {
-      finalPurchases.push(entry);
+      for (const entry of entries) {
+        finalPurchases.push(entry);
+      }
     }
   }
 

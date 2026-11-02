@@ -111,22 +111,45 @@ defmodule CashLens.MercadoLivre do
   (`is_order_ledger: true`, `accepts_import: false`, `balance: 0`) and inserts
   each non-zero, date-valid order not already present by `external_id`.
 
-  Returns `{:ok, %{imported: n, existing: n, skipped: n, account_created: bool}}`
+  Accepts `opts`:
+  - `:reference_date` - base date for ambiguous partial dates (e.g. "13 de fev.")
+  - `:clean` - when `true`, deletes all unlinked transactions (`is_nil(parent_transaction_id)`)
+    on the user's order-ledger account before importing.
+
+  Returns `{:ok, %{cleaned: count, imported: n, existing: n, skipped: n, account_created: bool}}`
   or `{:error, reason}`.
   """
   def import_orders(%User{} = user, path, opts \\ []) do
     with {:ok, %{orders: orders, skipped: skipped}} <- OrderFile.parse_file(path, opts) do
       {account, account_created} = ensure_ledger_account!(user)
+
+      cleaned =
+        if Keyword.get(opts, :clean, false) do
+          clean_unlinked_orders(user, account)
+        else
+          0
+        end
+
       {imported, existing} = insert_orders(user, account, orders)
 
       {:ok,
        %{
+         cleaned: cleaned,
          imported: imported,
          existing: existing,
          skipped: skipped,
          account_created: account_created
        }}
     end
+  end
+
+  defp clean_unlinked_orders(%User{} = user, %Account{} = account) do
+    query =
+      from t in Ownership.scope(Transaction, user),
+        where: t.account_id == ^account.id and is_nil(t.parent_transaction_id)
+
+    {count, _} = Repo.delete_all(query)
+    count
   end
 
   defp insert_orders(user, account, orders) do

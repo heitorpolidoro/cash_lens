@@ -202,4 +202,67 @@ defmodule CashLens.MercadoLivreTenancyTest do
       assert is_nil(Repo.get!(Transaction, order_b.id).parent_transaction_id)
     end)
   end
+
+  test "clean: true does not touch other users' orders", %{
+    user_a: user_a,
+    user_b: user_b,
+    ledger_a: ledger_a,
+    ledger_b: ledger_b
+  } do
+    order_a =
+      TransactionsFixtures.transaction_fixture(%{
+        user: user_a,
+        account_id: ledger_a.id,
+        amount: Decimal.new("-30.00"),
+        date: ~D[2026-03-10],
+        description: "Pedido ML A unlinked",
+        source: "file"
+      })
+
+    order_b =
+      TransactionsFixtures.transaction_fixture(%{
+        user: user_b,
+        account_id: ledger_b.id,
+        amount: Decimal.new("-40.00"),
+        date: ~D[2026-03-10],
+        description: "Pedido ML B unlinked",
+        source: "file"
+      })
+
+    path =
+      Path.join(
+        System.tmp_dir!(),
+        "ml_tenancy_clean_#{System.unique_integer([:positive])}.json"
+      )
+
+    File.write!(
+      path,
+      Jason.encode!([
+        %{
+          "orderId" => "ORD-A-NEW",
+          "title" => "Novo Pedido A",
+          "priceStr" => "99,00",
+          "dateStr" => "10 de março de 2026"
+        }
+      ])
+    )
+
+    on_exit(fn -> File.rm(path) end)
+
+    Tenancy.acting_as(user_a, fn ->
+      assert {:ok, %{cleaned: 1, imported: 1}} =
+               MercadoLivre.import_orders(user_a, path,
+                 clean: true,
+                 reference_date: ~D[2026-03-15]
+               )
+
+      assert is_nil(Repo.get(Transaction, order_a.id))
+    end)
+
+    Tenancy.acting_as(user_b, fn ->
+      # User B's order remains completely intact
+      assert Repo.get(Transaction, order_b.id) != nil
+      assert Repo.get!(Transaction, order_b.id).amount == Decimal.new("-40.00")
+    end)
+  end
 end

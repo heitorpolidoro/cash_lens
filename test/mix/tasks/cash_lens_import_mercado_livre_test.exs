@@ -100,6 +100,55 @@ defmodule Mix.Tasks.CashLens.ImportMercadoLivreTest do
     assert Repo.aggregate(Ownership.scope(Transaction, user), :count) == 0
   end
 
+  test "accepts --clean flag and removes unlinked orders", %{user: user} do
+    path1 =
+      write_tmp_file!(
+        Jason.encode!([
+          %{
+            "orderId" => "ORD-1",
+            "title" => "Item 1",
+            "priceStr" => "50,00",
+            "dateStr" => "10 de janeiro de 2025"
+          }
+        ])
+      )
+
+    ImportMercadoLivre.run(["--user", user.email, "--reference-date", "2025-02-01", path1])
+
+    assert Repo.aggregate(Ownership.scope(Transaction, user), :count) == 1
+
+    path2 =
+      write_tmp_file!(
+        Jason.encode!([
+          %{
+            "orderId" => "ORD-2",
+            "title" => "Item 2",
+            "priceStr" => "75,00",
+            "dateStr" => "11 de janeiro de 2025"
+          }
+        ])
+      )
+
+    out =
+      capture_io(fn ->
+        ImportMercadoLivre.run([
+          "--user",
+          user.email,
+          "--reference-date",
+          "2025-02-01",
+          "--clean",
+          path2
+        ])
+      end)
+
+    assert out =~ "1 pedidos não vinculados removidos"
+    assert out =~ "✓ 1 importados, 0 já existiam, 0 ignorados"
+    assert Repo.aggregate(Ownership.scope(Transaction, user), :count) == 1
+
+    assert Repo.one(from t in Ownership.scope(Transaction, user), select: t.external_id) ==
+             "ORD-2"
+  end
+
   test "replacement scraper is valid JS, write-only, and old scripts are removed" do
     scraper_path = "assets/scrapers/mercado_livre_orders.js"
     assert File.regular?(scraper_path)

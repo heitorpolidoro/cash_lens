@@ -42,7 +42,7 @@ What Cash Lens does today, one short line per observable behavior, each with a `
 - Every executed statement-file import writes a history row, even when it imports zero transactions; the Mercado Livre order import writes none. (`lib/cash_lens/imports/import_run.ex`) (CL-84)
 - The import screen uploads files and reviews pending duplicate rows. (`lib/cash_lens_web/live/import_live/index.ex`)
 - The `mix cash_lens.import` task imports from the command line. (`test/mix/tasks/cash_lens_import_test.exs`)
-- The `mix cash_lens.import_mercado_livre` task imports the Mercado Livre purchase file as one transaction per order id on the user's Mercado Livre order-ledger account; re-importing creates nothing. (`lib/cash_lens/mercado_livre.ex`) (CL-84)
+- The `mix cash_lens.import_mercado_livre` task imports the Mercado Livre purchase file as one transaction per order id on the user's Mercado Livre order-ledger account; re-importing creates nothing, and `--clean` removes unlinked orders before re-importing. (`lib/cash_lens/mercado_livre.ex`) (CL-93)
 - Imports are stored per user. (`test/cash_lens/parsers/import_per_user_test.exs`)
 
 ## Credit-card statements

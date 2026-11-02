@@ -3,7 +3,7 @@ defmodule Mix.Tasks.CashLens.ImportMercadoLivre do
   @moduledoc """
   Importa pedidos do Mercado Livre a partir do arquivo gerado pelo scraper.
 
-      mix cash_lens.import_mercado_livre [--user <email>] [--reference-date YYYY-MM-DD] [<caminho>]
+      mix cash_lens.import_mercado_livre [--user <email>] [--reference-date YYYY-MM-DD] [--clean] [<caminho>]
 
   `<caminho>` padrão: `statements/mercado_livre_compras.json`.
   """
@@ -17,7 +17,7 @@ defmodule Mix.Tasks.CashLens.ImportMercadoLivre do
   @impl Mix.Task
   def run(args) do
     {opts, rest, invalid} =
-      OptionParser.parse(args, strict: [user: :string, reference_date: :string])
+      OptionParser.parse(args, strict: [user: :string, reference_date: :string, clean: :boolean])
 
     cond do
       invalid != [] ->
@@ -34,14 +34,16 @@ defmodule Mix.Tasks.CashLens.ImportMercadoLivre do
   end
 
   defp build_import_opts(opts) do
+    clean_opts = if Keyword.get(opts, :clean, false), do: [clean: true], else: []
+
     case Keyword.get(opts, :reference_date) do
       nil ->
-        []
+        clean_opts
 
       date_str ->
         case Date.from_iso8601(date_str) do
           {:ok, date} ->
-            [reference_date: date]
+            [reference_date: date] ++ clean_opts
 
           _ ->
             Mix.shell().error("✗ Data de referência inválida: #{date_str} (use YYYY-MM-DD)")
@@ -63,6 +65,10 @@ defmodule Mix.Tasks.CashLens.ImportMercadoLivre do
 
         Mix.shell().info(account_line)
 
+        if Keyword.get(import_opts, :clean, false) do
+          Mix.shell().info("✓ #{result.cleaned} pedidos não vinculados removidos")
+        end
+
         Mix.shell().info(
           "✓ #{result.imported} importados, #{result.existing} já existiam, #{result.skipped} ignorados (sem valor ou data)"
         )
@@ -79,7 +85,7 @@ defmodule Mix.Tasks.CashLens.ImportMercadoLivre do
 
   defp usage do
     Mix.shell().error(
-      "Uso: mix cash_lens.import_mercado_livre [--user <email>] [--reference-date YYYY-MM-DD] [<caminho>]"
+      "Uso: mix cash_lens.import_mercado_livre [--user <email>] [--reference-date YYYY-MM-DD] [--clean] [<caminho>]"
     )
 
     exit({:shutdown, 2})
