@@ -452,6 +452,7 @@ defmodule CashLensWeb.TransactionLive.ItemsComponent do
             type="text"
             id="item-amount-input"
             name="item[amount]"
+            phx-hook="MoneyMask"
             value={@amount_input}
             inputmode="decimal"
             autocomplete="off"

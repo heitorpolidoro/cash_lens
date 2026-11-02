@@ -819,6 +819,60 @@ defmodule CashLensWeb.TransactionLiveTest do
       assert Decimal.equal?(updated.amount, Decimal.new("-800.00"))
     end
 
+    test "amount input carries the MoneyMask cents hook (CL-94)", %{conn: conn} do
+      {:ok, live, html} = live(conn, ~p"/transactions/new")
+
+      assert has_element?(live, "#transaction-amount-input[phx-hook='MoneyMask']")
+      assert html =~ "Digite só os números (ex.: 8000 vira 80,00). Use - para despesa."
+    end
+
+    test "submitting the masked amount 123,45 stores Decimal 123.45 (CL-94)", %{
+      conn: conn,
+      account: account
+    } do
+      {:ok, live, _html} = live(conn, ~p"/transactions/new")
+
+      live
+      |> form("#transaction-form",
+        transaction: %{
+          amount: "123,45",
+          description: "Mascara centavos",
+          date: Date.to_iso8601(~D[2026-05-10]),
+          account_id: account.id
+        }
+      )
+      |> render_submit()
+
+      assert_patch(live, ~p"/transactions")
+
+      [created] =
+        CashLens.Transactions.list_all_transactions(user())
+        |> Enum.filter(&(&1.description == "Mascara centavos"))
+
+      assert Decimal.equal?(created.amount, Decimal.new("123.45"))
+    end
+
+    test "edit form pre-fills 123,45 and an unchanged save keeps 123.45 (CL-94)", %{
+      conn: conn,
+      account: account
+    } do
+      transaction =
+        transaction_fixture(%{account_id: account.id, amount: "123.45", description: "Centavos"})
+
+      {:ok, live, _html} = live(conn, ~p"/transactions/#{transaction}/edit")
+
+      assert has_element?(live, "#transaction-amount-input[value='123,45']")
+
+      live
+      |> form("#transaction-form", transaction: %{amount: "123,45"})
+      |> render_submit()
+
+      assert_patch(live, ~p"/transactions")
+
+      updated = CashLens.Transactions.get_transaction!(user(), transaction.id)
+      assert Decimal.equal?(updated.amount, Decimal.new("123.45"))
+    end
+
     test "delete confirmation modal shows description, date, account and amount", %{
       conn: conn,
       account: account

@@ -43,6 +43,14 @@ defmodule CashLensWeb.TransactionLive.ItemsComponentTest do
     refute has_element?(view, "#transaction-items-status")
   end
 
+  test "item amount input carries the MoneyMask cents hook (CL-94)", %{conn: conn, tx: tx} do
+    {:ok, view, _html} = live(conn, ~p"/transactions/#{tx}")
+
+    view |> element("#add-transaction-item") |> render_click()
+
+    assert has_element?(view, "#item-amount-input[phx-hook='MoneyMask']")
+  end
+
   test "adds items, pre-filling remaining amount, transitioning from partial to complete to over",
        %{conn: conn, tx: tx, cat_eletronicos: cat_eletronicos} do
     {:ok, view, _html} = live(conn, ~p"/transactions/#{tx}")

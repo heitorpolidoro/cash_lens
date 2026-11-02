@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>CL-94 — Máscara de centavos</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+</head>
+<body class="bg-slate-100 min-h-screen p-6 font-sans text-slate-800">
+  <div class="max-w-xl mx-auto space-y-6">
+    <header>
+      <h1 class="text-lg font-black">CL-94 — Máscara automática de centavos</h1>
+      <p class="text-sm text-slate-500">Digite só números no campo de valor. Use <b>-</b> para despesa. Teste também colar texto e apagar com Backspace.</p>
+    </header>
+
+    <section class="bg-white rounded-3xl shadow-xl border border-slate-200">
+      <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50 rounded-t-3xl">
+        <div>
+          <h3 class="text-sm font-black uppercase tracking-tighter" id="modal-title">Nova Transação Manual</h3>
+          <p class="text-xs text-slate-500">Preencha os dados do lançamento financeiro</p>
+        </div>
+        <div class="flex gap-1 text-xs">
+          <button id="tab-new" class="px-3 py-1 rounded-full bg-slate-800 text-white">Nova</button>
+          <button id="tab-edit" class="px-3 py-1 rounded-full bg-slate-200">Editar (-1.234,56)</button>
+        </div>
+      </div>
+      <form id="tx-form" class="p-6 space-y-4">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label class="flex justify-between text-sm mb-1" for="amount-input">
+              <span class="font-bold">Valor (R$)</span>
+              <span id="amount-hint" class="text-xs font-bold text-slate-700">Informe o valor com sinal</span>
+            </label>
+            <input id="amount-input" type="text" inputmode="decimal" autocomplete="off" placeholder="-150,00"
+              class="w-full border border-slate-300 rounded-lg px-3 py-2 font-mono font-bold" />
+            <p class="text-xs text-slate-500 mt-1">Digite só os números (ex.: 8000 vira 80,00). Use <b>-</b> para despesa.</p>
+          </div>
+          <div>
+            <label class="text-sm font-bold block mb-1" for="date-input">Data</label>
+            <input id="date-input" type="date" value="2026-11-02" class="w-full border border-slate-300 rounded-lg px-3 py-2" />
+          </div>
+        </div>
+        <div>
+          <label class="text-sm font-bold block mb-1">Descrição</label>
+          <input type="text" value="Supermercado" class="w-full border border-slate-300 rounded-lg px-3 py-2" />
+        </div>
+        <div class="flex justify-end gap-2 pt-2 border-t border-slate-100">
+          <button type="button" class="px-4 py-2 rounded-lg text-sm">Cancelar</button>
+          <button type="submit" class="px-4 py-2 rounded-lg text-sm bg-indigo-600 text-white font-bold">Salvar Lançamento</button>
+        </div>
+      </form>
+    </section>
+
+    <section class="bg-white rounded-2xl p-4 border border-slate-200 text-sm">
+      <h2 class="font-bold flex items-center gap-2"><i data-lucide="send"></i> O que o servidor recebe</h2>
+      <p class="mt-1">Valor enviado: <code id="sent-raw" class="font-mono">—</code> → gravado como <code id="sent-decimal" class="font-mono">—</code></p>
+    </section>
+
+    <section class="bg-white rounded-2xl p-4 border border-slate-200 text-sm">
+      <h2 class="font-bold mb-2">Exemplos (clique para simular a digitação)</h2>
+      <div class="flex flex-wrap gap-2" id="examples"></div>
+    </section>
+  </div>
+
+  <script>
+    const MAX_DIGITS = 13;
+
+    function formatCents(raw) {
+      let negative = false;
+      let digits = "";
+      for (const ch of raw) {
+        if (ch === "-") negative = true;
+        else if (ch === "+") negative = false;
+        else if (ch >= "0" && ch <= "9" && digits.length < MAX_DIGITS) digits += ch;
+      }
+      if (digits === "") return negative ? "-" : "";
+      digits = digits.replace(/^0+/, "").padStart(3, "0");
+      const intPart = digits.slice(0, -2).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+      return (negative ? "-" : "") + intPart + "," + digits.slice(-2);
+    }
+
+    const input = document.getElementById("amount-input");
+    const hint = document.getElementById("amount-hint");
+
+    function updateHint() {
+      const v = input.value;
+      hint.className = "text-xs font-bold";
+      input.classList.remove("text-red-600", "text-green-600");
+      if (v === "") { hint.textContent = "Informe o valor com sinal"; hint.classList.add("text-slate-700"); }
+      else if (v.startsWith("-")) { hint.textContent = "Despesa (Saída)"; hint.classList.add("text-red-600"); input.classList.add("text-red-600"); }
+      else { hint.textContent = "Receita (Entrada)"; hint.classList.add("text-green-600"); input.classList.add("text-green-600"); }
+    }
+
+    function applyMask() {
+      input.value = formatCents(input.value);
+      input.setSelectionRange(input.value.length, input.value.length);
+      updateHint();
+    }
+
+    input.addEventListener("input", applyMask);
+
+    function toDecimal(v) {
+      if (v === "" || v === "-") return "inválido / vazio";
+      return v.replace(/\./g, "").replace(",", ".");
+    }
+
+    document.getElementById("tx-form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      document.getElementById("sent-raw").textContent = JSON.stringify(input.value);
+      document.getElementById("sent-decimal").textContent = toDecimal(input.value);
+    });
+
+    document.getElementById("tab-new").addEventListener("click", () => {
+      document.getElementById("modal-title").textContent = "Nova Transação Manual";
+      input.value = ""; applyMask();
+    });
+    document.getElementById("tab-edit").addEventListener("click", () => {
+      document.getElementById("modal-title").textContent = "Editar Transação";
+      input.value = "-1.234,56"; applyMask();
+    });
+
+    const examples = [
+      ["12345", "12345"], ["5", "5"], ["50", "50"], ["-8000", "-8000"],
+      ["colar 'R$ 1.234,56'", "R$ 1.234,56"], ["colar '12a3b45'", "12a3b45"]
+    ];
+    const box = document.getElementById("examples");
+    for (const [label, typed] of examples) {
+      const b = document.createElement("button");
+      b.className = "px-3 py-1 rounded-full bg-slate-100 hover:bg-slate-200 font-mono text-xs";
+      b.textContent = label;
+      b.addEventListener("click", () => { input.value = typed; applyMask(); input.focus(); });
+      box.appendChild(b);
+    }
+
+    lucide.createIcons();
+  </script>
+</body>
+</html>

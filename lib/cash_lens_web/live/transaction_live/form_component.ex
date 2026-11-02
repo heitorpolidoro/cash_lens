@@ -289,6 +289,7 @@ defmodule CashLensWeb.TransactionLive.FormComponent do
                 type="text"
                 id="transaction-amount-input"
                 name="transaction[amount]"
+                phx-hook="MoneyMask"
                 value={@amount_input}
                 inputmode="decimal"
                 autocomplete="off"
@@ -304,7 +305,7 @@ defmodule CashLensWeb.TransactionLive.FormComponent do
                 {@amount_error}
               </p>
               <p class="text-xs text-base-content/50 mt-1">
-                Use <b>-</b> para despesa (ex.: -80,00) ou sem sinal para receita (ex.: 2.500,00)
+                Digite só os números (ex.: 8000 vira 80,00). Use - para despesa.
               </p>
             </div>
 

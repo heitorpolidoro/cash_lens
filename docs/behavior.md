@@ -11,7 +11,7 @@ What Cash Lens does today, one short line per observable behavior, each with a `
 
 ## Transactions
 - The statement is a filterable, infinite-scroll list whose filters live in the URL query string (reloading or sharing the URL keeps them); new, detail and edit open as modals over it. (`lib/cash_lens_web/live/transaction_live/index.ex`) (CL-79)
-- A manual transaction is created from a signed amount input. (`lib/cash_lens/transactions/amount_input.ex`)
+- A manual transaction is created from a signed amount input, where typed digits are read as cents (12345 shows as 123,45) and a `-` marks an expense. (`lib/cash_lens/transactions/amount_input.ex`) (CL-94)
 - Changing a transaction's category inline saves immediately. (`lib/cash_lens_web/live/transaction_live/quick_category_component.ex`)
 - An uncategorized transaction gets a category suggestion from how identical descriptions were categorized before. (`lib/cash_lens/transactions/category_suggester.ex`)
 - Auto-categorization rules classify transactions by their description. (`lib/cash_lens/transactions/auto_categorizer.ex`)
