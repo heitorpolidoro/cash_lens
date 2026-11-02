@@ -48,6 +48,24 @@ case "${1:-}" in
   *)      echo "usage: ./run [--iex|--db]" >&2; exit 2 ;;
 esac
 
+# A git worktree (Meridian's task previews) has no assets/node_modules of its
+# own, so esbuild and tailwind cannot resolve the npm packages and the page
+# comes up unstyled. With the same lockfile as the main checkout, borrow its
+# node_modules, the way the worktree already borrows deps; a task that changed
+# the npm dependencies gets its own install instead.
+main_root="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")"
+if [ "$main_root" != "$PWD" ]; then
+  if [ -d "$main_root/assets/node_modules" ] \
+    && cmp -s assets/package-lock.json "$main_root/assets/package-lock.json"; then
+    [ -e assets/node_modules ] || ln -s "$main_root/assets/node_modules" assets/node_modules
+  elif [ -L assets/node_modules ] || [ ! -e assets/node_modules ]; then
+    # A link left from before the lockfile changed would serve the old packages.
+    rm -f assets/node_modules
+    echo "📦 assets/package-lock.json differs from the main checkout; installing npm packages..."
+    npm ci --prefix assets
+  fi
+fi
+
 PG_IMAGE="postgres:16-alpine"
 PG_CONTAINER="cash_lens-db-native"
 PG_VOLUME="$(docker compose config --format json \
