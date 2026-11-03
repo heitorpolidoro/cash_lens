@@ -4,7 +4,18 @@ const path = require("path");
 const readline = require("readline");
 const { chromium } = require("playwright");
 
-const PLACEHOLDER_TITLE = "Produto Mercado Livre";
+const {
+  PLACEHOLDER_TITLE,
+  lacksCents,
+  normalizeListPrice,
+  resolveDetailPrices,
+  assertNonEmptyPurchases,
+  extractListPurchases,
+  MAX_CONSECUTIVE_NO_NEW,
+  MAX_SCROLLS,
+  scrollDelayMs,
+  shouldStopScrolling
+} = require("./mercado_livre_parser");
 
 const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
 const question = (query) => new Promise((resolve) => rl.question(query, resolve));
@@ -264,146 +275,66 @@ async function main() {
     console.log("Aviso: Não foi possível salvar os cookies da sessão.");
   }
 
+  const parserPath = path.join(__dirname, "mercado_livre_parser.js");
+  await page.addInitScript({ path: parserPath });
+  await page.addScriptTag({ path: parserPath });
+
   let listPurchases = [];
-  let pageCount = 1;
-  let hasNextPage = true;
+  const seenOrderIds = new Set();
+  let consecutiveNoNewPurchases = 0;
+  let scrollCount = 0;
 
-  while (hasNextPage) {
-    console.log(`Extraindo dados da página ${pageCount}...`);
-    await page.waitForTimeout(2000);
+  console.log("Iniciando coleta de compras com rolagem infinita...");
 
-    const pagePurchases = await page.evaluate((placeholder) => {
-      const results = [];
-      const links = Array.from(document.querySelectorAll("a"));
+  while (!shouldStopScrolling(consecutiveNoNewPurchases, scrollCount, MAX_SCROLLS)) {
+    scrollCount++;
+    await page.waitForTimeout(scrollDelayMs());
 
-      for (const link of links) {
-        const href = link.href || "";
-        const isPurchaseLink =
-          (href.includes("/my_purchases/") && href.includes("/status")) ||
-          (href.includes("/purchases/") && href.includes("/detail"));
-
-        if (isPurchaseLink) {
-          const purchaseIdMatch =
-            href.match(/\/my_purchases\/(\d+)\/status/) ||
-            href.match(/\/purchases\/(?:pack\/)?(\d+)\/detail/);
-          const purchaseId = purchaseIdMatch ? purchaseIdMatch[1] : "";
-
-          const orderIdMatch = href.match(/[?&]orderId=(\d+)/);
-          const orderId = orderIdMatch ? orderIdMatch[1] : "";
-
-          const packIdMatch = href.match(/[?&]packId=(\d+)/);
-          const packId = packIdMatch ? packIdMatch[1] : "";
-
-          const finalId = orderId || packId || purchaseId;
-          const packKey = purchaseId || packId || finalId;
-
-          if (finalId) {
-            const card =
-              link.closest(".bf-ui-card") ||
-              link.closest('[class*="card"]') ||
-              link.closest("li") ||
-              link;
-
-            const titleEl = card.querySelector(
-              '.bf-ui-row-with-ellipsis__title, [class*="title"], [class*="link"], h3, h4'
-            );
-            const title = titleEl ? titleEl.innerText.trim() : placeholder;
-
-            let priceStr = "0,00";
-            const priceMeta = card.querySelector('meta[itemprop="price"]');
-            const priceSmallEl = card.querySelector('.bf-ui-price-small, [class*="price-small"]');
-            const text = card.innerText || "";
-
-            if (priceMeta && priceMeta.content) {
-              priceStr = priceMeta.content.replace("null", ",");
-            } else if (priceSmallEl) {
-              const priceCentsEl = card.querySelector(
-                '.bf-ui-price-small-cents, [class*="price-cents"], [class*="price-small-cents"]'
-              );
-              const cents = priceCentsEl ? priceCentsEl.innerText.trim() : "00";
-              priceStr = `${priceSmallEl.innerText.trim()},${cents}`;
-            } else {
-              const matchComma = text.match(/R\$\s*([\d.]+,\d{2})/);
-              if (matchComma) {
-                priceStr = matchComma[1];
-              } else {
-                const matchNoComma = text.match(/R\$\s*(\d+)[\s\xa0]*(\d{2})/);
-                if (matchNoComma) {
-                  priceStr = `${matchNoComma[1]},${matchNoComma[2]}`;
-                }
-              }
-            }
-
-            let dateStr = "";
-            const cardDateMatch = text.match(
-              /\d{1,2}\s+de\s+[a-zçáéíóúâêô]+(?:\s+de\s+\d{4})?/i
-            );
-            if (cardDateMatch) {
-              dateStr = cardDateMatch[0];
-            } else {
-              let parent = card.parentElement;
-              while (
-                parent &&
-                parent !== document.body &&
-                !parent.classList.contains("my-purchases-list") &&
-                !dateStr
-              ) {
-                const parentText = parent.innerText || "";
-                const match = parentText.match(
-                  /\d{1,2}\s+de\s+[a-zçáéíóúâêô]+(?:\s+de\s+\d{4})?/i
-                );
-                if (match) {
-                  dateStr = match[0];
-                }
-                parent = parent.parentElement;
-              }
-            }
-
-            results.push({
-              orderId: finalId,
-              packKey,
-              title: title || placeholder,
-              priceStr,
-              dateStr: dateStr || "Data não encontrada",
-              url: href
-            });
-          }
-        }
-      }
-      return results;
-    }, PLACEHOLDER_TITLE);
-
-    for (const curr of pagePurchases) {
-      if (!listPurchases.some((item) => item.orderId === curr.orderId)) {
-        listPurchases.push(curr);
-      }
-    }
-
-    const nextButton = await page.$(
-      'li.andes-pagination__button--next a, li.andes-ui-pagination__button--next a, a[title="Seguinte"], a[title="Próxima"], a[title="Página seguinte"]'
+    const pagePurchases = await page.evaluate(
+      (placeholder) => window.MercadoLivreParser.extractListPurchases(document, placeholder),
+      PLACEHOLDER_TITLE
     );
-    if (nextButton) {
-      try {
-        const isVisible = await nextButton.isVisible();
-        const isEnabled = await nextButton.isEnabled();
-        if (isVisible && isEnabled) {
-          await nextButton.click({ timeout: 5000 });
-          pageCount++;
-        } else {
-          console.log("Botão de próxima página não está ativo. Fim do histórico.");
-          hasNextPage = false;
-        }
-      } catch (_clickErr) {
-        console.log(
-          "Aviso: Botão de próxima página encontrado mas não pôde ser clicado. Fim do histórico."
-        );
-        hasNextPage = false;
+
+    let newlyFound = 0;
+    for (const curr of pagePurchases) {
+      if (!seenOrderIds.has(curr.orderId)) {
+        seenOrderIds.add(curr.orderId);
+        listPurchases.push(curr);
+        newlyFound++;
       }
-    } else {
-      console.log("Fim do histórico (botão 'Seguinte' não encontrado).");
-      hasNextPage = false;
     }
+
+    if (newlyFound > 0) {
+      console.log(
+        `[Rolagem ${scrollCount}] +${newlyFound} nova(s) compra(s) encontrada(s) (total: ${listPurchases.length})`
+      );
+      consecutiveNoNewPurchases = 0;
+    } else {
+      consecutiveNoNewPurchases++;
+      console.log(
+        `[Rolagem ${scrollCount}] Nenhuma nova compra carregada (${consecutiveNoNewPurchases}/${MAX_CONSECUTIVE_NO_NEW})...`
+      );
+    }
+
+    if (consecutiveNoNewPurchases >= MAX_CONSECUTIVE_NO_NEW) {
+      console.log(
+        "Fim da lista de compras (nenhum novo item carregado após tentativas consecutivas)."
+      );
+      break;
+    }
+
+    // Scroll to the bottom of the page to trigger dynamic loading
+    await page.evaluate(() => {
+      window.scrollTo(0, document.body.scrollHeight);
+    });
   }
+
+  if (scrollCount >= MAX_SCROLLS) {
+    console.log(`Limite máximo de ${MAX_SCROLLS} rolagens atingido.`);
+  }
+
+  // Fail loudly on empty results before attempting repricing or file output
+  assertNonEmptyPurchases(listPurchases);
 
   // Group listPurchases by pack/purchase identifier in the URL
   const packGroups = new Map();
@@ -417,7 +348,7 @@ async function main() {
 
   const groupsNeedingDetail = [];
   for (const [key, entries] of packGroups.entries()) {
-    if (entries.some((entry) => entry.priceStr === "0,00" || entry.title === PLACEHOLDER_TITLE)) {
+    if (entries.some((entry) => lacksCents(entry.priceStr) || entry.title === PLACEHOLDER_TITLE)) {
       groupsNeedingDetail.push({ key, entries });
     }
   }
@@ -429,13 +360,14 @@ async function main() {
   }
 
   let repricedCount = 0;
+  let listPriceCount = 0;
   let zeroCount = 0;
   let detailIdx = 0;
   const finalPurchases = [];
 
   for (const [key, entries] of packGroups.entries()) {
     const needsDetail = entries.some(
-      (entry) => entry.priceStr === "0,00" || entry.title === PLACEHOLDER_TITLE
+      (entry) => lacksCents(entry.priceStr) || entry.title === PLACEHOLDER_TITLE
     );
 
     if (needsDetail) {
@@ -455,27 +387,25 @@ async function main() {
           entryOrderIds
         );
 
-        const hasValidPrice = extracted.some((item) => item.priceStr !== "0,00");
-        if (hasValidPrice) {
+        const { items: resolved, source } = resolveDetailPrices(extracted, entries);
+        const prefix = `  [${detailIdx}/${groupsNeedingDetail.length}]`;
+        const label =
+          resolved.length === 1
+            ? `${firstEntry.orderId} → R$ ${resolved[0].priceStr} · ${resolved[0].title}`
+            : `Pacote ${key} (${resolved.length} itens) → ${resolved.map((p) => `R$ ${p.priceStr}`).join(" + ")}`;
+
+        if (source === "detail") {
           repricedCount++;
-          if (extracted.length === 1) {
-            console.log(
-              `  [${detailIdx}/${groupsNeedingDetail.length}] ${firstEntry.orderId} → R$ ${extracted[0].priceStr} · ${extracted[0].title}`
-            );
-          } else {
-            const parts = extracted.map((p) => `R$ ${p.priceStr}`).join(" + ");
-            console.log(
-              `  [${detailIdx}/${groupsNeedingDetail.length}] Pacote ${key} (${extracted.length} itens) → ${parts}`
-            );
-          }
+          console.log(`${prefix} ${label}`);
+        } else if (source === "list") {
+          listPriceCount++;
+          console.log(`${prefix} ${label} (sem valor no detalhe, mantido valor da lista)`);
         } else {
           zeroCount++;
-          console.log(
-            `  [${detailIdx}/${groupsNeedingDetail.length}] ${firstEntry.orderId} → R$ 0,00 · ${extracted[0].title}`
-          );
+          console.log(`${prefix} ${label}`);
         }
 
-        for (const item of extracted) {
+        for (const item of resolved) {
           finalPurchases.push({
             orderId: item.orderId,
             title: item.title,
@@ -490,7 +420,7 @@ async function main() {
           `  [${detailIdx}/${groupsNeedingDetail.length}] ${firstEntry.orderId} → erro ao abrir detalhe (${err.message}), mantendo originais`
         );
         for (const entry of entries) {
-          finalPurchases.push(entry);
+          finalPurchases.push({ ...entry, priceStr: normalizeListPrice(entry.priceStr) });
         }
       }
     } else {
@@ -501,7 +431,7 @@ async function main() {
   }
 
   console.log(
-    `✓ ${repricedCount} reprecificadas, ${zeroCount} continuam em R$ 0,00 (sem valor na página de detalhe)`
+    `✓ ${repricedCount} reprecificadas pelo detalhe, ${listPriceCount} com valor da lista (sem centavos), ${zeroCount} continuam em R$ 0,00 (sem valor na lista nem no detalhe)`
   );
 
   fs.writeFileSync(outputPath, JSON.stringify(finalPurchases, null, 2), "utf-8");

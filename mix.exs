@@ -114,7 +114,7 @@ defmodule CashLens.MixProject do
       test: ["ecto.create --quiet", "ecto.migrate --quiet", "cash_lens.db.provision", "test"],
       # JS unit tests (Node's built-in runner); the glob is quoted because
       # Node 21+ rejects a bare directory argument.
-      "test.js": ["cmd node --test \"assets/js/**/*.test.mjs\""],
+      "test.js": ["cmd node --test \"assets/**/*.test.mjs\""],
       "assets.setup": ["tailwind.install --if-missing", "esbuild.install --if-missing"],
       "assets.build": ["compile", "tailwind cash_lens", "esbuild cash_lens"],
       "assets.deploy": [
