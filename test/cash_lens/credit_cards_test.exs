@@ -1316,6 +1316,107 @@ defmodule CashLens.CreditCardsTest do
       assert id == julho.id
       assert CreditCards.get_statement_detail(user(), julho.id).absorbed == []
     end
+
+    # The group's amount follows the bill convention, as the statement's own
+    # does: a cycle with no total owes the negated sum of its purchases.
+    test "a nil-total absorbed cycle's amount is its negated line total" do
+      card = account_fixture(%{is_credit_card: true, name: "CARTAO"})
+
+      boleto =
+        statement_fixture(%{
+          account: card,
+          competencia: ~D[2026-10-01],
+          due_date: ~D[2026-10-10],
+          total_a_pagar: Decimal.new("300.00")
+        })
+
+      setembro =
+        statement_fixture(%{
+          account: card,
+          competencia: ~D[2026-09-01],
+          due_date: nil,
+          total_a_pagar: nil
+        })
+
+      transaction_fixture(%{
+        account_id: card.id,
+        amount: "-66.28",
+        description: "SETEMBRO",
+        import_batch_id: setembro.id
+      })
+
+      {:ok, _} = CreditCards.absorb_into(user(), setembro, boleto)
+
+      assert [group] = CreditCards.absorbed_groups(user(), boleto.id)
+      assert Decimal.equal?(group.amount, Decimal.new("66.28"))
+      assert Decimal.equal?(group.line_total, Decimal.new("-66.28"))
+    end
+  end
+
+  describe "statement amount in the bill convention" do
+    import CashLens.AccountsFixtures
+    import CashLens.CreditCardsFixtures
+    import CashLens.TransactionsFixtures
+
+    defp statement_with_lines(total, amounts) do
+      card = account_fixture(%{is_credit_card: true, name: "CARTAO"})
+
+      statement =
+        statement_fixture(%{
+          account: card,
+          competencia: ~D[2026-10-01],
+          due_date: ~D[2026-10-10],
+          total_a_pagar: total
+        })
+
+      for amount <- amounts do
+        transaction_fixture(%{
+          account_id: card.id,
+          amount: amount,
+          description: "LINHA #{amount}",
+          import_batch_id: statement.id
+        })
+      end
+
+      statement
+    end
+
+    defp listed(statement) do
+      Enum.find(CreditCards.list_statements(user()), &(&1.statement.id == statement.id))
+    end
+
+    test "a nil-total statement whose only line is a credit is a credit" do
+      statement = statement_with_lines(nil, ["46.70"])
+      detail = CreditCards.get_statement_detail(user(), statement.id)
+      entry = listed(statement)
+
+      assert Decimal.equal?(entry.amount, Decimal.new("-46.70"))
+      assert Decimal.equal?(entry.line_total, Decimal.new("46.70"))
+      assert Decimal.equal?(detail.amount, Decimal.new("-46.70"))
+      assert Decimal.equal?(detail.line_total, Decimal.new("46.70"))
+    end
+
+    test "a nil-total statement of purchases is owed" do
+      statement = statement_with_lines(nil, ["-40.00", "-6.70"])
+      detail = CreditCards.get_statement_detail(user(), statement.id)
+      entry = listed(statement)
+
+      assert Decimal.equal?(entry.amount, Decimal.new("46.70"))
+      assert Decimal.equal?(entry.line_total, Decimal.new("-46.70"))
+      assert Decimal.equal?(detail.amount, Decimal.new("46.70"))
+      assert Decimal.equal?(detail.line_total, Decimal.new("-46.70"))
+    end
+
+    test "a statement with a total shows that total, whatever its lines sum to" do
+      statement = statement_with_lines(Decimal.new("500.00"), ["10.00"])
+      detail = CreditCards.get_statement_detail(user(), statement.id)
+      entry = listed(statement)
+
+      assert Decimal.equal?(entry.amount, Decimal.new("500.00"))
+      assert Decimal.equal?(entry.line_total, Decimal.new("10.00"))
+      assert Decimal.equal?(detail.amount, Decimal.new("500.00"))
+      assert Decimal.equal?(detail.line_total, Decimal.new("10.00"))
+    end
   end
 
   describe "pending_cycles/2" do

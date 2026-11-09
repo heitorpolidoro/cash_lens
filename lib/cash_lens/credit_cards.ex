@@ -517,7 +517,7 @@ defmodule CashLens.CreditCards do
         line_count: line_count,
         status: statement_status(s, line_total),
         lifecycle: lifecycle_status(s),
-        amount: s.total_a_pagar || line_total,
+        amount: bill_amount(s, line_total),
         payment: s.payment_transaction,
         absorbed_into: s.absorbed_by && s.absorbed_by.competencia
       }
@@ -867,7 +867,7 @@ defmodule CashLens.CreditCards do
       payment: payment,
       status: statement_status(statement, line_total),
       lifecycle: lifecycle_status(statement),
-      amount: statement.total_a_pagar || line_total,
+      amount: bill_amount(statement, line_total),
       absorbed_into: statement.absorbed_by && statement.absorbed_by.competencia,
       absorbed_by_id: statement.absorbed_by_statement_id,
       absorbed: absorbed_groups(user, id)
@@ -891,15 +891,23 @@ defmodule CashLens.CreditCards do
     |> Repo.all()
     |> Enum.map(fn absorbed ->
       transactions = statement_transactions(user, absorbed.id)
+      line_total = Enum.reduce(transactions, Decimal.new(0), &Decimal.add(&2, &1.amount))
 
       %{
         statement: absorbed,
         transactions: transactions,
-        line_total: Enum.reduce(transactions, Decimal.new(0), &Decimal.add(&2, &1.amount)),
-        amount: absorbed.total_a_pagar
+        line_total: line_total,
+        amount: bill_amount(absorbed, line_total)
       }
     end)
   end
+
+  # A statement's amount is in the bill convention -- positive when money is
+  # owed, negative for a credit -- the way `total_a_pagar` is typed or imported.
+  # Card lines run the other way (a purchase is negative), so without a total
+  # the amount is their sum negated.
+  defp bill_amount(%Statement{total_a_pagar: nil}, line_total), do: Decimal.negate(line_total)
+  defp bill_amount(%Statement{total_a_pagar: total}, _line_total), do: total
 
   def link_payment(%User{} = user, %Statement{id: id}, payment_id) do
     with %Statement{} = statement <- fetch_statement(user, id),

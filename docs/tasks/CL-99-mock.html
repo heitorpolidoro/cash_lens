@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="pt-BR" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CL-99 — Statement amount sign when total_a_pagar is empty</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+</head>
+<body class="bg-slate-100 text-slate-800 font-sans">
+  <div class="max-w-5xl mx-auto px-6 py-8 space-y-8">
+    <header class="space-y-2">
+      <h1 class="text-2xl font-black">CL-99 — Statement amount sign when <code>total_a_pagar</code> is empty</h1>
+      <p class="text-sm text-slate-600 max-w-3xl">
+        A statement with no total falls back to the sum of its lines. Lines are in the transaction
+        convention (purchase negative, credit positive) while a statement amount is in the bill
+        convention (positive = owed, negative = credit). Today the fallback is not negated, so a
+        refund-only bill reads as money owed. Toggle to compare.
+      </p>
+      <div class="inline-flex rounded-lg border border-slate-300 bg-white p-1" role="tablist">
+        <button id="tab-before" type="button" class="px-4 py-1.5 text-sm font-bold rounded-md">Before (today)</button>
+        <button id="tab-after" type="button" class="px-4 py-1.5 text-sm font-bold rounded-md">After (CL-99)</button>
+      </div>
+    </header>
+
+    <section class="space-y-3">
+      <h2 class="text-xs font-black uppercase tracking-wider text-slate-500">/statements — list</h2>
+      <div class="bg-white rounded-2xl shadow-sm overflow-hidden">
+        <table class="w-full text-sm">
+          <thead class="bg-slate-50 text-xs uppercase text-slate-500">
+            <tr>
+              <th class="text-left px-4 py-2">Cartão</th>
+              <th class="text-left px-4 py-2">Competência</th>
+              <th class="text-left px-4 py-2">Vencimento</th>
+              <th class="text-right px-4 py-2">Total</th>
+              <th class="text-right px-4 py-2">Linhas</th>
+              <th class="text-left px-4 py-2">Status</th>
+            </tr>
+          </thead>
+          <tbody id="list-body"></tbody>
+        </table>
+      </div>
+      <p class="text-xs text-slate-500">Rows whose amount changes are marked <span class="inline-block w-2 h-2 rounded-full bg-amber-400 align-middle"></span>.</p>
+    </section>
+
+    <section class="grid md:grid-cols-2 gap-6">
+      <div class="space-y-3">
+        <h2 class="text-xs font-black uppercase tracking-wider text-slate-500">/statements?id=… — detail header (refund-only bill)</h2>
+        <div class="bg-white rounded-2xl shadow-sm px-6 py-5 flex justify-between gap-4">
+          <div>
+            <h3 class="text-lg font-black">Nubank</h3>
+            <p class="text-xs text-slate-500 mt-1">Competência Nov/2026 · Vence em 15/11/2026</p>
+            <span class="inline-block mt-2 text-xs font-bold px-2 py-0.5 rounded-full bg-sky-100 text-sky-700">Aberta</span>
+          </div>
+          <div class="text-right">
+            <p id="detail-amount" class="text-2xl font-black font-mono"></p>
+            <p class="text-[10px] text-slate-500 mt-1">Soma dos lançamentos: <span class="font-mono">R$ 46,70</span></p>
+          </div>
+        </div>
+        <div class="bg-white rounded-2xl shadow-sm px-6 py-3 text-xs flex justify-between">
+          <span>05/11/2026 · ESTORNO COMPRA LOJA X</span>
+          <span class="font-mono font-black text-emerald-600">R$ 46,70</span>
+        </div>
+        <p class="text-xs text-slate-500">"Soma dos lançamentos" and the line itself stay in the transaction convention.</p>
+      </div>
+
+      <div class="space-y-3">
+        <h2 class="text-xs font-black uppercase tracking-wider text-slate-500">Absorbing statement — "Incorporada" header</h2>
+        <div class="bg-white rounded-2xl shadow-sm overflow-hidden">
+          <div class="px-6 py-3 bg-slate-50 flex justify-between items-baseline">
+            <p class="text-xs font-black uppercase flex items-center gap-2">
+              <i data-lucide="corner-down-right" class="w-4 h-4 opacity-50"></i>
+              Incorporada · Set/2026 <a class="underline font-normal text-[11px]" href="#">ver fatura</a>
+            </p>
+            <p id="absorbed-amount" class="font-mono font-black text-xs"></p>
+          </div>
+          <div class="px-6 py-3 text-xs flex justify-between">
+            <span>12/09/2026 · COMPRA DE SETEMBRO</span>
+            <span class="font-mono font-black text-rose-600">R$ -66,28</span>
+          </div>
+        </div>
+        <p class="text-xs text-slate-500">The absorbed cycle has no total; its header now reads as the 66,28 it added to the bill.</p>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    const rows = [
+      { card: "Nubank", comp: "Nov/2026", due: "15/11/2026", lines: 1, status: ["Aberta", "bg-sky-100 text-sky-700"],
+        before: "R$ 46,70", after: "R$ -46,70", note: "only line: +46,70 refund, no total" },
+      { card: "Itaú Card", comp: "Nov/2026", due: "20/11/2026", lines: 3, status: ["Aberta", "bg-sky-100 text-sky-700"],
+        before: "R$ -46,70", after: "R$ 46,70", note: "purchases summing -46,70, no total" },
+      { card: "Inter Card", comp: "Out/2026", due: "10/11/2026", lines: 42, status: ["Aguardando pagamento", "bg-amber-100 text-amber-700"],
+        before: "R$ 500,00", after: "R$ 500,00", note: "total_a_pagar 500,00 — unchanged" },
+      { card: "Amazon", comp: "Out/2026", due: "10/11/2026", lines: 0, status: ["Paga e conciliada", "bg-emerald-100 text-emerald-700"],
+        before: "R$ -226,32", after: "R$ -226,32", note: "total_a_pagar -226,32 — unchanged" }
+    ];
+
+    function render(mode) {
+      const body = document.getElementById("list-body");
+      body.innerHTML = rows.map((r) => {
+        const changed = r.before !== r.after;
+        const value = mode === "after" ? r.after : r.before;
+        return `
+          <tr class="border-t border-slate-100">
+            <td class="px-4 py-2 font-bold whitespace-nowrap">
+              ${changed ? '<span class="inline-block w-2 h-2 rounded-full bg-amber-400 mr-1 align-middle"></span>' : ""}${r.card}
+              <p class="text-[10px] font-normal text-slate-400">${r.note}</p>
+            </td>
+            <td class="px-4 py-2">${r.comp}</td>
+            <td class="px-4 py-2 text-slate-500">${r.due}</td>
+            <td class="px-4 py-2 text-right font-mono font-bold whitespace-nowrap">${value}</td>
+            <td class="px-4 py-2 text-right text-slate-400">${r.lines}</td>
+            <td class="px-4 py-2"><span class="text-xs font-bold px-2 py-0.5 rounded-full ${r.status[1]}">${r.status[0]}</span></td>
+          </tr>`;
+      }).join("");
+
+      document.getElementById("detail-amount").textContent = mode === "after" ? "R$ -46,70" : "R$ 46,70";
+      document.getElementById("absorbed-amount").textContent = mode === "after" ? "R$ 66,28" : "R$ -66,28";
+
+      const active = "bg-slate-800 text-white";
+      const idle = "text-slate-600";
+      document.getElementById("tab-before").className = `px-4 py-1.5 text-sm font-bold rounded-md ${mode === "before" ? active : idle}`;
+      document.getElementById("tab-after").className = `px-4 py-1.5 text-sm font-bold rounded-md ${mode === "after" ? active : idle}`;
+    }
+
+    document.getElementById("tab-before").addEventListener("click", () => render("before"));
+    document.getElementById("tab-after").addEventListener("click", () => render("after"));
+    render("after");
+    lucide.createIcons();
+  </script>
+</body>
+</html>

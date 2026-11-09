@@ -1415,7 +1415,7 @@ defmodule CashLensWeb.CreditCardStatementLive.Index do
                 </.link>
               </p>
               <p class="font-mono font-black text-xs">
-                {format_currency(group.amount || group.line_total)}
+                {format_currency(group.amount)}
               </p>
             </div>
             <p

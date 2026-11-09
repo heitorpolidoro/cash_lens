@@ -103,7 +103,7 @@ defmodule CashLensWeb.CreditCardStatementLiveTest do
           due_date: ~D[2026-03-10]
         })
 
-      cycle_transaction(open_statement, %{amount: "80.00", description: "Compra aberta"})
+      cycle_transaction(open_statement, %{amount: "-80.00", description: "Compra aberta"})
 
       statement_fixture(%{
         account: closed_account,
@@ -140,6 +140,40 @@ defmodule CashLensWeb.CreditCardStatementLiveTest do
       assert html =~ "Paga e conciliada"
       assert html =~ "R$ 80,00"
       assert html =~ "R$ 2.400,40"
+    end
+  end
+
+  describe "amount of a statement without a total" do
+    setup do
+      card = card_account("Nubank")
+
+      statement =
+        statement_fixture(%{
+          account: card,
+          total_a_pagar: nil,
+          competencia: ~D[2026-05-01],
+          due_date: ~D[2026-05-15]
+        })
+
+      cycle_transaction(statement, %{amount: "46.70", description: "ESTORNO"})
+
+      %{statement: statement}
+    end
+
+    test "a single credit shows as a credit in its row", %{conn: conn, statement: statement} do
+      {:ok, view, _html} = live(conn, ~p"/statements")
+
+      assert view |> element("#statement-row-#{statement.id}") |> render() =~ "R$ -46,70"
+    end
+
+    test "the detail header shows the credit and the raw line sum", %{
+      conn: conn,
+      statement: statement
+    } do
+      {:ok, _view, html} = live(conn, ~p"/statements?id=#{statement.id}")
+
+      assert html =~ ~r/text-2xl font-black font-mono">\s*R\$ -46,70/
+      assert html =~ "Soma dos lançamentos: R$ 46,70"
     end
   end
 
@@ -1096,7 +1130,14 @@ defmodule CashLensWeb.CreditCardStatementLiveTest do
           total_a_pagar: Decimal.new("300.00")
         })
 
-      setembro = statement_fixture(%{account: card, competencia: ~D[2026-09-01], due_date: nil})
+      setembro =
+        statement_fixture(%{
+          account: card,
+          competencia: ~D[2026-09-01],
+          due_date: nil,
+          total_a_pagar: nil
+        })
+
       agosto = statement_fixture(%{account: card, competencia: ~D[2026-08-01], due_date: nil})
 
       cycle_transaction(setembro, %{description: "COMPRA DE SETEMBRO", amount: "-66.28"})
@@ -1122,6 +1163,21 @@ defmodule CashLensWeb.CreditCardStatementLiveTest do
       html = render(live)
       assert html =~ "COMPRA DE AGOSTO"
       assert html =~ "COMPRA DE SETEMBRO"
+    end
+
+    test "each group header shows its amount in the bill convention", %{
+      conn: conn,
+      boleto: boleto,
+      setembro: setembro,
+      agosto: agosto
+    } do
+      {:ok, live, _html} = live(conn, ~p"/statements?id=#{boleto.id}")
+
+      assert live |> element("#absorbed-group-#{setembro.id} p.font-mono.text-xs") |> render() =~
+               "R$ 66,28"
+
+      assert live |> element("#absorbed-group-#{agosto.id} p.font-mono.text-xs") |> render() =~
+               "R$ 100,00"
     end
 
     test "the groups run oldest first", %{
