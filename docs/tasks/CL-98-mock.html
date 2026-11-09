@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>CL-98 — Nova fatura não sobrescreve fatura existente</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+</head>
+<body class="bg-slate-100 text-slate-800 text-sm">
+  <div class="max-w-5xl mx-auto py-6 space-y-4">
+    <div class="bg-white rounded-2xl border border-slate-300 p-4">
+      <h1 class="text-base font-black uppercase">CL-98 — mock</h1>
+      <p class="text-xs text-slate-500 mt-1">
+        Tela <span class="font-mono">/statements</span>, modal "Nova fatura". Escolha o cenário:
+      </p>
+      <div class="flex flex-wrap gap-2 mt-3" id="tabs">
+        <button data-tab="refused" class="tab-btn px-3 py-1 rounded-lg text-xs font-bold">1 · Ciclo já tem fatura (novo)</button>
+        <button data-tab="refused-due" class="tab-btn px-3 py-1 rounded-lg text-xs font-bold">2 · Sem competência, mesmo vencimento (novo)</button>
+        <button data-tab="created" class="tab-btn px-3 py-1 rounded-lg text-xs font-bold">3 · Ciclo livre — criada (sem mudança)</button>
+        <button data-tab="before" class="tab-btn px-3 py-1 rounded-lg text-xs font-bold">Antes (bug)</button>
+      </div>
+      <p id="scenario-note" class="text-[11px] text-slate-500 mt-3"></p>
+    </div>
+
+    <!-- Statements screen -->
+    <div class="relative bg-white rounded-2xl border border-slate-300 shadow-sm overflow-hidden">
+      <div id="flash" class="hidden m-4 px-4 py-2 rounded-lg bg-sky-100 text-sky-900 text-xs font-bold flex items-center gap-2">
+        <i data-lucide="info" class="w-4 h-4"></i><span id="flash-text"></span>
+      </div>
+
+      <div class="px-6 py-4 border-b border-slate-200 flex items-baseline justify-between">
+        <h2 class="text-xs font-black uppercase tracking-wider">Faturas (<span id="count"></span>)</h2>
+        <button id="open-modal" class="px-2 py-1 rounded-md bg-indigo-600 text-white text-xs font-bold flex items-center gap-1">
+          <i data-lucide="plus" class="w-3 h-3"></i> Nova fatura
+        </button>
+      </div>
+      <table class="w-full text-xs">
+        <thead>
+          <tr class="text-[10px] uppercase text-slate-500 text-left">
+            <th class="px-4 py-2">Cartão</th><th>Competência</th><th>Vencimento</th>
+            <th class="text-right">Total</th><th class="text-right pr-4">Linhas</th><th>Origem</th>
+          </tr>
+        </thead>
+        <tbody id="rows"></tbody>
+      </table>
+
+      <!-- Detail stub (after "Abrir fatura existente") -->
+      <div id="detail" class="hidden p-6 space-y-2">
+        <button id="back" class="text-xs flex items-center gap-1 text-slate-600"><i data-lucide="arrow-left" class="w-4 h-4"></i> Voltar</button>
+        <h1 class="text-xl font-black uppercase">Nubank</h1>
+        <p class="text-xs text-slate-500" id="detail-sub"></p>
+        <p class="text-2xl font-black font-mono" id="detail-total"></p>
+        <p class="text-[11px] text-slate-500">Edite o total pelo lápis e inclua compras em "Incluir lançamentos na fatura" — esta é a fatura existente, intocada.</p>
+      </div>
+
+      <!-- Modal -->
+      <div id="modal" class="hidden absolute inset-0 bg-black/40 flex items-start justify-center pt-10">
+        <div class="bg-white rounded-2xl shadow-xl w-full max-w-3xl p-6">
+          <h3 class="text-sm font-black uppercase">Nova fatura</h3>
+          <p class="text-[11px] text-slate-500 mt-0.5 mb-4">
+            Registrada como <span class="font-mono">manual</span>. Se o pagamento já estiver lançado com o valor exato, ele é vinculado automaticamente.
+          </p>
+
+          <div id="error" class="hidden mb-3 px-4 py-3 rounded-lg bg-red-100 text-red-900 text-xs">
+            <p id="error-text"></p>
+            <a href="#" id="open-existing-statement" class="mt-1 inline-flex items-center gap-1 font-bold underline">
+              <i data-lucide="external-link" class="w-3 h-3"></i> Abrir fatura existente
+            </a>
+          </div>
+
+          <form id="form" class="space-y-4">
+            <div class="grid grid-cols-4 gap-3">
+              <label class="text-xs">Cartão
+                <select id="f-card" class="mt-1 w-full border rounded-md px-2 py-1"><option>Nubank</option><option>Itaú Black</option></select>
+              </label>
+              <label class="text-xs">Competência
+                <input id="f-comp" type="month" class="mt-1 w-full border rounded-md px-2 py-1" />
+              </label>
+              <label class="text-xs">Vencimento
+                <input id="f-due" type="date" class="mt-1 w-full border rounded-md px-2 py-1" />
+              </label>
+              <label class="text-xs">Total da fatura
+                <input id="f-total" type="text" placeholder="0,00" class="mt-1 w-full border rounded-md px-2 py-1" />
+              </label>
+            </div>
+            <div class="border-t pt-3">
+              <span class="text-xs font-black uppercase text-slate-500">Lançamentos do ciclo</span>
+              <div class="grid grid-cols-12 gap-2 mt-2">
+                <input value="2026-09-02" type="date" class="col-span-3 border rounded-md px-2 py-1 text-xs" />
+                <input value="COMPRA TESTE" class="col-span-5 border rounded-md px-2 py-1 text-xs" />
+                <select class="col-span-2 border rounded-md px-2 py-1 text-xs"><option>Compra</option><option>Crédito</option></select>
+                <input value="80,50" class="col-span-2 border rounded-md px-2 py-1 text-xs" />
+              </div>
+            </div>
+            <div class="flex gap-2 pt-2">
+              <button type="submit" class="flex-1 bg-indigo-600 text-white rounded-md py-1.5 text-xs font-bold">Criar fatura</button>
+              <button type="button" id="cancel" class="px-3 text-xs">Cancelar</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const initialRows = [
+      { id: "s1", card: "Nubank", comp: "2026-09", due: "2026-09-15", total: "R$ 100,00", lines: 1, source: "fatura-nubank-set.pdf" },
+      { id: "s2", card: "Nubank", comp: null, due: "2026-10-15", total: "R$ 42,10", lines: 3, source: "manual" },
+      { id: "s3", card: "Itaú Black", comp: "2026-09", due: "2026-09-10", total: "R$ 1.230,00", lines: 12, source: "itau-set.pdf" }
+    ];
+    const scenarios = {
+      refused: {
+        note: "Cartão Nubank, competência 2026-09 (já existe, importada) e total em branco. Nada é salvo; o formulário fica preenchido.",
+        form: { comp: "2026-09", due: "2026-09-20", total: "" },
+        error: "Já existe uma fatura de Nubank para Set/26, vencimento 15/09/2026. Nada foi salvo.",
+        existing: "s1"
+      },
+      "refused-due": {
+        note: "Competência em branco e vencimento 15/10/2026, igual a uma fatura Nubank sem competência. Mesma recusa.",
+        form: { comp: "", due: "2026-10-15", total: "10,00" },
+        error: "Já existe uma fatura de Nubank para o vencimento 15/10/2026. Nada foi salvo.",
+        existing: "s2"
+      },
+      created: {
+        note: "Ciclo Nov/26 sem fatura: comportamento atual mantido — nova linha na tabela e o aviso \"Fatura criada.\".",
+        form: { comp: "2026-11", due: "2026-11-15", total: "80,50" },
+        created: true
+      },
+      before: {
+        note: "Hoje: a mesma submissão do cenário 1 sobrescreve a fatura importada (total apagado, origem vira \"manual\", linha anexada) e ainda diz \"Fatura criada.\".",
+        form: { comp: "2026-09", due: "2026-09-20", total: "" },
+        overwrite: true
+      }
+    };
+
+    let rows = [];
+    let current = "refused";
+    const $ = (id) => document.getElementById(id);
+    const compLabel = (c) => {
+      if (!c) return "—";
+      const m = ["Jan","Fev","Mar","Abr","Mai","Jun","Jul","Ago","Set","Out","Nov","Dez"];
+      const [y, mm] = c.split("-");
+      return m[Number(mm) - 1] + "/" + y.slice(2);
+    };
+    const dateLabel = (d) => d ? d.split("-").reverse().join("/") : "—";
+
+    function renderRows(highlightId) {
+      $("count").textContent = rows.length;
+      $("rows").innerHTML = rows.map((r) => `
+        <tr class="border-t ${r.id === highlightId ? "bg-amber-50" : ""}">
+          <td class="px-4 py-2 font-bold">${r.card}</td>
+          <td>${compLabel(r.comp)}</td>
+          <td class="text-slate-500">${dateLabel(r.due)}</td>
+          <td class="text-right font-mono font-bold">${r.total}</td>
+          <td class="text-right pr-4 text-slate-500">${r.lines}</td>
+          <td class="text-[11px] ${r.source === "manual" ? "font-mono" : "text-slate-500"}">${r.source}</td>
+        </tr>`).join("");
+    }
+
+    function reset(name) {
+      current = name;
+      rows = initialRows.map((r) => ({ ...r }));
+      document.querySelectorAll(".tab-btn").forEach((b) => {
+        b.className = "tab-btn px-3 py-1 rounded-lg text-xs font-bold " +
+          (b.dataset.tab === name ? "bg-indigo-600 text-white" : "bg-slate-200");
+      });
+      const s = scenarios[name];
+      $("scenario-note").textContent = s.note;
+      $("flash").classList.add("hidden");
+      $("error").classList.add("hidden");
+      $("detail").classList.add("hidden");
+      $("rows").parentElement.classList.remove("hidden");
+      $("f-comp").value = s.form.comp;
+      $("f-due").value = s.form.due;
+      $("f-total").value = s.form.total;
+      renderRows();
+      $("modal").classList.remove("hidden");
+    }
+
+    function flash(text) {
+      $("flash-text").textContent = text;
+      $("flash").classList.remove("hidden");
+    }
+
+    $("form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const s = scenarios[current];
+      if (s.error) {
+        $("error-text").textContent = s.error;
+        $("error").classList.remove("hidden");
+        renderRows(s.existing);
+      } else if (s.created) {
+        rows.unshift({ id: "new", card: "Nubank", comp: s.form.comp, due: s.form.due, total: "R$ 80,50", lines: 1, source: "manual" });
+        $("modal").classList.add("hidden");
+        renderRows("new");
+        flash("Fatura criada.");
+      } else if (s.overwrite) {
+        const r = rows.find((x) => x.id === "s1");
+        r.total = "—"; r.due = "2026-09-20"; r.source = "manual"; r.lines = 2;
+        $("modal").classList.add("hidden");
+        renderRows("s1");
+        flash("Fatura criada.");
+      }
+    });
+
+    $("open-existing-statement").addEventListener("click", (e) => {
+      e.preventDefault();
+      const r = rows.find((x) => x.id === scenarios[current].existing);
+      $("modal").classList.add("hidden");
+      $("rows").parentElement.classList.add("hidden");
+      $("detail").classList.remove("hidden");
+      $("detail-sub").textContent = (r.comp ? "Competência " + compLabel(r.comp) + " · " : "") + "Vence em " + dateLabel(r.due) + " · " + r.source;
+      $("detail-total").textContent = r.total;
+    });
+
+    $("back").addEventListener("click", () => {
+      $("detail").classList.add("hidden");
+      $("rows").parentElement.classList.remove("hidden");
+      renderRows();
+    });
+    $("cancel").addEventListener("click", () => $("modal").classList.add("hidden"));
+    $("open-modal").addEventListener("click", () => reset(current));
+    document.querySelectorAll(".tab-btn").forEach((b) => b.addEventListener("click", () => reset(b.dataset.tab)));
+
+    reset("refused");
+    lucide.createIcons();
+  </script>
+</body>
+</html>

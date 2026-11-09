@@ -418,6 +418,136 @@ defmodule CashLensWeb.CreditCardStatementLiveTest do
       statement = Repo.one!(from(s in Statement, where: s.account_id == ^card.id))
       assert statement.payment_transaction_id == payment.id
     end
+
+    test "refuses a cycle that already has a statement and changes nothing", %{
+      conn: conn,
+      card: card
+    } do
+      existing =
+        statement_fixture(%{
+          account: card,
+          competencia: ~D[2026-09-01],
+          due_date: ~D[2026-09-15],
+          total_a_pagar: Decimal.new("100.00"),
+          source_file: "fatura.pdf"
+        })
+
+      {:ok, view, _html} = live(conn, ~p"/statements")
+      view |> element("button[phx-click='new_statement']") |> render_click()
+
+      html =
+        view
+        |> form("#new-statement-modal form", %{
+          "account_id" => card.id,
+          "competencia" => "2026-09",
+          "due_date" => "2026-09-20",
+          "total_a_pagar" => "",
+          "lines" => %{
+            "0" => %{
+              "date" => "2026-09-02",
+              "description" => "COMPRA DIGITADA",
+              "amount" => "5,00",
+              "kind" => "compra"
+            }
+          }
+        })
+        |> render_submit()
+
+      assert html =~ "Já existe uma fatura de Nubank para Set/26, vencimento 15/09/2026."
+      assert html =~ "Nada foi salvo."
+      refute html =~ "Fatura criada."
+      # The typed values stay in the form.
+      assert html =~ "COMPRA DIGITADA"
+
+      reloaded = Repo.get!(Statement, existing.id)
+      assert Decimal.equal?(reloaded.total_a_pagar, "100.00")
+      assert reloaded.due_date == ~D[2026-09-15]
+      assert reloaded.source_file == "fatura.pdf"
+      assert Repo.aggregate(Statement, :count) == 1
+      refute Repo.exists?(from(t in Transaction, where: t.description == "COMPRA DIGITADA"))
+
+      assert view
+             |> element("#open-existing-statement")
+             |> render() =~ ~s(href="/statements?id=#{existing.id}")
+
+      view |> element("#open-existing-statement") |> render_click()
+
+      assert_patch(view, ~p"/statements?id=#{existing.id}")
+      refute has_element?(view, "#new-statement-modal")
+      assert render(view) =~ "Vence em 15/09/2026"
+    end
+
+    test "names the due date when the existing statement has no competência", %{
+      conn: conn,
+      card: card
+    } do
+      statement_fixture(%{
+        account: card,
+        competencia: nil,
+        due_date: ~D[2026-09-15],
+        total_a_pagar: Decimal.new("100.00")
+      })
+
+      {:ok, view, _html} = live(conn, ~p"/statements")
+      view |> element("button[phx-click='new_statement']") |> render_click()
+
+      html =
+        view
+        |> form("#new-statement-modal form", %{
+          "account_id" => card.id,
+          "competencia" => "",
+          "due_date" => "2026-09-15",
+          "total_a_pagar" => "1,00"
+        })
+        |> render_submit()
+
+      assert html =~
+               "Já existe uma fatura de Nubank para o vencimento 15/09/2026. Nada foi salvo."
+
+      refute html =~ "Fatura criada."
+      assert Repo.aggregate(Statement, :count) == 1
+    end
+
+    test "names only the competência when the existing statement has no due date", %{
+      conn: conn,
+      card: card
+    } do
+      statement_fixture(%{account: card, competencia: ~D[2026-09-01], due_date: nil})
+
+      {:ok, view, _html} = live(conn, ~p"/statements")
+      view |> element("button[phx-click='new_statement']") |> render_click()
+
+      html =
+        view
+        |> form("#new-statement-modal form", %{
+          "account_id" => card.id,
+          "competencia" => "2026-09",
+          "due_date" => "",
+          "total_a_pagar" => ""
+        })
+        |> render_submit()
+
+      assert html =~ "Já existe uma fatura de Nubank para Set/26. Nada foi salvo."
+    end
+
+    test "Cancelar after a refusal drops the error and the link", %{conn: conn, card: card} do
+      statement_fixture(%{account: card, competencia: ~D[2026-09-01]})
+
+      {:ok, view, _html} = live(conn, ~p"/statements")
+      view |> element("button[phx-click='new_statement']") |> render_click()
+
+      view
+      |> form("#new-statement-modal form", %{"account_id" => card.id, "competencia" => "2026-09"})
+      |> render_submit()
+
+      assert has_element?(view, "#open-existing-statement")
+
+      view |> element("#new-statement-modal button", "Cancelar") |> render_click()
+      view |> element("button[phx-click='new_statement']") |> render_click()
+
+      refute has_element?(view, "#open-existing-statement")
+      refute render(view) =~ "Nada foi salvo."
+    end
   end
 
   describe "unlinked payments" do

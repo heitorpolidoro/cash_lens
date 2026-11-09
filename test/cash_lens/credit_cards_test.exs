@@ -44,6 +44,164 @@ defmodule CashLens.CreditCardsTest do
     assert result.id == newer.id
   end
 
+  test "create_statement/2 updates the cycle's existing statement instead of inserting another" do
+    account = CashLens.AccountsFixtures.account_fixture(%{is_credit_card: true})
+
+    {:ok, first} =
+      CreditCards.create_statement(user(), %{
+        account_id: account.id,
+        competencia: ~D[2026-09-01],
+        due_date: ~D[2026-09-15],
+        total_a_pagar: Decimal.new("100.00"),
+        source_file: "fatura.pdf"
+      })
+
+    {:ok, second} =
+      CreditCards.create_statement(user(), %{
+        account_id: account.id,
+        competencia: ~D[2026-09-01],
+        due_date: ~D[2026-09-15],
+        total_a_pagar: Decimal.new("150.00"),
+        source_file: "fatura-corrigida.pdf"
+      })
+
+    assert second.id == first.id
+    assert Decimal.equal?(CreditCards.get_statement!(user(), first.id).total_a_pagar, "150.00")
+    assert CashLens.Repo.aggregate(Statement, :count) == 1
+  end
+
+  describe "create_manual_statement/3 on a cycle that already has a statement" do
+    alias CashLens.Transactions.Transaction
+
+    setup do
+      %{account: CashLens.AccountsFixtures.account_fixture(%{is_credit_card: true})}
+    end
+
+    defp existing_statement(account, attrs) do
+      {:ok, statement} =
+        CreditCards.create_statement(
+          user(),
+          Map.merge(
+            %{
+              account_id: account.id,
+              due_date: ~D[2026-09-15],
+              total_a_pagar: Decimal.new("100.00"),
+              source_file: "fatura.pdf"
+            },
+            attrs
+          )
+        )
+
+      CashLens.TransactionsFixtures.transaction_fixture(%{
+        account_id: account.id,
+        import_batch_id: statement.id,
+        date: ~D[2026-09-02],
+        description: "COMPRA IMPORTADA",
+        amount: "-100.00"
+      })
+
+      CashLens.Repo.get!(Statement, statement.id)
+    end
+
+    defp manual_line,
+      do: [%{date: ~D[2026-09-03], description: "COMPRA DIGITADA", amount: Decimal.new("-5.00")}]
+
+    defp assert_untouched(existing, tx_count) do
+      reloaded = CashLens.Repo.get!(Statement, existing.id)
+      assert reloaded.total_a_pagar == existing.total_a_pagar
+      assert reloaded.due_date == existing.due_date
+      assert reloaded.source_file == existing.source_file
+      assert reloaded.updated_at == existing.updated_at
+      assert CashLens.Repo.aggregate(Statement, :count) == 1
+      assert CashLens.Repo.aggregate(Transaction, :count) == tx_count
+    end
+
+    test "refuses by competência and writes nothing", %{account: account} do
+      existing = existing_statement(account, %{competencia: ~D[2026-09-01]})
+      tx_count = CashLens.Repo.aggregate(Transaction, :count)
+      existing_id = existing.id
+
+      assert {:error, {:already_exists, %Statement{id: ^existing_id}}} =
+               CreditCards.create_manual_statement(
+                 user(),
+                 %{
+                   account_id: account.id,
+                   competencia: ~D[2026-09-01],
+                   due_date: ~D[2026-09-20],
+                   total_a_pagar: nil
+                 },
+                 manual_line()
+               )
+
+      assert_untouched(existing, tx_count)
+    end
+
+    test "refuses by due date when neither has a competência", %{account: account} do
+      existing = existing_statement(account, %{competencia: nil})
+      tx_count = CashLens.Repo.aggregate(Transaction, :count)
+      existing_id = existing.id
+
+      assert {:error, {:already_exists, %Statement{id: ^existing_id}}} =
+               CreditCards.create_manual_statement(
+                 user(),
+                 %{
+                   account_id: account.id,
+                   competencia: nil,
+                   due_date: ~D[2026-09-15],
+                   total_a_pagar: Decimal.new("1.00")
+                 },
+                 manual_line()
+               )
+
+      assert_untouched(existing, tx_count)
+    end
+
+    test "an absorbed statement still counts as existing", %{account: account} do
+      existing = existing_statement(account, %{competencia: ~D[2026-09-01]})
+
+      target =
+        statement_fixture(%{
+          account: account,
+          competencia: ~D[2026-10-01],
+          due_date: ~D[2026-10-15]
+        })
+
+      existing
+      |> Ecto.Changeset.change(absorbed_by_statement_id: target.id)
+      |> CashLens.Repo.update!()
+
+      assert {:error, {:already_exists, %Statement{}}} =
+               CreditCards.create_manual_statement(user(), %{
+                 account_id: account.id,
+                 competencia: ~D[2026-09-01],
+                 due_date: ~D[2026-09-15],
+                 total_a_pagar: nil
+               })
+    end
+
+    test "a new cycle is inserted as manual with its lines", %{account: account} do
+      existing = existing_statement(account, %{competencia: ~D[2026-09-01]})
+
+      assert {:ok, %Statement{} = created} =
+               CreditCards.create_manual_statement(
+                 user(),
+                 %{
+                   account_id: account.id,
+                   competencia: ~D[2026-10-01],
+                   due_date: ~D[2026-10-15],
+                   total_a_pagar: Decimal.new("5.00")
+                 },
+                 manual_line()
+               )
+
+      assert created.id != existing.id
+      assert created.source_file == "manual"
+
+      assert [%Transaction{description: "COMPRA DIGITADA"}] =
+               CashLens.Repo.all(from(t in Transaction, where: t.import_batch_id == ^created.id))
+    end
+  end
+
   test "statement_status is :open without a payment" do
     s = statement_fixture(%{payment_transaction_id: nil})
     assert CreditCards.statement_status(s, Decimal.new("100.00")) == :open

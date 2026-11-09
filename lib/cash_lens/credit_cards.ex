@@ -541,17 +541,20 @@ defmodule CashLens.CreditCards do
   id, exactly as an imported cycle would be. The whole thing is one
   transaction: a bad line leaves no half-made statement behind.
 
+  Never merges into an existing cycle: when the card already has a statement
+  for the cycle (the same account + competência, or the same account + due
+  date among statements without a competência — the key `create_statement/2`
+  uses), it returns `{:error, {:already_exists, statement}}` carrying that
+  statement and writes nothing. `{:ok, statement}` therefore always means a new
+  row was inserted. Imports keep the upsert of `create_statement/2`.
+
   Exists because a bank app will refuse to produce a PDF for a small or
   negative bill, which leaves the payment in the account with nothing to
   reconcile against.
   """
   def create_manual_statement(%User{} = user, attrs, lines \\ []) do
     Multi.new()
-    |> Multi.run(:statement, fn _repo, _ ->
-      attrs
-      |> Map.put(:source_file, @manual_source)
-      |> then(&create_statement(user, &1))
-    end)
+    |> Multi.run(:statement, fn _repo, _ -> insert_manual_statement(user, attrs) end)
     |> Multi.run(:lines, fn _repo, %{statement: statement} ->
       insert_manual_lines(user, statement, lines)
     end)
@@ -564,6 +567,22 @@ defmodule CashLens.CreditCards do
 
       {:error, _step, reason, _} ->
         {:error, reason}
+    end
+  end
+
+  defp insert_manual_statement(user, attrs) do
+    account_id = Map.get(attrs, :account_id)
+    competencia = Map.get(attrs, :competencia)
+    due_date = Map.get(attrs, :due_date)
+
+    case find_existing_statement(user, account_id, competencia, due_date) do
+      %Statement{} = existing ->
+        {:error, {:already_exists, existing}}
+
+      nil ->
+        %Statement{user_id: user.id}
+        |> Statement.changeset(Map.put(attrs, :source_file, @manual_source))
+        |> Repo.insert()
     end
   end
 

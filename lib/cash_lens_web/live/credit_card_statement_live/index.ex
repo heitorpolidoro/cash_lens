@@ -16,7 +16,7 @@ defmodule CashLensWeb.CreditCardStatementLive.Index do
      |> assign(:candidates, [])
      |> assign(:new_statement, nil)
      |> assign(:new_lines, [])
-     |> assign(:new_error, nil)
+     |> put_new_error(nil)
      |> assign(:editing_total, nil)
      |> assign(:total_error, nil)
      |> assign(:search, "")
@@ -29,7 +29,9 @@ defmodule CashLensWeb.CreditCardStatementLive.Index do
   def handle_params(%{"id" => id}, _url, socket) do
     case fetch_detail(socket, id) do
       {:ok, detail} ->
-        {:noreply, assign_detail(socket, detail)}
+        # Opening a statement (e.g. from the "Nova fatura" refusal's link)
+        # replaces the modal.
+        {:noreply, socket |> close_new_statement() |> assign_detail(detail)}
 
       :error ->
         {:noreply,
@@ -61,11 +63,11 @@ defmodule CashLensWeb.CreditCardStatementLive.Index do
        "total_a_pagar" => ""
      })
      |> assign(:new_lines, [blank_line()])
-     |> assign(:new_error, nil)}
+     |> put_new_error(nil)}
   end
 
   def handle_event("close_new", _params, socket) do
-    {:noreply, socket |> assign(:new_statement, nil) |> assign(:new_error, nil)}
+    {:noreply, close_new_statement(socket)}
   end
 
   def handle_event("edit_total", _params, socket) do
@@ -206,7 +208,7 @@ defmodule CashLensWeb.CreditCardStatementLive.Index do
          socket
          |> assign(:new_statement, header)
          |> assign(:new_lines, lines)
-         |> assign(:new_error, message)}
+         |> put_new_error(message)}
 
       {:ok, attrs} ->
         case CreditCards.create_manual_statement(
@@ -217,17 +219,23 @@ defmodule CashLensWeb.CreditCardStatementLive.Index do
           {:ok, _statement} ->
             {:noreply,
              socket
-             |> assign(:new_statement, nil)
-             |> assign(:new_error, nil)
+             |> close_new_statement()
              |> put_flash(:info, "Fatura criada.")
              |> load_statements()}
+
+          {:error, {:already_exists, existing}} ->
+            {:noreply,
+             socket
+             |> assign(:new_statement, header)
+             |> assign(:new_lines, lines)
+             |> put_new_error(already_exists_message(socket.assigns.cards, existing), existing.id)}
 
           {:error, _reason} ->
             {:noreply,
              socket
              |> assign(:new_statement, header)
              |> assign(:new_lines, lines)
-             |> assign(:new_error, "Não foi possível criar a fatura. Revise os valores.")}
+             |> put_new_error("Não foi possível criar a fatura. Revise os valores.")}
         end
     end
   end
@@ -246,7 +254,7 @@ defmodule CashLensWeb.CreditCardStatementLive.Index do
      socket
      |> assign(:new_statement, nil)
      |> assign(:new_lines, [])
-     |> assign(:new_error, nil)
+     |> put_new_error(nil)
      |> assign(:search, "")
      |> assign(:card_filter, "")
      |> assign(:status_filter, "")
@@ -378,6 +386,39 @@ defmodule CashLensWeb.CreditCardStatementLive.Index do
     |> assign(:unlinked_payments, CreditCards.unlinked_card_payments(user))
     |> apply_filters()
   end
+
+  # The modal's error banner; `existing_id` is the statement that already holds
+  # the submitted cycle, offered as a link when present.
+  defp put_new_error(socket, message, existing_id \\ nil) do
+    socket
+    |> assign(:new_error, message)
+    |> assign(:new_existing_id, existing_id)
+  end
+
+  defp close_new_statement(socket) do
+    socket |> assign(:new_statement, nil) |> put_new_error(nil)
+  end
+
+  # Names the statement that already holds the cycle, so the operator can open
+  # it instead of having it silently overwritten.
+  defp already_exists_message(cards, existing) do
+    card =
+      case Enum.find(cards, &(&1.id == existing.account_id)) do
+        nil -> "este cartão"
+        account -> account.name
+      end
+
+    "Já existe uma fatura de #{card} para #{existing_cycle(existing)}. Nada foi salvo."
+  end
+
+  defp existing_cycle(%{competencia: nil, due_date: due_date}),
+    do: "o vencimento #{format_date(due_date)}"
+
+  defp existing_cycle(%{competencia: competencia, due_date: nil}),
+    do: format_competencia(competencia)
+
+  defp existing_cycle(%{competencia: competencia, due_date: due_date}),
+    do: "#{format_competencia(competencia)}, vencimento #{format_date(due_date)}"
 
   defp blank_line, do: %{"date" => "", "description" => "", "amount" => "", "kind" => "compra"}
 
@@ -932,7 +973,17 @@ defmodule CashLensWeb.CreditCardStatementLive.Index do
               lançado com o valor exato, ele é vinculado automaticamente.
             </p>
 
-            <p :if={@new_error} class="alert alert-error text-xs mb-3">{@new_error}</p>
+            <div :if={@new_error} class="alert alert-error text-xs mb-3 flex-col items-start gap-1">
+              <p>{@new_error}</p>
+              <.link
+                :if={@new_existing_id}
+                id="open-existing-statement"
+                patch={~p"/statements?id=#{@new_existing_id}"}
+                class="inline-flex items-center gap-1 font-bold underline"
+              >
+                <.icon name="hero-arrow-top-right-on-square" class="size-3" /> Abrir fatura existente
+              </.link>
+            </div>
 
             <form phx-change="validate_new" phx-submit="save_new" class="space-y-4">
               <div class="grid grid-cols-1 sm:grid-cols-4 gap-3">

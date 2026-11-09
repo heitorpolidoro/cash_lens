@@ -48,7 +48,8 @@ What Cash Lens does today, one short line per observable behavior, each with a `
 - Imports are stored per user. (`test/cash_lens/parsers/import_per_user_test.exs`)
 
 ## Credit-card statements
-- A statement (fatura) is created for an account and cycle, or the existing one for that cycle is updated. (`lib/cash_lens/credit_cards.ex`)
+- An imported statement (fatura) is created for an account and cycle, or the existing one for that cycle is updated; a hand-typed one is never merged into an existing cycle. (`lib/cash_lens/credit_cards.ex`)
+- "Nova fatura" refuses a card and cycle that already has a statement, names it with a link to open it, and changes nothing. (`lib/cash_lens_web/live/credit_card_statement_live/index.ex`)
 - On import, a statement is auto-linked to its exact-amount payment. (`lib/cash_lens/credit_cards/matcher.ex`)
 - A statement can be absorbed by another statement, by hand or automatically, and the absorption can be undone. (`lib/cash_lens/credit_cards.ex`)
 - The statements screen lists statements per card with their lifecycle. (`lib/cash_lens_web/live/credit_card_statement_live/index.ex`)
