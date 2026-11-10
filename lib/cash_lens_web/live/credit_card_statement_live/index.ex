@@ -53,15 +53,10 @@ defmodule CashLensWeb.CreditCardStatementLive.Index do
   end
 
   @impl true
-  def handle_event("new_statement", _params, socket) do
+  def handle_event("new_statement", params, socket) do
     {:noreply,
      socket
-     |> assign(:new_statement, %{
-       "account_id" => "",
-       "competencia" => "",
-       "due_date" => "",
-       "total_a_pagar" => ""
-     })
+     |> assign(:new_statement, new_statement_header(socket, params))
      |> assign(:new_lines, [blank_line()])
      |> put_new_error(nil)}
   end
@@ -421,6 +416,67 @@ defmodule CashLensWeb.CreditCardStatementLive.Index do
     do: "#{format_competencia(competencia)}, vencimento #{format_date(due_date)}"
 
   defp blank_line, do: %{"date" => "", "description" => "", "amount" => "", "kind" => "compra"}
+
+  @blank_header %{
+    "account_id" => "",
+    "competencia" => "",
+    "due_date" => "",
+    "total_a_pagar" => ""
+  }
+
+  # Opened from an awaiting cycle's badge, the form starts with everything the
+  # app already knows about that bill. An id that no longer names an awaiting
+  # cycle (imported meanwhile, stale screen) opens the blank form instead.
+  defp new_statement_header(socket, %{"account_id" => account_id}) do
+    case Enum.find(
+           socket.assigns.pending,
+           &(&1.lifecycle == :awaiting and &1.account.id == account_id)
+         ) do
+      nil -> @blank_header
+      entry -> prefilled_header(socket.assigns.current_user, entry)
+    end
+  end
+
+  defp new_statement_header(_socket, _params), do: @blank_header
+
+  defp prefilled_header(user, %{account: card, competencia: competencia}) do
+    %{
+      "account_id" => card.id,
+      "competencia" => Calendar.strftime(competencia, "%Y-%m"),
+      "due_date" => derive_due_date(competencia, card.due_day),
+      "total_a_pagar" => derive_prefill_total(current_balance(user, card))
+    }
+  end
+
+  # The latest computed month is the card's balance today; a card that has
+  # never been computed only has its opening balance.
+  defp current_balance(user, card) do
+    case CashLens.Accounting.get_latest_balance_for_account(user, card.id) do
+      nil -> card.balance
+      balance -> balance.final_balance
+    end
+  end
+
+  @doc false
+  # The card's due day inside the competência month, clamped to the month's
+  # last day (a 31 in April is the 30th). Blank when the card has none.
+  def derive_due_date(_competencia, nil), do: ""
+
+  def derive_due_date(%Date{} = competencia, due_day) do
+    day = min(due_day, Date.days_in_month(competencia))
+    competencia.year |> Date.new!(competencia.month, day) |> Date.to_iso8601()
+  end
+
+  @doc false
+  # What the bill owes is the card balance with its sign flipped: a card
+  # holding 226.32 of credit prefills -226.32, one owing 500.00 prefills 500.00.
+  def derive_prefill_total(nil), do: "0.00"
+
+  def derive_prefill_total(%Decimal{} = balance) do
+    if Decimal.equal?(balance, 0),
+      do: "0.00",
+      else: balance |> Decimal.negate() |> Decimal.to_string(:normal)
+  end
 
   defp lines_from_params(params) do
     params
@@ -832,7 +888,12 @@ defmodule CashLensWeb.CreditCardStatementLive.Index do
                 >
                   Limpar filtros
                 </button>
-                <button type="button" phx-click="new_statement" class="btn btn-primary btn-xs">
+                <button
+                  id="btn-new-statement"
+                  type="button"
+                  phx-click="new_statement"
+                  class="btn btn-primary btn-xs"
+                >
                   <.icon name="hero-plus" class="size-3" /> Nova fatura
                 </button>
               </div>
@@ -913,7 +974,27 @@ defmodule CashLensWeb.CreditCardStatementLive.Index do
                     {if entry.amount, do: format_currency(entry.amount), else: "—"}
                   </td>
                   <td class="text-right opacity-50">{entry.line_count}</td>
-                  <td><.badge lifecycle={entry.lifecycle} /></td>
+                  <td>
+                    <%!--
+                      A closed cycle with no bill is the one thing on this row
+                      that can be acted on: typing that bill by hand.
+                    --%>
+                    <button
+                      :if={is_nil(entry.statement) and entry.lifecycle == :awaiting}
+                      id={"awaiting-badge-#{entry.account.id}"}
+                      type="button"
+                      phx-click="new_statement"
+                      phx-value-account_id={entry.account.id}
+                      title="Criar a fatura deste ciclo"
+                      class="badge badge-error badge-outline badge-sm font-bold cursor-pointer hover:bg-error hover:text-error-content transition-colors"
+                    >
+                      Aguardando fatura
+                    </button>
+                    <.badge
+                      :if={not (is_nil(entry.statement) and entry.lifecycle == :awaiting)}
+                      lifecycle={entry.lifecycle}
+                    />
+                  </td>
                   <td class="text-xs">
                     <span :if={is_nil(entry.statement)} class="opacity-30 italic">—</span>
                     <div :if={entry.payment} class="whitespace-nowrap">

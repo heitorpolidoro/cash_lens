@@ -54,6 +54,7 @@ What Cash Lens does today, one short line per observable behavior, each with a `
 - A statement can be absorbed by another statement, by hand or automatically, and the absorption can be undone. (`lib/cash_lens/credit_cards.ex`)
 - The statements screen lists statements per card with their lifecycle. (`lib/cash_lens_web/live/credit_card_statement_live/index.ex`)
 - A statement without a total shows the negated sum of its lines as its amount (positive = owed, negative = credit), the same convention as a typed or imported total. (`lib/cash_lens/credit_cards.ex`) (CL-99)
+- The "Aguardando fatura" label of an awaiting cycle opens a prefilled new-statement modal with card, competencia, due date and negated balance. (`lib/cash_lens_web/live/credit_card_statement_live/index.ex`) (CL-100)
 - `/credit_card_links` redirects to the statements screen. (`lib/cash_lens_web/controllers/redirect_controller.ex`)
 - `mix cash_lens.backfill_statements` creates statements from already-imported files. (`lib/mix/tasks/cash_lens.backfill_statements.ex`)
 - Another user's statement is never read or changed. (`test/cash_lens/credit_cards_tenancy_test.exs`)

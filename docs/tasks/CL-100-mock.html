@@ -1,0 +1,448 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>CL-100 Mockup: Abrir Nova Fatura Pré-preenchida de "Aguardando fatura"</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            brand: '#10b981',
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+  </style>
+</head>
+<body class="bg-slate-900 text-slate-100 min-h-screen py-8 px-4">
+  <div class="max-w-5xl mx-auto space-y-6">
+    <!-- Header / Context bar -->
+    <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-b border-slate-800 pb-4">
+      <div>
+        <div class="flex items-center gap-2">
+          <span class="text-xs font-mono bg-emerald-500/20 text-emerald-400 px-2 py-0.5 rounded font-bold">CL-100</span>
+          <h1 class="text-xl font-black uppercase tracking-tight text-white">Faturas de Cartão de Crédito</h1>
+        </div>
+        <p class="text-xs text-slate-400 mt-1">
+          Acompanhe faturas abertas, fechadas e a conciliação com os débitos de pagamento em conta.
+        </p>
+      </div>
+      <div class="flex items-center gap-2">
+        <button
+          id="btn-reset-demo"
+          type="button"
+          class="text-xs text-slate-400 hover:text-slate-200 border border-slate-700 rounded-lg px-3 py-1.5 transition flex items-center gap-1.5"
+        >
+          <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i>
+          Resetar demo
+        </button>
+      </div>
+    </div>
+
+    <!-- Summary cards -->
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div class="bg-slate-800/60 rounded-2xl p-5 border border-slate-700/60 shadow-sm">
+        <span class="text-xs font-bold uppercase tracking-wider text-slate-400 block mb-1">
+          Total a Pagar (Novembro)
+        </span>
+        <div class="text-2xl font-black font-mono text-white">R$ 3.420,00</div>
+        <p class="text-xs text-slate-500 mt-1">Soma de faturas fechadas aguardando quitação</p>
+      </div>
+
+      <div class="bg-slate-800/60 rounded-2xl p-5 border border-amber-500/30 shadow-sm">
+        <span class="text-xs font-bold uppercase tracking-wider text-amber-400 block mb-1">
+          Faturas Aguardando Baixa
+        </span>
+        <div class="text-2xl font-black text-amber-400">1 fatura</div>
+        <p class="text-xs text-slate-500 mt-1">Faturas fechadas prontas para conciliar pagamento</p>
+      </div>
+
+      <div class="bg-slate-800/60 rounded-2xl p-5 border border-sky-500/30 shadow-sm">
+        <span class="text-xs font-bold uppercase tracking-wider text-sky-400 block mb-1">
+          Próximo Vencimento
+        </span>
+        <div class="text-2xl font-black text-sky-400">15/11/2026 (em 6 dias)</div>
+        <p class="text-xs text-slate-500 mt-1">Nubank Ultravioleta · R$ 3.420,00</p>
+      </div>
+    </div>
+
+    <!-- Interactive Callout / Guide -->
+    <div class="bg-emerald-950/40 border border-emerald-500/30 rounded-2xl p-4 text-xs text-emerald-200 flex items-start gap-3">
+      <i data-lucide="info" class="w-5 h-5 text-emerald-400 shrink-0 mt-0.5"></i>
+      <div class="space-y-1">
+        <p class="font-bold text-emerald-300">Demonstração interativa de CL-100:</p>
+        <p class="text-slate-300">
+          1. Localize a linha <strong class="text-white">Ourocard Visa</strong> com status <span class="text-rose-400 font-semibold border border-rose-500/40 px-1.5 py-0.5 rounded text-[11px]">Aguardando fatura</span>.
+        </p>
+        <p class="text-slate-300">
+          2. Clique diretamente no botão <span class="text-rose-400 font-semibold">"Aguardando fatura"</span>: o modal abre com <strong>Cartão (Ourocard Visa)</strong>, <strong>Competência (2026-11)</strong>, <strong>Vencimento (2026-11-10)</strong> e <strong>Total (-226.32)</strong> já preenchidos.
+        </p>
+        <p class="text-slate-300">
+          3. Todos os campos continuam editáveis. O botão <strong class="text-white">"+ Nova fatura"</strong> no topo da tabela abre o modal em branco convencional.
+        </p>
+      </div>
+    </div>
+
+    <!-- Table Card -->
+    <div class="bg-slate-800/60 rounded-2xl border border-slate-700/60 shadow-sm overflow-hidden">
+      <!-- Table Header & Actions -->
+      <div class="px-6 py-4 border-b border-slate-700/60 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 class="text-xs font-black uppercase tracking-wider text-slate-300">
+            Faturas (<span id="visible-count">4</span> de 4)
+          </h2>
+        </div>
+        <div class="flex items-center gap-2">
+          <button
+            id="btn-new-statement-blank"
+            type="button"
+            class="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold px-3 py-1.5 rounded-lg transition flex items-center gap-1.5 shadow"
+          >
+            <i data-lucide="plus" class="w-3.5 h-3.5"></i> Nova fatura
+          </button>
+        </div>
+      </div>
+
+      <!-- Statements Table -->
+      <div class="overflow-x-auto">
+        <table class="w-full text-xs text-left">
+          <thead class="text-[10px] uppercase tracking-wider text-slate-400 bg-slate-900/40 border-b border-slate-700/60">
+            <tr>
+              <th class="py-3 px-4 font-bold">Cartão</th>
+              <th class="py-3 px-4 font-bold">Competência</th>
+              <th class="py-3 px-4 font-bold">Vencimento</th>
+              <th class="py-3 px-4 font-bold text-right">Total</th>
+              <th class="py-3 px-4 font-bold text-right">Linhas</th>
+              <th class="py-3 px-4 font-bold">Status</th>
+              <th class="py-3 px-4 font-bold">Pagamento</th>
+            </tr>
+          </thead>
+          <tbody id="statements-tbody" class="divide-y divide-slate-700/40">
+            <!-- Row 1: Awaiting cycle (Ourocard Visa) -->
+            <tr id="row-ourocard" class="bg-slate-800/90 hover:bg-slate-700/40 transition">
+              <td class="py-3 px-4 font-bold text-white whitespace-nowrap">
+                Ourocard Visa
+              </td>
+              <td class="py-3 px-4 whitespace-nowrap text-slate-300 font-mono">11/2026</td>
+              <td class="py-3 px-4 whitespace-nowrap text-slate-500">—</td>
+              <td class="py-3 px-4 text-right font-mono font-bold text-slate-500">—</td>
+              <td class="py-3 px-4 text-right text-slate-500">0</td>
+              <td class="py-3 px-4 whitespace-nowrap">
+                <!-- CL-100 Clickable Badge Button -->
+                <button
+                  id="btn-awaiting-ourocard"
+                  type="button"
+                  title="Clique para abrir fatura pré-preenchida para este ciclo"
+                  class="badge border border-rose-500/80 text-rose-400 hover:bg-rose-500 hover:text-white px-2.5 py-0.5 rounded-full text-[11px] font-bold cursor-pointer transition-colors shadow-sm"
+                >
+                  Aguardando fatura
+                </button>
+              </td>
+              <td class="py-3 px-4 text-slate-500 italic text-[11px]">—</td>
+            </tr>
+
+            <!-- Row 2: Open statement -->
+            <tr class="hover:bg-slate-700/40 transition">
+              <td class="py-3 px-4 font-bold text-white whitespace-nowrap">Nubank Ultravioleta</td>
+              <td class="py-3 px-4 whitespace-nowrap text-slate-300 font-mono">11/2026</td>
+              <td class="py-3 px-4 whitespace-nowrap text-slate-400">15/11/2026</td>
+              <td class="py-3 px-4 text-right font-mono font-bold text-slate-200">R$ 3.420,00</td>
+              <td class="py-3 px-4 text-right text-slate-400">14</td>
+              <td class="py-3 px-4 whitespace-nowrap">
+                <span class="inline-flex px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-500/20 text-amber-400 border border-amber-500/30">
+                  Aguardando pagamento
+                </span>
+              </td>
+              <td class="py-3 px-4 text-slate-500 italic text-[11px]">—</td>
+            </tr>
+
+            <!-- Row 3: Paid statement -->
+            <tr class="hover:bg-slate-700/40 transition">
+              <td class="py-3 px-4 font-bold text-white whitespace-nowrap">Inter Mastercard</td>
+              <td class="py-3 px-4 whitespace-nowrap text-slate-300 font-mono">10/2026</td>
+              <td class="py-3 px-4 whitespace-nowrap text-slate-400">10/10/2026</td>
+              <td class="py-3 px-4 text-right font-mono font-bold text-slate-200">R$ 1.850,50</td>
+              <td class="py-3 px-4 text-right text-slate-400">8</td>
+              <td class="py-3 px-4 whitespace-nowrap">
+                <span class="inline-flex px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
+                  Paga e conciliada
+                </span>
+              </td>
+              <td class="py-3 px-4 text-slate-300 text-[11px]">
+                <div class="font-mono font-bold">R$ 1.850,50</div>
+                <div class="text-[10px] text-slate-400">10/10/2026 · Pagamento de fatura</div>
+              </td>
+            </tr>
+
+            <!-- Row 4: Absorbed statement -->
+            <tr class="hover:bg-slate-700/40 transition">
+              <td class="py-3 px-4 font-bold text-white whitespace-nowrap">Itaú Click</td>
+              <td class="py-3 px-4 whitespace-nowrap text-slate-300 font-mono">10/2026</td>
+              <td class="py-3 px-4 whitespace-nowrap text-slate-400">05/10/2026</td>
+              <td class="py-3 px-4 text-right font-mono font-bold text-slate-200">R$ 0,00</td>
+              <td class="py-3 px-4 text-right text-slate-400">2</td>
+              <td class="py-3 px-4 whitespace-nowrap">
+                <span class="inline-flex px-2 py-0.5 rounded-full text-[11px] font-bold bg-slate-700 text-slate-300 border border-slate-600">
+                  Incorporada
+                </span>
+              </td>
+              <td class="py-3 px-4 text-slate-500 italic text-[11px]">—</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Backdrop & Dialog -->
+  <div
+    id="modal-backdrop"
+    class="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-40 hidden flex items-center justify-center p-4"
+  >
+    <div
+      id="modal"
+      class="bg-slate-900 border border-slate-700 rounded-2xl max-w-2xl w-full p-6 shadow-2xl space-y-4"
+    >
+      <div class="flex items-start justify-between">
+        <div>
+          <h3 class="text-sm font-black uppercase tracking-tight text-white">Nova fatura</h3>
+          <p class="text-[11px] text-slate-400 mt-0.5">
+            Registrada como <span class="font-mono text-slate-300">manual</span>. Se o pagamento já estiver lançado com o valor exato, ele é vinculado automaticamente.
+          </p>
+        </div>
+        <button
+          id="btn-close-modal-x"
+          type="button"
+          class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800 transition"
+        >
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <form id="form-statement" class="space-y-4">
+        <div class="grid grid-cols-1 sm:grid-cols-4 gap-3">
+          <!-- Account Select -->
+          <div class="space-y-1">
+            <label class="block text-xs text-slate-300 font-medium">Cartão</label>
+            <select
+              id="input-account"
+              name="account_id"
+              class="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-emerald-500"
+            >
+              <option value="">Selecione</option>
+              <option value="ourocard" selected>Ourocard Visa</option>
+              <option value="nubank">Nubank Ultravioleta</option>
+              <option value="inter">Inter Mastercard</option>
+              <option value="itau">Itaú Click</option>
+            </select>
+          </div>
+
+          <!-- Competencia -->
+          <div class="space-y-1">
+            <label class="block text-xs text-slate-300 font-medium">Competência</label>
+            <input
+              type="month"
+              id="input-competencia"
+              name="competencia"
+              value="2026-11"
+              class="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-emerald-500"
+            />
+          </div>
+
+          <!-- Due Date -->
+          <div class="space-y-1">
+            <label class="block text-xs text-slate-300 font-medium">Vencimento</label>
+            <input
+              type="date"
+              id="input-due-date"
+              name="due_date"
+              value="2026-11-10"
+              class="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-emerald-500"
+            />
+          </div>
+
+          <!-- Total a pagar -->
+          <div class="space-y-1">
+            <label class="block text-xs text-slate-300 font-medium">Total da fatura</label>
+            <input
+              type="text"
+              id="input-total"
+              name="total_a_pagar"
+              value="-226.32"
+              placeholder="0,00"
+              class="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white font-mono focus:outline-none focus:border-emerald-500"
+            />
+          </div>
+        </div>
+
+        <!-- Statement line items -->
+        <div class="border-t border-slate-800 pt-3 space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-bold uppercase tracking-wider text-slate-400">Lançamentos do ciclo</span>
+            <button
+              type="button"
+              id="btn-add-line"
+              class="text-xs text-slate-300 hover:text-white px-2 py-1 rounded bg-slate-800 border border-slate-700 flex items-center gap-1 transition"
+            >
+              <i data-lucide="plus" class="w-3 h-3"></i> Adicionar
+            </button>
+          </div>
+
+          <div id="lines-container" class="space-y-2">
+            <div class="grid grid-cols-12 gap-2 items-center">
+              <input type="date" class="bg-slate-800 border border-slate-700 rounded px-2 py-1 text-xs text-white col-span-3" />
+              <input type="text" placeholder="Descrição" class="bg-slate-800 border border-slate-700 rounded px-2 py-1 text-xs text-white col-span-4" />
+              <select class="bg-slate-800 border border-slate-700 rounded px-1.5 py-1 text-xs text-white col-span-2">
+                <option value="compra">Compra</option>
+                <option value="credito">Crédito</option>
+              </select>
+              <input type="text" placeholder="0,00" class="bg-slate-800 border border-slate-700 rounded px-2 py-1 text-xs text-white font-mono col-span-2" />
+              <button type="button" class="text-rose-400 hover:text-rose-300 col-span-1 text-center py-1">
+                <i data-lucide="x" class="w-4 h-4 mx-auto"></i>
+              </button>
+            </div>
+          </div>
+          <p class="text-[10px] text-slate-500">
+            Linhas sem data, descrição ou valor são ignoradas. O sinal é dado pelo tipo.
+          </p>
+        </div>
+
+        <!-- Modal Actions -->
+        <div class="flex gap-2 pt-2 border-t border-slate-800">
+          <button
+            type="submit"
+            id="btn-submit-modal"
+            class="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-2 px-4 rounded-xl text-xs transition shadow"
+          >
+            Criar fatura
+          </button>
+          <button
+            type="button"
+            id="btn-cancel-modal"
+            class="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-semibold transition"
+          >
+            Cancelar
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Notification Toast -->
+  <div
+    id="toast"
+    class="fixed bottom-6 right-6 bg-slate-800 border border-emerald-500/50 text-white px-4 py-3 rounded-xl shadow-2xl z-50 flex items-center gap-3 transition-all duration-300 transform translate-y-2 hidden"
+  >
+    <i data-lucide="check-circle" class="w-4 h-4 text-emerald-400 shrink-0"></i>
+    <span id="toast-message" class="text-xs font-medium">Fatura criada.</span>
+  </div>
+
+  <script>
+    lucide.createIcons();
+
+    var btnAwaitingOurocard = document.getElementById("btn-awaiting-ourocard");
+    var btnNewStatementBlank = document.getElementById("btn-new-statement-blank");
+    var modalBackdrop = document.getElementById("modal-backdrop");
+    var modal = document.getElementById("modal");
+    var btnCloseModalX = document.getElementById("btn-close-modal-x");
+    var btnCancelModal = document.getElementById("btn-cancel-modal");
+    var formStatement = document.getElementById("form-statement");
+    var rowOurocard = document.getElementById("row-ourocard");
+    var toast = document.getElementById("toast");
+    var toastMessage = document.getElementById("toast-message");
+    var btnResetDemo = document.getElementById("btn-reset-demo");
+
+    var inputAccount = document.getElementById("input-account");
+    var inputCompetencia = document.getElementById("input-competencia");
+    var inputDueDate = document.getElementById("input-due-date");
+    var inputTotal = document.getElementById("input-total");
+
+    function showModal(prefilled) {
+      if (prefilled) {
+        inputAccount.value = "ourocard";
+        inputCompetencia.value = "2026-11";
+        inputDueDate.value = "2026-11-10";
+        inputTotal.value = "-226.32";
+      } else {
+        inputAccount.value = "";
+        inputCompetencia.value = "";
+        inputDueDate.value = "";
+        inputTotal.value = "";
+      }
+      modalBackdrop.classList.remove("hidden");
+      modal.classList.remove("hidden");
+    }
+
+    function closeModal() {
+      modalBackdrop.classList.add("hidden");
+      modal.classList.add("hidden");
+    }
+
+    function showToast(msg) {
+      toastMessage.textContent = msg;
+      toast.classList.remove("hidden", "translate-y-2");
+      toast.classList.add("translate-y-0");
+      setTimeout(function() {
+        toast.classList.add("translate-y-2");
+        setTimeout(function() {
+          toast.classList.add("hidden");
+        }, 300);
+      }, 3500);
+    }
+
+    btnAwaitingOurocard.addEventListener("click", function() {
+      showModal(true);
+    });
+
+    btnNewStatementBlank.addEventListener("click", function() {
+      showModal(false);
+    });
+
+    btnCloseModalX.addEventListener("click", closeModal);
+    btnCancelModal.addEventListener("click", closeModal);
+    modalBackdrop.addEventListener("click", closeModal);
+
+    document.addEventListener("keydown", function(e) {
+      if (e.key === "Escape" && !modal.classList.contains("hidden")) {
+        closeModal();
+      }
+    });
+
+    formStatement.addEventListener("submit", function(e) {
+      e.preventDefault();
+      closeModal();
+      showToast("Fatura criada.");
+
+      // When a manual statement is created with a negative or zero total (-226.32),
+      // settled?/1 is true, so lifecycle is :paid ("Paga e conciliada").
+      // The pending cycle row disappears from @pending and appears as a paid statement.
+      var valAccount = inputAccount.options[inputAccount.selectedIndex].text;
+      var valCompetencia = inputCompetencia.value;
+      var valDueDate = inputDueDate.value;
+      var valTotal = inputTotal.value;
+
+      rowOurocard.innerHTML =
+        '<td class="py-3 px-4 font-bold text-white whitespace-nowrap">' + valAccount + '</td>' +
+        '<td class="py-3 px-4 whitespace-nowrap text-slate-300 font-mono">' + (valCompetencia ? valCompetencia.split("-").reverse().join("/") : "—") + '</td>' +
+        '<td class="py-3 px-4 whitespace-nowrap text-slate-400">' + (valDueDate ? valDueDate.split("-").reverse().join("/") : "—") + '</td>' +
+        '<td class="py-3 px-4 text-right font-mono font-bold text-slate-200">R$ ' + (valTotal || "0,00") + '</td>' +
+        '<td class="py-3 px-4 text-right text-slate-400">0</td>' +
+        '<td class="py-3 px-4 whitespace-nowrap">' +
+          '<span class="inline-flex px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">Paga e conciliada</span>' +
+        '</td>' +
+        '<td class="py-3 px-4 text-slate-500 italic text-[11px]">—</td>';
+    });
+
+    btnResetDemo.addEventListener("click", function() {
+      window.location.reload();
+    });
+  </script>
+</body>
+</html>

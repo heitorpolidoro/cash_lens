@@ -1362,6 +1362,219 @@ defmodule CashLensWeb.CreditCardStatementLiveTest do
     end
   end
 
+  describe "prefill helpers" do
+    alias CashLensWeb.CreditCardStatementLive.Index
+
+    test "derive_due_date/2 clamps the due day to the month's last day" do
+      assert Index.derive_due_date(~D[2026-04-01], 31) == "2026-04-30"
+      assert Index.derive_due_date(~D[2026-02-01], 31) == "2026-02-28"
+      assert Index.derive_due_date(~D[2026-11-01], 10) == "2026-11-10"
+    end
+
+    test "derive_due_date/2 is blank when the card has no due day" do
+      assert Index.derive_due_date(~D[2026-11-01], nil) == ""
+    end
+
+    test "derive_prefill_total/1 negates the balance" do
+      assert Index.derive_prefill_total(Decimal.new("226.32")) == "-226.32"
+      assert Index.derive_prefill_total(Decimal.new("-500.00")) == "500.00"
+    end
+
+    test "derive_prefill_total/1 renders zero and nil as 0.00" do
+      assert Index.derive_prefill_total(Decimal.new("0.00")) == "0.00"
+      assert Index.derive_prefill_total(Decimal.new(0)) == "0.00"
+      assert Index.derive_prefill_total(nil) == "0.00"
+    end
+  end
+
+  describe "awaiting badge opens a prefilled new statement" do
+    import CashLens.AccountingFixtures
+    alias CashLensWeb.CreditCardStatementLive.Index
+
+    # `closing_day: 1` makes the cycle :awaiting on every day but the 1st, so
+    # the badge assertions are guarded by `today.day > 1`.
+    defp awaiting_card(attrs) do
+      account_fixture(
+        Map.merge(%{name: "Fecha Cedo", is_credit_card: true, closing_day: 1}, attrs)
+      )
+    end
+
+    defp competencia_input, do: Calendar.strftime(Date.utc_today(), "%Y-%m")
+
+    defp open_from_badge(view, card) do
+      view |> element("#awaiting-badge-#{card.id}") |> render_click()
+    end
+
+    test "the awaiting badge is a button that opens the new statement modal", %{conn: conn} do
+      card = awaiting_card(%{due_day: 10})
+      {:ok, view, _html} = live(conn, ~p"/statements")
+
+      if Date.utc_today().day > 1 do
+        assert has_element?(
+                 view,
+                 "#pending-row-#{card.id} button#awaiting-badge-#{card.id}[phx-click='new_statement'][phx-value-account_id='#{card.id}']",
+                 "Aguardando fatura"
+               )
+      end
+    end
+
+    test "a not-yet-closed cycle keeps a static badge", %{conn: conn} do
+      card = account_fixture(%{name: "Fecha Tarde", is_credit_card: true, closing_day: 31})
+      {:ok, view, _html} = live(conn, ~p"/statements")
+
+      refute has_element?(view, "#awaiting-badge-#{card.id}")
+      refute has_element?(view, "#pending-row-#{card.id} button")
+    end
+
+    test "prefills card, competencia, due date and the negated current balance", %{conn: conn} do
+      card = awaiting_card(%{due_day: 10, balance: "100.00"})
+      balance_fixture(%{account_id: card.id, final_balance: "226.32", year: 2026, month: 10})
+
+      {:ok, view, _html} = live(conn, ~p"/statements")
+
+      if Date.utc_today().day > 1 do
+        open_from_badge(view, card)
+        today = Date.utc_today()
+        due = Index.derive_due_date(Date.beginning_of_month(today), 10)
+
+        assert has_element?(view, "#new-statement-modal option[value='#{card.id}'][selected]")
+
+        assert has_element?(
+                 view,
+                 "#new-statement-modal input[name='competencia'][value='#{competencia_input()}']"
+               )
+
+        assert has_element?(view, "#new-statement-modal input[name='due_date'][value='#{due}']")
+
+        assert has_element?(
+                 view,
+                 "#new-statement-modal input[name='total_a_pagar'][value='-226.32']"
+               )
+      end
+    end
+
+    test "falls back to the card's opening balance with no balance record", %{conn: conn} do
+      card = awaiting_card(%{due_day: 10, balance: "-500.00"})
+      {:ok, view, _html} = live(conn, ~p"/statements")
+
+      if Date.utc_today().day > 1 do
+        open_from_badge(view, card)
+
+        assert has_element?(
+                 view,
+                 "#new-statement-modal input[name='total_a_pagar'][value='500.00']"
+               )
+      end
+    end
+
+    test "a zero current balance prefills 0.00", %{conn: conn} do
+      card = awaiting_card(%{due_day: 10, balance: "100.00"})
+      balance_fixture(%{account_id: card.id, final_balance: "0", year: 2026, month: 10})
+      {:ok, view, _html} = live(conn, ~p"/statements")
+
+      if Date.utc_today().day > 1 do
+        open_from_badge(view, card)
+
+        assert has_element?(
+                 view,
+                 "#new-statement-modal input[name='total_a_pagar'][value='0.00']"
+               )
+      end
+    end
+
+    test "a card without a due day leaves the due date blank", %{conn: conn} do
+      card = awaiting_card(%{balance: "10.00"})
+      {:ok, view, _html} = live(conn, ~p"/statements")
+
+      if Date.utc_today().day > 1 do
+        open_from_badge(view, card)
+        assert has_element?(view, "#new-statement-modal input[name='due_date'][value='']")
+
+        assert has_element?(
+                 view,
+                 "#new-statement-modal input[name='competencia'][value='#{competencia_input()}']"
+               )
+      end
+    end
+
+    test "an unknown or stale account_id opens a blank modal", %{conn: conn} do
+      card = awaiting_card(%{due_day: 10})
+      {:ok, view, _html} = live(conn, ~p"/statements")
+
+      render_click(view, "new_statement", %{"account_id" => Ecto.UUID.generate()})
+
+      assert has_element?(view, "#new-statement-modal")
+      refute has_element?(view, "#new-statement-modal option[value='#{card.id}'][selected]")
+      assert has_element?(view, "#new-statement-modal input[name='competencia'][value='']")
+      assert has_element?(view, "#new-statement-modal input[name='due_date'][value='']")
+      assert has_element?(view, "#new-statement-modal input[name='total_a_pagar'][value='']")
+    end
+
+    test "the top Nova fatura button still opens a blank modal", %{conn: conn} do
+      card = awaiting_card(%{due_day: 10})
+      {:ok, view, _html} = live(conn, ~p"/statements")
+
+      view |> element("#btn-new-statement") |> render_click()
+
+      refute has_element?(view, "#new-statement-modal option[value='#{card.id}'][selected]")
+      assert has_element?(view, "#new-statement-modal input[name='competencia'][value='']")
+      assert has_element?(view, "#new-statement-modal input[name='total_a_pagar'][value='']")
+    end
+
+    test "submitting the prefilled modal creates the statement", %{conn: conn} do
+      payment_category()
+      card = awaiting_card(%{due_day: 10, balance: "-80.50"})
+      {:ok, view, _html} = live(conn, ~p"/statements")
+
+      if Date.utc_today().day > 1 do
+        open_from_badge(view, card)
+        due = Index.derive_due_date(Date.beginning_of_month(Date.utc_today()), 10)
+
+        html =
+          view
+          |> form("#new-statement-modal form", %{
+            "account_id" => card.id,
+            "competencia" => competencia_input(),
+            "due_date" => due,
+            "total_a_pagar" => "80.50"
+          })
+          |> render_submit()
+
+        assert html =~ "Fatura criada."
+        refute has_element?(view, "#pending-row-#{card.id}")
+
+        statement = Repo.one!(from(s in Statement, where: s.account_id == ^card.id))
+        assert statement.source_file == "manual"
+        assert statement.competencia == Date.beginning_of_month(Date.utc_today())
+        assert Date.to_iso8601(statement.due_date) == due
+        assert Decimal.equal?(statement.total_a_pagar, "80.50")
+      end
+    end
+
+    test "edited prefilled values are what gets saved", %{conn: conn} do
+      payment_category()
+      card = awaiting_card(%{due_day: 10, balance: "-80.50"})
+      {:ok, view, _html} = live(conn, ~p"/statements")
+
+      if Date.utc_today().day > 1 do
+        open_from_badge(view, card)
+
+        view
+        |> form("#new-statement-modal form", %{
+          "account_id" => card.id,
+          "competencia" => competencia_input(),
+          "due_date" => "2030-01-20",
+          "total_a_pagar" => "99,90"
+        })
+        |> render_submit()
+
+        statement = Repo.one!(from(s in Statement, where: s.account_id == ^card.id))
+        assert statement.due_date == ~D[2030-01-20]
+        assert Decimal.equal?(statement.total_a_pagar, "99.90")
+      end
+    end
+  end
+
   describe "zebra por mês" do
     import CashLens.AccountsFixtures
 
