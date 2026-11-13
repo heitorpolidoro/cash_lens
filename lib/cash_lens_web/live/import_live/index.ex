@@ -65,13 +65,13 @@ defmodule CashLensWeb.ImportLive.Index do
       </.header>
 
       <a
-        :if={@import_pending_count > 0}
+        :if={@pending_import_count > 0}
         id="pending-summary"
         href="#possible-duplicates"
         class="alert alert-warning rounded-2xl text-xs font-bold"
       >
         <.icon name="hero-exclamation-triangle" class="size-4 shrink-0" />
-        {@import_pending_count} possible duplicates need review
+        {@pending_import_count} possible duplicates need review
       </a>
 
       <section class="card bg-base-100 shadow-sm border border-base-300">
@@ -700,7 +700,6 @@ defmodule CashLensWeb.ImportLive.Index do
       |> assign(:session_id, session_id)
       |> assign(:drop, nil)
       |> assign(:drop_error, nil)
-      |> assign(:import_pending_count, 0)
       |> assign_pending()
       |> allow_upload(:drop,
         accept: @drop_accept,
@@ -880,13 +879,6 @@ defmodule CashLensWeb.ImportLive.Index do
 
     socket = assign_pending(socket)
 
-    socket =
-      assign(
-        socket,
-        :import_pending_count,
-        min(socket.assigns.import_pending_count, length(socket.assigns.pending_rows))
-      )
-
     case resolve_message(result, action) do
       nil -> {:noreply, socket}
       message -> {:noreply, put_flash(socket, :error, message)}
@@ -975,7 +967,7 @@ defmodule CashLensWeb.ImportLive.Index do
          |> assign(:inspect, nil)
          |> assign_scan(root)
          |> assign_history()
-         |> note_import(summary)
+         |> assign_pending()
          |> put_flash(:info, imported_message(summary, grouped))}
 
       {:error, reason} ->
@@ -983,16 +975,16 @@ defmodule CashLensWeb.ImportLive.Index do
     end
   end
 
-  # What an import parked for review: the count its summary reported (shown as a
-  # link to the review section) and the refreshed list itself.
-  defp note_import(socket, summary) do
-    socket
-    |> assign(:import_pending_count, Map.get(summary, :pending, 0))
-    |> assign_pending()
-  end
-
+  # The review list and the one count shown for it (the `#pending-summary`
+  # banner and the sidebar badge): every row still waiting in the database, not
+  # just what the last import parked, so neither disappears before the last row
+  # is resolved (CL-102).
   defp assign_pending(socket) do
-    assign(socket, :pending_rows, Transactions.list_pending_rows(socket.assigns.current_user))
+    rows = Transactions.list_pending_rows(socket.assigns.current_user)
+
+    socket
+    |> assign(:pending_rows, rows)
+    |> assign(:pending_import_count, length(rows))
   end
 
   defp resolve_message({:ok, _}, _action), do: nil
@@ -1166,7 +1158,7 @@ defmodule CashLensWeb.ImportLive.Index do
          socket
          |> assign_scan(socket.assigns.root)
          |> assign_history()
-         |> note_import(summary)
+         |> assign_pending()
          |> put_flash(:info, imported_message(summary, grouped))}
 
       {:error, reason} ->

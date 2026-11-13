@@ -70,6 +70,14 @@ defmodule CashLens.TransactionsPendingRowsTest do
       assert tx.description == "GASTOS CARTAO DE CREDITO"
       assert tx.fingerprint == ctx.pending.fingerprint
     end
+
+    test "count_pending_rows/1 ignores a row with no matched transaction, as the list does",
+         ctx do
+      orphan = pending_row(ctx.account, nil)
+
+      assert Transactions.count_pending_rows(user()) == 1
+      assert Repo.get(PendingImportRow, orphan.id)
+    end
   end
 
   describe "resolve_pending_row/3" do

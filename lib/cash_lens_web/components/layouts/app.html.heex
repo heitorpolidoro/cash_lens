@@ -102,7 +102,10 @@
         </div>
 
         <nav class="p-3 space-y-6 overflow-y-auto text-xs font-semibold">
-          <div :for={group <- nav_groups(today)} class="space-y-1">
+          <div
+            :for={group <- nav_groups(today, pending_import_count(assigns))}
+            class="space-y-1"
+          >
             <span class="section-title px-3 text-[10px] font-black uppercase tracking-wider text-slate-400 block">
               {group.title}
             </span>
@@ -111,7 +114,7 @@
               href={item.path}
               title={item.label}
               class={[
-                "sidebar-link flex items-center gap-3 px-3 py-2 rounded-xl transition",
+                "sidebar-link relative flex items-center gap-3 px-3 py-2 rounded-xl transition",
                 if(nav_active?(item, current_path),
                   do: "bg-blue-50 text-blue-600 font-bold",
                   else: "text-slate-600 hover:text-blue-600 hover:bg-slate-50"
@@ -126,6 +129,17 @@
                 ]}
               />
               <span class="menu-label truncate">{item.label}</span>
+              <%!-- Possible duplicates waiting for review (CL-102). Not a
+                menu-label: in compact mode it stays, moved over the icon. --%>
+              <span
+                :if={item.badge > 0}
+                id="nav-pending-imports"
+                title={"#{item.badge} possíveis duplicatas para revisar"}
+                aria-label={"#{item.badge} possíveis duplicatas para revisar"}
+                class="nav-badge ml-auto shrink-0 min-w-5 h-5 px-1.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300 text-[10px] font-black leading-[18px] text-center"
+              >
+                {badge_text(item.badge)}
+              </span>
             </a>
           </div>
         </nav>
@@ -185,6 +199,23 @@
   .sidebar-collapsed .sidebar-user,
   .sidebar-collapsed .sidebar-link {
     justify-content: center;
+  }
+
+  /* The pending-duplicates badge sits over the icon's corner, as a small
+     solid count, when the labels are hidden. */
+  .sidebar-collapsed .nav-badge {
+    position: absolute;
+    top: 0.125rem;
+    right: 0.875rem;
+    min-width: 1rem;
+    height: 1rem;
+    padding: 0 0.25rem;
+    margin: 0;
+    border: 0;
+    font-size: 9px;
+    line-height: 1rem;
+    background-color: var(--color-amber-500, #f59e0b);
+    color: #fff;
   }
 
   .sidebar-collapsed nav > div + div {

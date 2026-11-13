@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <title>CL-102 — Pending duplicates warning & sidebar badge</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+</head>
+<body class="bg-slate-100 text-slate-800 text-sm">
+  <div class="p-4 flex flex-wrap items-center gap-3 bg-white border-b">
+    <strong>CL-102 mock</strong>
+    <label class="flex items-center gap-1">Pending rows in DB:
+      <input id="count-input" type="number" min="0" value="3" class="w-16 border rounded px-1" />
+    </label>
+    <button id="btn-import-clean" class="px-2 py-1 rounded bg-slate-200">Import a statement with no duplicates</button>
+    <button id="btn-reload" class="px-2 py-1 rounded bg-slate-200">Reload / restart server</button>
+    <button id="btn-collapse" class="px-2 py-1 rounded bg-slate-200">Toggle collapsed sidebar</button>
+    <span class="ml-4 text-xs text-slate-500">Screen:</span>
+    <button data-screen="imports" class="screen-btn px-2 py-1 rounded bg-blue-600 text-white">Central de Importação</button>
+    <button data-screen="transactions" class="screen-btn px-2 py-1 rounded bg-slate-200">Extrato Geral</button>
+  </div>
+
+  <div class="flex min-h-[640px]">
+    <aside id="sidebar" class="w-64 bg-white border-r border-slate-200 transition-all">
+      <nav class="p-3 space-y-6 text-xs font-semibold">
+        <div class="space-y-1">
+          <span class="menu-label px-3 text-[10px] font-black uppercase tracking-wider text-slate-400 block">Visão Geral</span>
+          <a class="nav-link flex items-center gap-3 px-3 py-2 rounded-xl text-slate-600" data-screen="transactions">
+            <i data-lucide="list" class="size-4 text-slate-400"></i><span class="menu-label">Extrato Geral</span>
+          </a>
+        </div>
+        <div class="space-y-1">
+          <span class="menu-label px-3 text-[10px] font-black uppercase tracking-wider text-slate-400 block">Conciliação &amp; Importação</span>
+          <a class="nav-link flex items-center gap-3 px-3 py-2 rounded-xl text-slate-600">
+            <i data-lucide="credit-card" class="size-4 text-slate-400"></i><span class="menu-label">Faturas de Cartão</span>
+          </a>
+          <a class="nav-link relative flex items-center gap-3 px-3 py-2 rounded-xl text-slate-600" data-screen="imports">
+            <span class="relative">
+              <i data-lucide="download" class="size-4 text-slate-400"></i>
+              <!-- collapsed-mode badge over the icon -->
+              <span id="nav-badge-dot" class="hidden absolute -top-1.5 -right-2 min-w-[16px] h-4 px-1 rounded-full bg-amber-500 text-white text-[9px] font-black leading-4 text-center"></span>
+            </span>
+            <span class="menu-label truncate flex-1">Central de Importação</span>
+            <!-- expanded-mode badge, id nav-pending-imports -->
+            <span id="nav-pending-imports" title="" class="menu-label ml-auto min-w-[20px] h-5 px-1.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300 text-[10px] font-black leading-[18px] text-center"></span>
+          </a>
+        </div>
+      </nav>
+    </aside>
+
+    <main class="flex-1 p-6 space-y-6">
+      <section id="screen-imports" class="space-y-6">
+        <h1 class="text-xl font-bold">Central de Importação</h1>
+        <a id="pending-summary" href="#possible-duplicates"
+           class="flex items-center gap-2 rounded-2xl border border-amber-300 bg-amber-100 text-amber-900 px-4 py-3 text-xs font-bold">
+          <i data-lucide="triangle-alert" class="size-4"></i>
+          <span><span id="banner-count"></span> possible duplicates need review</span>
+        </a>
+        <div class="rounded-2xl bg-white border p-5 text-slate-500">… folder, drop zone and history (unchanged) …</div>
+        <div id="possible-duplicates" class="rounded-2xl bg-white border">
+          <div class="px-5 py-3 border-b font-bold">Possible duplicates</div>
+          <div id="pending-list" class="p-5 space-y-3"></div>
+          <div id="pending-empty" class="hidden px-5 py-8 text-center text-slate-500">Nenhuma duplicata pendente.</div>
+        </div>
+      </section>
+
+      <section id="screen-transactions" class="hidden space-y-4">
+        <h1 class="text-xl font-bold">Extrato Geral</h1>
+        <p class="text-slate-500">Any other screen: the warning is reachable through the sidebar badge on "Central de Importação".</p>
+      </section>
+
+      <div id="flash" class="hidden fixed bottom-4 right-4 bg-slate-800 text-white rounded-xl px-4 py-2 text-xs"></div>
+    </main>
+  </div>
+
+  <script>
+    const rows = [
+      { date: "2026-11-02", desc: "PADARIA REAL", amount: "-23,50", account: "Itaú CC" },
+      { date: "2026-11-03", desc: "UBER *TRIP", amount: "-18,90", account: "Nubank" },
+      { date: "2026-11-05", desc: "PIX ANA", amount: "-150,00", account: "Bradesco" },
+      { date: "2026-11-06", desc: "MERCADO LIVRE", amount: "-89,90", account: "Nubank" },
+      { date: "2026-11-07", desc: "IFOOD", amount: "-42,00", account: "Itaú CC" }
+    ];
+    let pending = 3;
+    let collapsed = false;
+
+    function el(id) { return document.getElementById(id); }
+
+    function flash(msg) {
+      const f = el("flash");
+      f.textContent = msg; f.classList.remove("hidden");
+      setTimeout(() => f.classList.add("hidden"), 2000);
+    }
+
+    function render() {
+      el("count-input").value = pending;
+      const label = pending > 99 ? "99+" : String(pending);
+      const badge = el("nav-pending-imports");
+      const dot = el("nav-badge-dot");
+      badge.textContent = label;
+      badge.title = pending + " possíveis duplicatas para revisar";
+      dot.textContent = label;
+      badge.style.display = pending > 0 && !collapsed ? "" : "none";
+      dot.classList.toggle("hidden", !(pending > 0 && collapsed));
+
+      el("pending-summary").style.display = pending > 0 ? "" : "none";
+      el("banner-count").textContent = pending;
+
+      const list = el("pending-list");
+      list.innerHTML = "";
+      rows.slice(0, Math.min(pending, rows.length)).forEach((r, i) => {
+        const d = document.createElement("div");
+        d.className = "flex items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 p-3";
+        d.innerHTML = `<span class="flex-1">${r.date} · ${r.desc} · R$ ${r.amount} · ${r.account}</span>
+          <button class="px-2 py-1 rounded bg-white border text-xs" data-i="${i}">Duplicado</button>
+          <button class="px-2 py-1 rounded bg-white border text-xs" data-i="${i}">Real</button>
+          <button class="px-2 py-1 rounded bg-white border text-xs" data-i="${i}">Cobrança separada</button>`;
+        list.appendChild(d);
+      });
+      list.querySelectorAll("button").forEach(b => b.addEventListener("click", () => {
+        pending = Math.max(0, pending - 1);
+        render();
+      }));
+      el("pending-empty").classList.toggle("hidden", pending > 0);
+      lucide.createIcons();
+    }
+
+    function show(screen) {
+      el("screen-imports").classList.toggle("hidden", screen !== "imports");
+      el("screen-transactions").classList.toggle("hidden", screen !== "transactions");
+      document.querySelectorAll(".screen-btn").forEach(b => {
+        const on = b.dataset.screen === screen;
+        b.className = "screen-btn px-2 py-1 rounded " + (on ? "bg-blue-600 text-white" : "bg-slate-200");
+      });
+      document.querySelectorAll(".nav-link").forEach(a => {
+        const on = a.dataset.screen === screen;
+        a.classList.toggle("bg-blue-50", on);
+        a.classList.toggle("text-blue-600", on);
+      });
+    }
+
+    el("count-input").addEventListener("input", e => { pending = Math.max(0, parseInt(e.target.value || "0", 10)); render(); });
+    el("btn-import-clean").addEventListener("click", () => { flash("Importado: 12 transações, 0 possíveis duplicatas."); render(); });
+    el("btn-reload").addEventListener("click", () => { flash("Page reloaded — count read from the database."); render(); });
+    el("btn-collapse").addEventListener("click", () => {
+      collapsed = !collapsed;
+      el("sidebar").className = (collapsed ? "w-16" : "w-64") + " bg-white border-r border-slate-200 transition-all";
+      document.querySelectorAll("#sidebar .menu-label").forEach(n => n.classList.toggle("hidden", collapsed));
+      render();
+    });
+    document.querySelectorAll(".screen-btn, .nav-link[data-screen]").forEach(b =>
+      b.addEventListener("click", () => show(b.dataset.screen)));
+
+    show("imports");
+    render();
+  </script>
+</body>
+</html>

@@ -2651,10 +2651,18 @@ defmodule CashLens.Transactions do
   ## Possible duplicates parked by the importer (CL-65)
 
   @doc """
-  Number of imported rows waiting for the user to decide.
+  Number of imported rows waiting for the user to decide: the rows
+  `list_pending_rows/1` shows.
+
+  A row whose matched transaction is gone is not counted — the list inserts it
+  as a separate charge instead of showing it — so this count and the list
+  never disagree. Read-only: unlike the list, it resolves nothing.
   """
   def count_pending_rows(%User{} = user) do
-    PendingImportRow |> Ownership.scope(user) |> Repo.aggregate(:count)
+    PendingImportRow
+    |> Ownership.scope(user)
+    |> where([p], not is_nil(p.matched_transaction_id))
+    |> Repo.aggregate(:count)
   end
 
   @doc """

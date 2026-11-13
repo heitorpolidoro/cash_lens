@@ -21,8 +21,12 @@ defmodule CashLensWeb.Layouts do
   (e.g. `/accounts/new` keeps "Contas & Cartões" active). An entry without it
   is only ever active on an exact path match, which is what the dashboard
   needs so it does not light up on every screen.
+
+  Every entry has a `badge` count, `0` for none. Only "Central de Importação"
+  carries one: `pending_imports`, the possible duplicates still waiting for
+  review (CL-102). The count is passed in, never queried here.
   """
-  def nav_groups(today \\ Date.utc_today()) do
+  def nav_groups(today \\ Date.utc_today(), pending_imports \\ 0) do
     [
       %{
         title: "Visão Geral",
@@ -44,7 +48,9 @@ defmodule CashLensWeb.Layouts do
           nav_item("Faturas de Cartão", "/statements", "hero-credit-card", "/statements"),
           nav_item("Transferências", "/transfers", "hero-arrows-right-left", "/transfers"),
           nav_item("Reembolsos", "/reimbursements", "hero-receipt-refund", "/reimbursements"),
-          nav_item("Central de Importação", "/imports", "hero-arrow-down-tray", "/imports")
+          "Central de Importação"
+          |> nav_item("/imports", "hero-arrow-down-tray", "/imports")
+          |> Map.put(:badge, pending_imports)
         ]
       },
       %{
@@ -79,7 +85,23 @@ defmodule CashLensWeb.Layouts do
   end
 
   defp nav_item(label, path, icon, match_prefix \\ nil),
-    do: %{label: label, path: path, icon: icon, match_prefix: match_prefix}
+    do: %{label: label, path: path, icon: icon, match_prefix: match_prefix, badge: 0}
+
+  @doc """
+  The number of possible duplicates waiting for review, as assigned by
+  `CashLensWeb.PendingImportCount` (LiveViews), `CashLensWeb.Plugs.PendingImportCount`
+  (controller renders) or the `/imports` LiveView itself; `0` when unset.
+  """
+  def pending_import_count(assigns) do
+    case assigns[:pending_import_count] do
+      count when is_integer(count) and count > 0 -> count
+      _ -> 0
+    end
+  end
+
+  @doc "The text a nav badge shows: the count, capped at `99+`."
+  def badge_text(count) when count > 99, do: "99+"
+  def badge_text(count), do: Integer.to_string(count)
 
   @doc """
   The path the layout should consider "current".

@@ -137,6 +137,36 @@ defmodule CashLensWeb.LayoutsTest do
       refute html =~ "getElementById(\"app-drawer\")"
     end
 
+    test "the imports entry carries no badge without pending rows" do
+      refute render_app(%{current_path: "/"}) =~ "nav-pending-imports"
+      refute render_app(%{current_path: "/", pending_import_count: 0}) =~ "nav-pending-imports"
+    end
+
+    test "the imports entry shows the pending-duplicates badge inside its link" do
+      html = render_app(%{current_path: "/", pending_import_count: 4})
+
+      assert html =~
+               ~r{<a[^>]+href="/imports".*?<span[^>]+id="nav-pending-imports"[^>]*>\s*4\s*</span>}s
+
+      assert html =~ ~s(aria-label="4 possíveis duplicatas para revisar")
+      assert html =~ ~s(title="4 possíveis duplicatas para revisar")
+    end
+
+    test "the badge caps the number it shows at 99+" do
+      html = render_app(%{current_path: "/", pending_import_count: 120})
+
+      assert html =~ ~r{id="nav-pending-imports"[^>]*>\s*99\+\s*</span>}
+      assert html =~ "120 possíveis duplicatas para revisar"
+    end
+
+    test "nav_groups/2 puts the pending count on the imports entry only" do
+      items = ~D[2026-09-15] |> Layouts.nav_groups() |> Enum.flat_map(& &1.items)
+      assert Enum.all?(items, &(&1.badge == 0))
+
+      items = ~D[2026-09-15] |> Layouts.nav_groups(7) |> Enum.flat_map(& &1.items)
+      assert [%{path: "/imports", badge: 7}] = Enum.filter(items, &(&1.badge > 0))
+    end
+
     test "every entry carries a native tooltip so compact mode stays readable" do
       html = render_app(%{current_path: "/"})
 

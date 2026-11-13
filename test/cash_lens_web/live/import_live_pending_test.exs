@@ -175,6 +175,116 @@ defmodule CashLensWeb.ImportLivePendingTest do
     refute html =~ "SECRET OTHER USER"
   end
 
+  describe "the warning banner counts every pending row in the database (CL-102)" do
+    test "a fresh mount shows the stored total with no import in the session",
+         %{conn: conn} = ctx do
+      pending_row(ctx)
+      pending_row(ctx)
+
+      {:ok, view, _html} = live(conn, ~p"/imports")
+
+      assert view |> element("#pending-summary") |> render() =~
+               "2 possible duplicates need review"
+    end
+
+    test "an import that parks nothing keeps the stored total",
+         %{conn: conn, root: root} = ctx do
+      pending_row(ctx)
+
+      # A second account with no stored transactions: nothing in the file can
+      # match, so the import parks no row.
+      account_fixture(bank: "Banco do Brasil", name: "Poupanca", parser_type: "bb_csv")
+      dir = Path.join(root, "poupanca")
+      File.mkdir_p!(dir)
+
+      File.write!(
+        Path.join(dir, ".account"),
+        "bank: Banco do Brasil\naccount: Poupanca\nparser: bb_csv\n"
+      )
+
+      File.write!(Path.join(dir, "extrato.csv"), @bb_sample)
+
+      {:ok, view, _html} = live(conn, ~p"/imports")
+
+      view
+      |> element(~s(tr[data-path="poupanca/extrato.csv"] [data-role="inspect"]))
+      |> render_click()
+
+      view |> element("#confirm-import") |> render_click()
+
+      assert Repo.aggregate(PendingImportRow, :count) == 1
+
+      assert view |> element("#pending-summary") |> render() =~
+               "1 possible duplicates need review"
+    end
+
+    test "resolving rows decrements the count and the last one removes the banner",
+         %{conn: conn} = ctx do
+      first = pending_row(ctx)
+      second = pending_row(ctx)
+
+      {:ok, view, _html} = live(conn, ~p"/imports")
+
+      view |> element("#pending-#{first.id} [data-role=resolve-discard]") |> render_click()
+
+      assert view |> element("#pending-summary") |> render() =~
+               "1 possible duplicates need review"
+
+      assert view |> element("#nav-pending-imports") |> render() =~ "1"
+
+      view |> element("#pending-#{second.id} [data-role=resolve-discard]") |> render_click()
+
+      refute has_element?(view, "#pending-summary")
+      refute has_element?(view, "#nav-pending-imports")
+      assert has_element?(view, "#pending-empty")
+    end
+  end
+
+  describe "the sidebar badge (CL-102)" do
+    test "shows the count on another LiveView and on the dashboard", %{conn: conn} = ctx do
+      for _ <- 1..3, do: pending_row(ctx)
+
+      {:ok, view, _html} = live(conn, ~p"/transactions")
+      badge = view |> element("#nav-pending-imports") |> render()
+      assert badge =~ ~r{>\s*3\s*</span>}
+      assert badge =~ "3 possíveis duplicatas para revisar"
+
+      html = conn |> get(~p"/") |> html_response(200)
+      badge = html |> LazyHTML.from_document() |> LazyHTML.query("#nav-pending-imports")
+      assert Enum.count(badge) == 1
+      assert String.trim(LazyHTML.text(badge)) == "3"
+    end
+
+    test "is absent with no pending rows, even when another user has some", %{conn: conn} do
+      %{b: b} = cross_tenant()
+
+      CashLens.Tenancy.acting_as(b, fn ->
+        other_account = account_fixture(%{user: b})
+        other_tx = transaction_fixture(%{user: b, account_id: other_account.id})
+
+        Repo.insert!(%PendingImportRow{
+          user_id: b.id,
+          account_id: other_account.id,
+          matched_transaction_id: other_tx.id,
+          date: ~D[2026-02-24],
+          description: "OTHER USER ROW",
+          amount: Decimal.new("-1.00"),
+          fingerprint: "FP-OTHER-BADGE"
+        })
+      end)
+
+      {:ok, view, _html} = live(conn, ~p"/transactions")
+      refute has_element?(view, "#nav-pending-imports")
+
+      {:ok, view, _html} = live(conn, ~p"/imports")
+      refute has_element?(view, "#nav-pending-imports")
+      refute has_element?(view, "#pending-summary")
+
+      html = conn |> get(~p"/") |> html_response(200)
+      refute html =~ "nav-pending-imports"
+    end
+  end
+
   test "a confirmed import reports the parked rows and links to the review",
        %{
          conn: conn,

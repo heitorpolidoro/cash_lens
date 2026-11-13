@@ -12,6 +12,7 @@ defmodule CashLensWeb.Router do
     plug CashLensWeb.Plugs.SecurityHeaders
     plug CashLensWeb.Plugs.DevLoginAs
     plug :fetch_current_user
+    plug CashLensWeb.Plugs.PendingImportCount
   end
 
   pipeline :api do
@@ -98,6 +99,7 @@ defmodule CashLensWeb.Router do
       on_mount: [
         {CashLensWeb.UserAuth, :require_enabled_user},
         CashLensWeb.ActivePath,
+        CashLensWeb.PendingImportCount,
         CashLensWeb.RecurringSyncFlash
       ] do
       # The create and edit routes are an overlaid modal on top of the accounts
