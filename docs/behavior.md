@@ -46,6 +46,7 @@ What Cash Lens does today, one short line per observable behavior, each with a `
 - The sidebar's "Central de Importação" entry shows a badge with the user's pending duplicate-row count on every app-layout screen, hidden when there are none. (`lib/cash_lens_web/components/layouts/app.html.heex`) (CL-102)
 - The `mix cash_lens.import` task imports from the command line. (`test/mix/tasks/cash_lens_import_test.exs`)
 - The `mix cash_lens.import_mercado_livre` task imports the Mercado Livre purchase file as one transaction per order id on the user's Mercado Livre order-ledger account; re-importing creates nothing, and `--clean` removes unlinked orders before re-importing. (`lib/cash_lens/mercado_livre.ex`) (CL-93)
+- The Mercado Livre scraper stops at a cutoff date (`SINCE=YYYY-MM-DD`, else 1 January of `MIN_YEAR`, default 2025), never repricing older orders, writes every readable date with its year (repriced items take their list date), and merges its batch into the existing purchase file, keeping orders older than the cutoff. (`assets/scrapers/mercado_livre_orders.js`) (CL-101)
 - Imports are stored per user. (`test/cash_lens/parsers/import_per_user_test.exs`)
 
 ## Credit-card statements

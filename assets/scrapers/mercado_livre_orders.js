@@ -1,8 +1,10 @@
-// Scraper de histórico de compras do Mercado Livre usando Playwright (write-only)
+// Scraper de histórico de compras do Mercado Livre usando Playwright.
+// Coleta até a data de corte (SINCE=YYYY-MM-DD, senão 1º de janeiro de MIN_YEAR,
+// padrão 2025) e mescla o lote com o mercado_livre_compras.json existente,
+// preservando os pedidos anteriores ao corte (CL-101).
 const fs = require("fs");
 const path = require("path");
 const readline = require("readline");
-const { chromium } = require("playwright");
 
 const {
   PLACEHOLDER_TITLE,
@@ -14,7 +16,13 @@ const {
   MAX_CONSECUTIVE_NO_NEW,
   MAX_SCROLLS,
   scrollDelayMs,
-  shouldStopScrolling
+  shouldStopScrolling,
+  resolveCutoff,
+  resolveListDates,
+  reachedCutoff,
+  stampGroupDate,
+  mergeWithExisting,
+  parseExistingPurchases
 } = require("./mercado_livre_parser");
 
 const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
@@ -233,7 +241,40 @@ async function extractDetailPage(
   );
 }
 
+function localIsoDate(date) {
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+// Reads the existing purchase file before the browser launches. Its dates are
+// resolved against its modification date (UTC, like the importer's reference
+// date), captured now, before this run's write changes it.
+function readExistingPurchases(outputPath) {
+  if (!fs.existsSync(outputPath)) {
+    return { entries: [], referenceIso: null };
+  }
+  const entries = parseExistingPurchases(fs.readFileSync(outputPath, "utf-8"));
+  const referenceIso = fs.statSync(outputPath).mtime.toISOString().slice(0, 10);
+  return { entries, referenceIso };
+}
+
 async function main() {
+  const cutoff = resolveCutoff(process.env);
+  const runIso = localIsoDate(new Date());
+  console.log(`Data de corte: ${cutoff} (pedidos anteriores não serão coletados)`);
+
+  const outputDir = path.resolve(__dirname, "../../statements");
+  const sessionPath = path.join(outputDir, "mercado_livre_session.json");
+  const outputPath = path.join(outputDir, "mercado_livre_compras.json");
+
+  const existing = readExistingPurchases(outputPath);
+  if (existing.entries.length > 0) {
+    console.log(`Arquivo existente com ${existing.entries.length} pedido(s) lido para mesclagem.`);
+  }
+
+  // Loaded only after the cutoff and the existing file are validated
+  const { chromium } = require("playwright");
+
   console.log("Iniciando navegador Chromium visível...");
 
   const browser = await chromium.launch({
@@ -241,13 +282,9 @@ async function main() {
     channel: "chrome"
   });
 
-  const outputDir = path.resolve(__dirname, "../../statements");
   if (!fs.existsSync(outputDir)) {
     fs.mkdirSync(outputDir, { recursive: true });
   }
-
-  const sessionPath = path.join(outputDir, "mercado_livre_session.json");
-  const outputPath = path.join(outputDir, "mercado_livre_compras.json");
 
   const contextOptions = {
     viewport: { width: 1280, height: 800 }
@@ -316,6 +353,11 @@ async function main() {
       );
     }
 
+    if (reachedCutoff(listPurchases, runIso, cutoff)) {
+      console.log(`Corte atingido: a lista já mostra pedidos anteriores a ${cutoff}.`);
+      break;
+    }
+
     if (consecutiveNoNewPurchases >= MAX_CONSECUTIVE_NO_NEW) {
       console.log(
         "Fim da lista de compras (nenhum novo item carregado após tentativas consecutivas)."
@@ -336,9 +378,28 @@ async function main() {
   // Fail loudly on empty results before attempting repricing or file output
   assertNonEmptyPurchases(listPurchases);
 
-  // Group listPurchases by pack/purchase identifier in the URL
+  // Resolve every list date over the whole newest-first list (years depend on
+  // order), then drop entries before the cutoff so their detail pages are
+  // never opened. An empty batch here is valid: no orders since the cutoff.
+  const listDates = resolveListDates(
+    listPurchases.map((entry) => entry.dateStr),
+    runIso
+  );
+  const resolvedIsoById = new Map(
+    listPurchases.map((entry, idx) => [entry.orderId, listDates[idx]])
+  );
+  const batchEntries = listPurchases.filter((entry, idx) => {
+    const iso = listDates[idx];
+    return iso === null || iso >= cutoff;
+  });
+  const excludedCount = listPurchases.length - batchEntries.length;
+  if (excludedCount > 0) {
+    console.log(`${excludedCount} compra(s) anterior(es) a ${cutoff} ignorada(s).`);
+  }
+
+  // Group the batch by pack/purchase identifier in the URL
   const packGroups = new Map();
-  for (const entry of listPurchases) {
+  for (const entry of batchEntries) {
     const key = entry.packKey || entry.orderId;
     if (!packGroups.has(key)) {
       packGroups.set(key, []);
@@ -369,6 +430,7 @@ async function main() {
     const needsDetail = entries.some(
       (entry) => lacksCents(entry.priceStr) || entry.title === PLACEHOLDER_TITLE
     );
+    const groupItems = [];
 
     if (needsDetail) {
       detailIdx++;
@@ -406,7 +468,7 @@ async function main() {
         }
 
         for (const item of resolved) {
-          finalPurchases.push({
+          groupItems.push({
             orderId: item.orderId,
             title: item.title,
             priceStr: item.priceStr,
@@ -420,22 +482,37 @@ async function main() {
           `  [${detailIdx}/${groupsNeedingDetail.length}] ${firstEntry.orderId} → erro ao abrir detalhe (${err.message}), mantendo originais`
         );
         for (const entry of entries) {
-          finalPurchases.push({ ...entry, priceStr: normalizeListPrice(entry.priceStr) });
+          groupItems.push({ ...entry, priceStr: normalizeListPrice(entry.priceStr) });
         }
       }
     } else {
       for (const entry of entries) {
-        finalPurchases.push(entry);
+        groupItems.push(entry);
       }
     }
+
+    // Every written item takes the group's list-resolved date (CL-101)
+    const groupHead = entries[0];
+    finalPurchases.push(
+      ...stampGroupDate(groupItems, groupHead, resolvedIsoById.get(groupHead.orderId))
+    );
   }
 
   console.log(
     `✓ ${repricedCount} reprecificadas pelo detalhe, ${listPriceCount} com valor da lista (sem centavos), ${zeroCount} continuam em R$ 0,00 (sem valor na lista nem no detalhe)`
   );
 
-  fs.writeFileSync(outputPath, JSON.stringify(finalPurchases, null, 2), "utf-8");
+  const { purchases, preserved } = mergeWithExisting(
+    finalPurchases,
+    existing.entries,
+    existing.referenceIso,
+    cutoff
+  );
+  fs.writeFileSync(outputPath, JSON.stringify(purchases, null, 2), "utf-8");
   console.log(`Dados gravados com sucesso em: ${outputPath}`);
+  console.log(
+    `${finalPurchases.length} pedido(s) desta execução + ${preserved} preservado(s) anteriores a ${cutoff} (total: ${purchases.length}).`
+  );
 
   rl.close();
   await browser.close();

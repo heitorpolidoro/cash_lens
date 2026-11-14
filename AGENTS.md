@@ -180,8 +180,12 @@ Mix aliases worth knowing (`mix.exs`):
 - `mix cash_lens.import_mercado_livre [--user <email>] [--reference-date YYYY-MM-DD] [<path>]` — import
   scraped Mercado Livre purchases (`statements/mercado_livre_compras.json` by default) as one transaction per
   order id on the user's `Mercado Livre` order-ledger account. Two-step refresh: first run
-  `npm --prefix assets run scrape:mercado-livre` (write-only Playwright scraper in
-  `assets/scrapers/mercado_livre_orders.js`), then run `mix cash_lens.import_mercado_livre`.
+  `npm --prefix assets run scrape:mercado-livre` (Playwright scraper in
+  `assets/scrapers/mercado_livre_orders.js`), then run `mix cash_lens.import_mercado_livre`. The scraper
+  stops at a cutoff date — `SINCE=YYYY-MM-DD npm --prefix assets run scrape:mercado-livre`, else
+  1 January of `MIN_YEAR` (default `2025`) — and never reprices older orders. It merges its batch into the
+  existing file: orders older than the cutoff (or with an unreadable date) are kept, the batch replaces
+  everything from the cutoff on, and every readable date is written with its year.
 - `mix cash_lens.link_mercado_livre [--user <email>]` — automatically links unlinked Mercado Livre orders
   to their candidate card charges or Pix-to-Mercado-Pago lines of the same amount within 5 days.
 - `mix cash_lens.assistant.ask [--user <email>] "<question>"` — asks the financial assistant one

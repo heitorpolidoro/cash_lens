@@ -93,6 +93,159 @@ function assertNonEmptyPurchases(purchases) {
   }
 }
 
+// Cutoff date (CL-101): SINCE=YYYY-MM-DD wins, else 1 January of MIN_YEAR
+// (default 2025). Dates are handled as ISO "YYYY-MM-DD" strings, which compare
+// correctly as plain strings.
+const DEFAULT_MIN_YEAR = "2025";
+
+function isRealIsoDate(value) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return false;
+  const [year, month, day] = match.slice(1).map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return (
+    date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
+  );
+}
+
+function resolveCutoff(env = {}) {
+  const since = env.SINCE;
+  if (since !== undefined && since !== "") {
+    if (!isRealIsoDate(since)) {
+      throw new Error(`SINCE inválido: "${since}" (use uma data real no formato YYYY-MM-DD)`);
+    }
+    return since;
+  }
+
+  const minYear = env.MIN_YEAR === undefined || env.MIN_YEAR === "" ? DEFAULT_MIN_YEAR : env.MIN_YEAR;
+  if (!/^\d{4}$/.test(minYear)) {
+    throw new Error(`MIN_YEAR inválido: "${minYear}" (use um ano com quatro dígitos)`);
+  }
+  return `${minYear}-01-01`;
+}
+
+const PT_DATE_REGEX = /^(\d{1,2})\s+de\s+([a-zçáéíóúâêô]+)\.?(?:\s+de\s+(\d{4}))?$/i;
+const MONTH_PREFIXES = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
+
+// Same grammar as the importer (CashLens.MercadoLivre.OrderFile): "31 de out.",
+// "10 de maio de 2026". Returns {day, month, year|null} or null.
+function parsePtDate(dateStr) {
+  if (!dateStr || typeof dateStr !== "string") return null;
+  const match = PT_DATE_REGEX.exec(dateStr.trim());
+  if (!match) return null;
+  const name = match[2].toLowerCase();
+  const monthIdx = MONTH_PREFIXES.findIndex((prefix) => name.startsWith(prefix));
+  if (monthIdx < 0) return null;
+  return {
+    day: Number(match[1]),
+    month: monthIdx + 1,
+    year: match[3] ? Number(match[3]) : null
+  };
+}
+
+const pad2 = (n) => String(n).padStart(2, "0");
+const toIso = (year, month, day) => `${year}-${pad2(month)}-${pad2(day)}`;
+
+// Deduces the year of each date of a newest-first list, walking from the
+// reference (run) date: an explicit year sets the running year; a year-less
+// date later in the calendar than the previous resolved date belongs to the
+// previous year. Unparseable dates resolve to null and change nothing.
+function resolveListDates(dateStrs, referenceIso) {
+  const [refYear, refMonth, refDay] = referenceIso.split("-").map(Number);
+  let prev = { year: refYear, month: refMonth, day: refDay };
+
+  return dateStrs.map((dateStr) => {
+    const parsed = parsePtDate(dateStr);
+    if (!parsed) return null;
+
+    let year = parsed.year;
+    if (year === null) {
+      const later =
+        parsed.month > prev.month || (parsed.month === prev.month && parsed.day > prev.day);
+      year = later ? prev.year - 1 : prev.year;
+    }
+
+    if (!isRealIsoDate(toIso(year, parsed.month, parsed.day))) return null;
+    prev = { year, month: parsed.month, day: parsed.day };
+    return toIso(year, parsed.month, parsed.day);
+  });
+}
+
+const isBeforeCutoff = (iso, cutoff) => iso !== null && iso < cutoff;
+
+function excludeBeforeCutoff(entries, referenceIso, cutoff) {
+  const dates = resolveListDates(
+    entries.map((entry) => entry.dateStr),
+    referenceIso
+  );
+  return entries.filter((_entry, idx) => !isBeforeCutoff(dates[idx], cutoff));
+}
+
+function reachedCutoff(entries, referenceIso, cutoff) {
+  return resolveListDates(
+    entries.map((entry) => entry.dateStr),
+    referenceIso
+  ).some((iso) => isBeforeCutoff(iso, cutoff));
+}
+
+// "31 de out." resolved to 2025-10-31 → "31 de out. de 2025". A date that
+// already names its year, or one left unresolved, is returned unchanged.
+function formatDateWithYear(dateStr, iso) {
+  if (!iso) return dateStr;
+  const parsed = parsePtDate(dateStr);
+  if (!parsed || parsed.year !== null) return dateStr;
+  return `${dateStr.trim()} de ${iso.slice(0, 4)}`;
+}
+
+// Every item written from a pack group takes the group's first list entry's
+// resolved date; when that entry is unresolved the items keep their own date.
+function stampGroupDate(items, firstEntry, firstEntryIso) {
+  if (!firstEntryIso) return items.map((item) => ({ ...item }));
+  const dateStr = formatDateWithYear(firstEntry.dateStr, firstEntryIso);
+  return items.map((item) => ({ ...item, dateStr }));
+}
+
+const baseOrderId = (orderId) => String(orderId || "").replace(/-p\d+$/, "");
+
+// The batch is authoritative from the cutoff on; existing entries absent from
+// the batch survive only when dated before the cutoff (year made explicit,
+// resolved against the file's reference date) or when their date is unreadable.
+function mergeWithExisting(batch, existing, existingReferenceIso, cutoff) {
+  const batchIds = new Set(batch.map((entry) => baseOrderId(entry.orderId)));
+  const dates = existingReferenceIso
+    ? resolveListDates(
+        existing.map((entry) => entry.dateStr),
+        existingReferenceIso
+      )
+    : existing.map(() => null);
+
+  const kept = [];
+  existing.forEach((entry, idx) => {
+    if (batchIds.has(baseOrderId(entry.orderId))) return;
+    const iso = dates[idx];
+    if (iso === null) {
+      kept.push(entry);
+    } else if (iso < cutoff) {
+      kept.push({ ...entry, dateStr: formatDateWithYear(entry.dateStr, iso) });
+    }
+  });
+
+  return { purchases: [...batch, ...kept], preserved: kept.length };
+}
+
+function parseExistingPurchases(content) {
+  let parsed;
+  try {
+    parsed = JSON.parse(content);
+  } catch (err) {
+    throw new Error(`mercado_livre_compras.json existente não é JSON válido (${err.message})`);
+  }
+  if (!Array.isArray(parsed)) {
+    throw new Error("mercado_livre_compras.json existente não é uma lista (array) JSON");
+  }
+  return parsed;
+}
+
 function extractRowData(row, placeholder = PLACEHOLDER_TITLE) {
   if (!row) return null;
 
@@ -269,7 +422,16 @@ const parser = {
   MAX_CONSECUTIVE_NO_NEW,
   MAX_SCROLLS,
   scrollDelayMs,
-  shouldStopScrolling
+  shouldStopScrolling,
+  resolveCutoff,
+  parsePtDate,
+  resolveListDates,
+  excludeBeforeCutoff,
+  reachedCutoff,
+  formatDateWithYear,
+  stampGroupDate,
+  mergeWithExisting,
+  parseExistingPurchases
 };
 
 if (typeof module !== "undefined" && module.exports) {
@@ -288,6 +450,15 @@ if (typeof module !== "undefined" && module.exports) {
   module.exports.MAX_SCROLLS = MAX_SCROLLS;
   module.exports.scrollDelayMs = scrollDelayMs;
   module.exports.shouldStopScrolling = shouldStopScrolling;
+  module.exports.resolveCutoff = resolveCutoff;
+  module.exports.parsePtDate = parsePtDate;
+  module.exports.resolveListDates = resolveListDates;
+  module.exports.excludeBeforeCutoff = excludeBeforeCutoff;
+  module.exports.reachedCutoff = reachedCutoff;
+  module.exports.formatDateWithYear = formatDateWithYear;
+  module.exports.stampGroupDate = stampGroupDate;
+  module.exports.mergeWithExisting = mergeWithExisting;
+  module.exports.parseExistingPurchases = parseExistingPurchases;
 }
 
 if (typeof window !== "undefined") {

@@ -15,8 +15,139 @@ import {
   shouldStopScrolling,
   SCROLL_DELAY_MIN_MS,
   SCROLL_DELAY_MAX_MS,
-  MAX_CONSECUTIVE_NO_NEW
+  MAX_CONSECUTIVE_NO_NEW,
+  resolveCutoff,
+  resolveListDates,
+  excludeBeforeCutoff,
+  reachedCutoff,
+  formatDateWithYear,
+  stampGroupDate,
+  mergeWithExisting,
+  parseExistingPurchases
 } from "./mercado_livre_parser.js";
+
+const scrapersDir = path.dirname(fileURLToPath(import.meta.url));
+
+test("cutoff uses SINCE over MIN_YEAR", () => {
+  assert.equal(resolveCutoff({ SINCE: "2026-10-01", MIN_YEAR: "2024" }), "2026-10-01");
+  assert.equal(resolveCutoff({ MIN_YEAR: "2024" }), "2024-01-01");
+  assert.equal(resolveCutoff({}), "2025-01-01");
+  assert.equal(resolveCutoff({ SINCE: "", MIN_YEAR: "" }), "2025-01-01");
+});
+
+test("invalid cutoff is rejected", () => {
+  assert.throws(() => resolveCutoff({ SINCE: "2026-13-01" }), /SINCE/);
+  assert.throws(() => resolveCutoff({ SINCE: "01/10/2026" }), /SINCE/);
+  assert.throws(() => resolveCutoff({ SINCE: "2026-02-30" }), /SINCE/);
+  assert.throws(() => resolveCutoff({ MIN_YEAR: "25" }), /MIN_YEAR/);
+});
+
+test("years are deduced from list order", () => {
+  assert.deepEqual(
+    resolveListDates(
+      ["5 de fev.", "20 de dez.", "3 de jan.", "15 de nov. de 2024", "2 de out."],
+      "2026-02-10"
+    ),
+    ["2026-02-05", "2025-12-20", "2025-01-03", "2024-11-15", "2024-10-02"]
+  );
+  assert.deepEqual(
+    resolveListDates(["5 de fev.", "Data não encontrada", "20 de dez."], "2026-02-10"),
+    ["2026-02-05", null, "2025-12-20"]
+  );
+});
+
+test("entries before the cutoff are excluded", () => {
+  const entries = [
+    { orderId: "1", dateStr: "20 de dez." },
+    { orderId: "2", dateStr: "Data não encontrada" },
+    { orderId: "3", dateStr: "19 de dez." }
+  ];
+  const kept = excludeBeforeCutoff(entries, "2026-01-05", "2025-12-20");
+  assert.deepEqual(
+    kept.map((e) => e.orderId),
+    ["1", "2"]
+  );
+  assert.equal(reachedCutoff(entries, "2026-01-05", "2025-12-20"), true);
+  assert.equal(reachedCutoff(entries.slice(0, 2), "2026-01-05", "2025-12-20"), false);
+});
+
+test("merge keeps older orders", () => {
+  const existing = [
+    { orderId: "A", title: "a", priceStr: "1,00", dateStr: "1 de nov.", url: "ua" },
+    { orderId: "B", title: "b", priceStr: "2,00", dateStr: "1 de jun.", url: "ub" },
+    { orderId: "C-p2", title: "c-old", priceStr: "3,00", dateStr: "1 de mai.", url: "uc" },
+    { orderId: "U", title: "u", priceStr: "4,00", dateStr: "Data não encontrada", url: "uu" }
+  ];
+  const batch = [
+    { orderId: "N", title: "n", priceStr: "5,00", dateStr: "1 de jan. de 2026", url: "un" },
+    { orderId: "C", title: "c", priceStr: "6,00", dateStr: "1 de mai. de 2025", url: "uc" }
+  ];
+
+  const { purchases, preserved } = mergeWithExisting(batch, existing, "2026-01-15", "2025-10-01");
+
+  assert.deepEqual(
+    purchases.map((p) => p.orderId),
+    ["N", "C", "B", "U"]
+  );
+  assert.equal(preserved, 2);
+  assert.deepEqual(purchases[0], batch[0]);
+  assert.deepEqual(purchases[1], batch[1]);
+  assert.deepEqual(purchases[2], { ...existing[1], dateStr: "1 de jun. de 2025" });
+  assert.deepEqual(purchases[3], existing[3]);
+});
+
+test("existing purchase file must be a JSON array", () => {
+  assert.deepEqual(parseExistingPurchases('[{"orderId":"1"}]'), [{ orderId: "1" }]);
+  assert.throws(() => parseExistingPurchases('{"orderId":"1"}'), /mercado_livre_compras\.json/);
+  assert.throws(() => parseExistingPurchases("not json"), /mercado_livre_compras\.json/);
+});
+
+test("written dates carry the year", () => {
+  assert.equal(formatDateWithYear("31 de out.", "2025-10-31"), "31 de out. de 2025");
+  assert.equal(formatDateWithYear("15 de nov. de 2024", "2024-11-15"), "15 de nov. de 2024");
+  assert.equal(formatDateWithYear("Data não encontrada", null), "Data não encontrada");
+});
+
+test("repriced items take the group's list date", () => {
+  const items = [
+    { orderId: "X-1", title: "t1", priceStr: "1,00", dateStr: "31 de out." },
+    { orderId: "X-p2", title: "t2", priceStr: "2,00", dateStr: "10 de maio de 2026" }
+  ];
+
+  const stamped = stampGroupDate(items, { orderId: "X", dateStr: "31 de out." }, "2025-10-31");
+  assert.deepEqual(
+    stamped.map((i) => [i.orderId, i.dateStr]),
+    [
+      ["X-1", "31 de out. de 2025"],
+      ["X-p2", "31 de out. de 2025"]
+    ]
+  );
+
+  const unresolved = stampGroupDate(items, { orderId: "X", dateStr: "Data não encontrada" }, null);
+  assert.deepEqual(
+    unresolved.map((i) => i.dateStr),
+    ["31 de out.", "10 de maio de 2026"]
+  );
+});
+
+test("scraper exits non-zero on an invalid SINCE before launching a browser", () => {
+  const scriptPath = path.join(scrapersDir, "mercado_livre_orders.js");
+  const result = spawnSync("node", [scriptPath], {
+    encoding: "utf-8",
+    input: "",
+    env: { ...process.env, SINCE: "2026-13-01" },
+    timeout: 15000
+  });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /SINCE/);
+  assert.doesNotMatch(result.stdout, /Iniciando navegador/);
+});
+
+test("scraper script parses (node --check)", () => {
+  const scriptPath = path.join(scrapersDir, "mercado_livre_orders.js");
+  const result = spawnSync("node", ["--check", scriptPath], { encoding: "utf-8" });
+  assert.equal(result.status, 0, result.stderr);
+});
 
 test("scrollDelayMs returns a randomized delay between 2 and 4 seconds", () => {
   assert.equal(SCROLL_DELAY_MIN_MS, 2000);

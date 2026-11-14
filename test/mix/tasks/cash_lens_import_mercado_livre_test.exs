@@ -149,15 +149,14 @@ defmodule Mix.Tasks.CashLens.ImportMercadoLivreTest do
              "ORD-2"
   end
 
-  test "replacement scraper is valid JS, write-only, and old scripts are removed" do
+  # CL-101 reversed CL-84's write-only rule: the scraper now reads the existing
+  # file to keep orders older than the SINCE cutoff, so no read-check here.
+  test "replacement scraper is valid JS and old scripts are removed" do
     scraper_path = "assets/scrapers/mercado_livre_orders.js"
     assert File.regular?(scraper_path)
 
     {output, status} = System.cmd("node", ["--check", scraper_path], stderr_to_stdout: true)
     assert status == 0, "node --check failed: #{output}"
-
-    source = File.read!(scraper_path)
-    refute source =~ ~r/readFileSync|readFile|createReadStream/
 
     refute File.exists?("scripts/extract_mercado_livre.js")
     refute File.exists?("scripts/match_mercado_livre.exs")
