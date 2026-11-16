@@ -48,6 +48,7 @@ What Cash Lens does today, one short line per observable behavior, each with a `
 - The `mix cash_lens.import_mercado_livre` task imports the Mercado Livre purchase file as one transaction per order id on the user's Mercado Livre order-ledger account; re-importing creates nothing, and `--clean` removes unlinked orders before re-importing. (`lib/cash_lens/mercado_livre.ex`) (CL-93)
 - The Mercado Livre scraper stops at a cutoff date (`SINCE=YYYY-MM-DD`, else 1 January of `MIN_YEAR`, default 2025), never repricing older orders, writes every readable date with its year (repriced items take their list date), and merges its batch into the existing purchase file, keeping orders older than the cutoff. (`assets/scrapers/mercado_livre_orders.js`) (CL-101)
 - Imports are stored per user. (`test/cash_lens/parsers/import_per_user_test.exs`)
+- The Mercado Livre scraper saves each purchase's invoice (PDF or XML) as `statements/mercado_livre_notas/<orderId>.<ext>` and does not download one whose file already exists. (`assets/scrapers/mercado_livre_invoices.js`) (CL-91)
 
 ## Credit-card statements
 - An imported statement (fatura) is created for an account and cycle, or the existing one for that cycle is updated; a hand-typed one is never merged into an existing cycle. (`lib/cash_lens/credit_cards.ex`)

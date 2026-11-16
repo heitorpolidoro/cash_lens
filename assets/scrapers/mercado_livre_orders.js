@@ -5,6 +5,8 @@
 const fs = require("fs");
 const path = require("path");
 const readline = require("readline");
+const { downloadInvoices } = require("./mercado_livre_invoices");
+const { createInvoiceActions } = require("./mercado_livre_invoice_actions");
 
 const {
   PLACEHOLDER_TITLE,
@@ -50,187 +52,7 @@ async function extractDetailPage(
   }
 
   return page.evaluate(
-    ({ fallbackId, fallbackDate, fallbackItemTitle, placeholder, fallbackIds }) => {
-      const subtitleEl = document.querySelector(".bf-ui-ticket__subtitle");
-      const subtitleText = subtitleEl ? subtitleEl.innerText : "";
-
-      let dateStr = fallbackDate || "Data não encontrada";
-      if (subtitleText.includes("|")) {
-        const parts = subtitleText.split("|");
-        if (parts[0] && parts[0].trim()) {
-          dateStr = parts[0].trim();
-        }
-      }
-
-      const titleEls = Array.from(document.querySelectorAll(".bf-ui-row-with-ellipsis__title"));
-      const isMultiItem = titleEls.length > 1 || (fallbackIds && fallbackIds.length > 1);
-
-      // On multi-item pack pages, extract each item's individual title and price
-      // instead of duplicating checkout payment rows across items.
-      if (isMultiItem && titleEls.length > 0) {
-        const items = [];
-        for (let idx = 0; idx < titleEls.length; idx++) {
-          const titleEl = titleEls[idx];
-          const itemTitle = titleEl.innerText.trim() || placeholder;
-          const container =
-            titleEl.closest(
-              ".bf-ui-card, .bf-ui-item-row, .bf-ui-row-with-ellipsis, .bf-ui-row, [class*='item'], [class*='product'], li, tr"
-            ) || titleEl.parentElement;
-
-          let itemPrice = "0,00";
-          if (container) {
-            const priceMeta = container.querySelector('meta[itemprop="price"]');
-            if (
-              priceMeta &&
-              priceMeta.content &&
-              priceMeta.content !== "null" &&
-              priceMeta.content !== "0,00"
-            ) {
-              itemPrice = priceMeta.content.replace("null", ",");
-            } else {
-              const richPriceEl = container.querySelector(".bf-ui-rich-price");
-              if (richPriceEl) {
-                const match = richPriceEl.innerText.match(/R\$\s*([\d.]+,\d{2})/);
-                if (match) itemPrice = match[1];
-              }
-
-              if (itemPrice === "0,00") {
-                const priceSmallEl = container.querySelector(
-                  '.bf-ui-price-small, [class*="price-small"]'
-                );
-                if (priceSmallEl) {
-                  const centsEl = container.querySelector(
-                    '.bf-ui-price-small-cents, [class*="price-cents"]'
-                  );
-                  const cents = centsEl ? centsEl.innerText.trim() : "00";
-                  itemPrice = `${priceSmallEl.innerText.trim()},${cents}`;
-                }
-              }
-
-              if (itemPrice === "0,00") {
-                const match = (container.innerText || "").match(/R\$\s*([\d.]+,\d{2})/);
-                if (match) itemPrice = match[1];
-              }
-            }
-          }
-
-          let itemOrderId = "";
-          if (container) {
-            const link = container.querySelector('a[href*="orderId="], a[href*="order_id="]');
-            if (link) {
-              const m = link.href.match(/order[I_]d=(\d+)/);
-              if (m) itemOrderId = m[1];
-            }
-          }
-
-          if (!itemOrderId) {
-            if (fallbackIds && fallbackIds[idx]) {
-              itemOrderId = fallbackIds[idx];
-            } else if (idx === 0) {
-              itemOrderId = fallbackId;
-            } else {
-              itemOrderId = `${fallbackId}-${idx + 1}`;
-            }
-          }
-
-          items.push({
-            orderId: itemOrderId,
-            dateStr,
-            priceStr: itemPrice,
-            title: itemTitle
-          });
-        }
-
-        return items;
-      }
-
-      const titles = titleEls.map((el) => el.innerText.trim()).filter((t) => t !== "");
-      const title =
-        titles.join(" + ") ||
-        (fallbackItemTitle && fallbackItemTitle !== placeholder ? fallbackItemTitle : placeholder);
-
-      const assignOrderIds = (prices) => {
-        if (prices.length === 0) {
-          return [{ orderId: fallbackId, dateStr, priceStr: "0,00", title }];
-        }
-        return prices.map((priceStr, idx) => ({
-          orderId: idx === 0 ? fallbackId : `${fallbackId}-p${idx + 1}`,
-          dateStr,
-          priceStr,
-          title
-        }));
-      };
-
-      // 1. Check split/multiple payments in detail rows
-      const detailRows = Array.from(document.querySelectorAll(".bf-ui-detail-row"));
-      const splitPrices = [];
-
-      for (const row of detailRows) {
-        const priceMeta = row.querySelector('meta[itemprop="price"]');
-        const secondaryTitles = Array.from(
-          row.querySelectorAll(
-            '[data-testid^="detail-row-secondary-title-"], .bf-ui-detail-row__secondary-title'
-          )
-        );
-        const secondaryText = secondaryTitles.map((el) => el.innerText).join(" | ");
-
-        if (priceMeta && (secondaryText.includes("#") || secondaryText.includes("Pagamento"))) {
-          const priceStr = priceMeta.content.replace("null", ",");
-          if (priceStr && priceStr !== "0,00") {
-            splitPrices.push(priceStr);
-          }
-        }
-      }
-
-      if (splitPrices.length > 0) {
-        return assignOrderIds(splitPrices);
-      }
-
-      // 2. Fallback to payments_row_ elements
-      const paymentRows = Array.from(document.querySelectorAll('[id^="payments_row_"]'));
-      if (paymentRows.length > 0) {
-        const ticketPrices = [];
-        for (const row of paymentRows) {
-          let priceStr = "0,00";
-          const priceMeta = row.querySelector('meta[itemprop="price"]');
-          if (priceMeta && priceMeta.content) {
-            priceStr = priceMeta.content.replace("null", ",");
-          } else {
-            const priceEl = row.querySelector(".bf-ui-rich-price");
-            if (priceEl) {
-              const match = priceEl.innerText.match(/R\$\s*([\d.]+,\d{2})/);
-              if (match) priceStr = match[1];
-            }
-          }
-
-          if (priceStr !== "0,00") {
-            ticketPrices.push(priceStr);
-          }
-        }
-
-        if (ticketPrices.length > 0) {
-          return assignOrderIds(ticketPrices);
-        }
-      }
-
-      // 3. Fallback to total_row_ or any visible R$ price in ticket
-      const totalRow = document.querySelector('[id^="total_row_"]');
-      let priceStr = "0,00";
-      if (totalRow) {
-        const priceMeta = totalRow.querySelector('meta[itemprop="price"]');
-        if (priceMeta && priceMeta.content) {
-          priceStr = priceMeta.content.replace("null", ",");
-        } else {
-          const priceEl = totalRow.querySelector(".bf-ui-rich-price");
-          if (priceEl) {
-            const match = priceEl.innerText.match(/R\$\s*([\d.]+,\d{2})/);
-            if (match) priceStr = match[1];
-          }
-        }
-      }
-
-      return [{ orderId: fallbackId, dateStr, priceStr, title }];
-    },
+    (options) => window.MercadoLivreParser.extractDetailDom(document, options),
     {
       fallbackId: fallbackOrderId,
       fallbackDate: fallbackDateStr,
@@ -473,7 +295,7 @@ async function main() {
             title: item.title,
             priceStr: item.priceStr,
             dateStr: item.dateStr,
-            url: firstEntry.url
+            url: item.url || ""
           });
         }
       } catch (err) {
@@ -513,6 +335,14 @@ async function main() {
   console.log(
     `${finalPurchases.length} pedido(s) desta execução + ${preserved} preservado(s) anteriores a ${cutoff} (total: ${purchases.length}).`
   );
+
+  console.log("Iniciando download de notas fiscais...");
+  const invoicesDir = path.join(outputDir, "mercado_livre_notas");
+
+  await downloadInvoices(finalPurchases, {
+    outputDir: invoicesDir,
+    actions: createInvoiceActions(context)
+  });
 
   rl.close();
   await browser.close();

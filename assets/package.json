@@ -1,6 +1,7 @@
 {
   "scripts": {
-    "scrape:mercado-livre": "node scrapers/mercado_livre_orders.js"
+    "scrape:mercado-livre": "node scrapers/mercado_livre_orders.js",
+    "test:scrapers": "node --test scrapers/mercado_livre_invoices.test.js scrapers/mercado_livre_invoice_actions.test.js scrapers/mercado_livre_orders.test.mjs"
   },
   "dependencies": {
     "chart.js": "^4.5.1",

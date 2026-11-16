@@ -7,6 +7,7 @@ import {
   parsePurchaseUrl,
   extractRowData,
   extractListPurchases,
+  extractDetailDom,
   lacksCents,
   assertNonEmptyPurchases,
   normalizeListPrice,
@@ -584,7 +585,164 @@ test("resolveDetailPrices keeps detail prices when the detail page has a value",
   const { items, source } = resolveDetailPrices(extracted, entries);
 
   assert.equal(source, "detail");
-  assert.deepEqual(items, extracted);
+  assert.deepEqual(items, [{ ...extracted[0], url: "u" }]);
+});
+
+test("resolveDetailPrices preserves each item's own URL in a multi-item cart and never reuses another item's URL", () => {
+  const entries = [
+    {
+      orderId: "2000016732243174",
+      title: "Item 1",
+      priceStr: "50",
+      dateStr: "31 de out.",
+      url: "https://myaccount.mercadolivre.com.br/post-purchase/my-purchases/123/status?packId=1&orderId=2000016732243174"
+    },
+    {
+      orderId: "2000016732250838",
+      title: "Item 2",
+      priceStr: "30",
+      dateStr: "31 de out.",
+      url: "https://myaccount.mercadolivre.com.br/post-purchase/my-purchases/123/status?packId=2&orderId=2000016732250838"
+    }
+  ];
+  const extracted = [
+    {
+      orderId: "2000016732243174",
+      title: "Item 1",
+      priceStr: "50,00",
+      dateStr: "31 de out."
+    },
+    {
+      orderId: "2000016732250838",
+      title: "Item 2",
+      priceStr: "30,50",
+      dateStr: "31 de out."
+    },
+    {
+      orderId: "2000018115231386",
+      title: "Item 3 sem link próprio",
+      priceStr: "15,00",
+      dateStr: "31 de out."
+    }
+  ];
+
+  const { items, source } = resolveDetailPrices(extracted, entries);
+
+  assert.equal(source, "detail");
+  assert.deepEqual(
+    items.map((i) => ({ orderId: i.orderId, url: i.url })),
+    [
+      {
+        orderId: "2000016732243174",
+        url: "https://myaccount.mercadolivre.com.br/post-purchase/my-purchases/123/status?packId=1&orderId=2000016732243174"
+      },
+      {
+        orderId: "2000016732250838",
+        url: "https://myaccount.mercadolivre.com.br/post-purchase/my-purchases/123/status?packId=2&orderId=2000016732250838"
+      },
+      {
+        orderId: "2000018115231386",
+        url: ""
+      }
+    ]
+  );
+});
+
+test("extractDetailDom extracts each item's own href on a multi-item pack detail page and leaves missing links empty", () => {
+  const card1 = mockElement("div", {
+    attributes: { class: "bf-ui-card" },
+    children: [
+      mockElement("div", {
+        attributes: { class: "bf-ui-row-with-ellipsis__title" },
+        text: "Produto A"
+      }),
+      mockElement("div", {
+        attributes: { class: "bf-ui-rich-price" },
+        text: "R$ 50,00"
+      }),
+      mockElement("a", {
+        attributes: {
+          href: "https://myaccount.mercadolivre.com.br/post-purchase/my-purchases/123/status?packId=1&orderId=2000016732243174"
+        }
+      })
+    ]
+  });
+
+  const card2 = mockElement("div", {
+    attributes: { class: "bf-ui-card" },
+    children: [
+      mockElement("div", {
+        attributes: { class: "bf-ui-row-with-ellipsis__title" },
+        text: "Produto B"
+      }),
+      mockElement("div", {
+        attributes: { class: "bf-ui-rich-price" },
+        text: "R$ 30,50"
+      }),
+      mockElement("a", {
+        attributes: {
+          href: "https://myaccount.mercadolivre.com.br/post-purchase/my-purchases/123/status?packId=2&orderId=2000016732250838"
+        }
+      })
+    ]
+  });
+
+  const card3 = mockElement("div", {
+    attributes: { class: "bf-ui-card" },
+    children: [
+      mockElement("div", {
+        attributes: { class: "bf-ui-row-with-ellipsis__title" },
+        text: "Produto C"
+      }),
+      mockElement("div", {
+        attributes: { class: "bf-ui-rich-price" },
+        text: "R$ 15,00"
+      })
+    ]
+  });
+
+  const root = mockElement("div", {
+    children: [
+      mockElement("div", {
+        attributes: { class: "bf-ui-ticket__subtitle" },
+        text: "31 de out. de 2026 | #123"
+      }),
+      card1,
+      card2,
+      card3
+    ]
+  });
+
+  const items = extractDetailDom(root, {
+    fallbackId: "2000016732243174",
+    fallbackDate: "31 de out.",
+    fallbackItemTitle: "Produto A",
+    fallbackIds: ["2000016732243174", "2000016732250838", "2000016732241318"]
+  });
+
+  assert.deepEqual(items, [
+    {
+      orderId: "2000016732243174",
+      dateStr: "31 de out. de 2026",
+      priceStr: "50,00",
+      title: "Produto A",
+      url: "https://myaccount.mercadolivre.com.br/post-purchase/my-purchases/123/status?packId=1&orderId=2000016732243174"
+    },
+    {
+      orderId: "2000016732250838",
+      dateStr: "31 de out. de 2026",
+      priceStr: "30,50",
+      title: "Produto B",
+      url: "https://myaccount.mercadolivre.com.br/post-purchase/my-purchases/123/status?packId=2&orderId=2000016732250838"
+    },
+    {
+      orderId: "2000016732241318",
+      dateStr: "31 de out. de 2026",
+      priceStr: "15,00",
+      title: "Produto C",
+      url: ""
+    }
+  ]);
 });
 
 test("resolveDetailPrices falls back to the list price when the detail page has none", () => {
@@ -614,6 +772,7 @@ test("resolveDetailPrices falls back to the list price when the detail page has 
   assert.equal(items[0].priceStr, "21,00");
   assert.equal(items[0].title, "50 Unidades Grampo Para Cabo De Aço Leve 03-1/8");
   assert.equal(items[0].dateStr, "31 de out.");
+  assert.equal(items[0].url, "u");
 });
 
 test("resolveDetailPrices uses the detail title when the list only had the placeholder", () => {
@@ -627,12 +786,13 @@ test("resolveDetailPrices uses the detail title when the list only had the place
   assert.equal(source, "list");
   assert.equal(items[0].title, "Flauta Doce");
   assert.equal(items[0].priceStr, "40,00");
+  assert.equal(items[0].url, "u");
 });
 
-test("resolveDetailPrices keeps one record per list entry of a pack on list fallback", () => {
+test("resolveDetailPrices keeps one record per list entry of a pack on list fallback with each entry's URL", () => {
   const entries = [
-    { orderId: "a", title: "A", priceStr: "10", dateStr: "d", url: "u" },
-    { orderId: "b", title: "B", priceStr: "20", dateStr: "d", url: "u" }
+    { orderId: "a", title: "A", priceStr: "10", dateStr: "d", url: "u-a" },
+    { orderId: "b", title: "B", priceStr: "20", dateStr: "d", url: "u-b" }
   ];
   const extracted = [
     { orderId: "a", title: "A", priceStr: "0,00", dateStr: "d" },
@@ -643,10 +803,10 @@ test("resolveDetailPrices keeps one record per list entry of a pack on list fall
 
   assert.equal(source, "list");
   assert.deepEqual(
-    items.map((i) => [i.orderId, i.priceStr]),
+    items.map((i) => [i.orderId, i.priceStr, i.url]),
     [
-      ["a", "10,00"],
-      ["b", "20,00"]
+      ["a", "10,00", "u-a"],
+      ["b", "20,00", "u-b"]
     ]
   );
 });

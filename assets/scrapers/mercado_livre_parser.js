@@ -46,22 +46,67 @@ function normalizeListPrice(priceStr) {
   return "0,00";
 }
 
+function urlBelongsToOrder(url, baseOrderId) {
+  if (!url || typeof url !== "string" || !url.trim()) return false;
+  const m = url.match(/[?&]order[I_]d=(\d+)/);
+  if (m && m[1] !== baseOrderId) return false;
+  return true;
+}
+
+function resolveItemUrl(itemOrderId, detailUrl, entries, usedUrlsByOrder) {
+  const baseOrderId = String(itemOrderId || "")
+    .trim()
+    .replace(/-p\d+$/, "");
+  if (!baseOrderId) return "";
+
+  let candidate = "";
+  if (urlBelongsToOrder(detailUrl, baseOrderId)) {
+    candidate = detailUrl.trim();
+  } else {
+    const matchingEntry = (entries || []).find(
+      (entry) =>
+        entry &&
+        entry.orderId === baseOrderId &&
+        urlBelongsToOrder(entry.url, baseOrderId)
+    );
+    if (matchingEntry) {
+      candidate = matchingEntry.url.trim();
+    }
+  }
+
+  if (!candidate) return "";
+  if (usedUrlsByOrder) {
+    const owner = usedUrlsByOrder.get(candidate);
+    if (owner && owner !== baseOrderId) return "";
+    usedUrlsByOrder.set(candidate, baseOrderId);
+  }
+  return candidate;
+}
+
 // Decide which prices to keep for a pack whose list price lacked cents:
 // the detail page's when it has any, otherwise the list's own (normalized).
 function resolveDetailPrices(extracted, entries, placeholder = PLACEHOLDER_TITLE) {
   const detailItems = extracted || [];
+  const usedUrlsByOrder = new Map();
+
   if (detailItems.some((item) => item.priceStr && item.priceStr !== "0,00")) {
-    return { items: detailItems, source: "detail" };
+    const items = detailItems.map((item) => ({
+      ...item,
+      url: resolveItemUrl(item.orderId, item.url, entries, usedUrlsByOrder)
+    }));
+    return { items, source: "detail" };
   }
 
   const items = (entries || []).map((entry, idx) => {
     const detail = detailItems.find((item) => item.orderId === entry.orderId) || detailItems[idx];
     const detailTitle = detail && detail.title !== placeholder ? detail.title : "";
+    const detailUrl = detail && detail.orderId === entry.orderId ? detail.url : "";
     return {
       orderId: entry.orderId,
       title: entry.title && entry.title !== placeholder ? entry.title : detailTitle || placeholder,
       priceStr: normalizeListPrice(entry.priceStr),
-      dateStr: (detail && detail.dateStr) || entry.dateStr
+      dateStr: (detail && detail.dateStr) || entry.dateStr,
+      url: resolveItemUrl(entry.orderId, detailUrl, entries, usedUrlsByOrder)
     };
   });
 
@@ -408,6 +453,211 @@ function extractListPurchases(root = (typeof document !== "undefined" ? document
   return results;
 }
 
+function extractDetailDom(
+  root = typeof document !== "undefined" ? document : null,
+  {
+    fallbackId = "",
+    fallbackDate = "",
+    fallbackItemTitle = "",
+    placeholder = PLACEHOLDER_TITLE,
+    fallbackIds = []
+  } = {}
+) {
+  if (!root) return [];
+
+  const subtitleEl = root.querySelector(".bf-ui-ticket__subtitle");
+  const subtitleText = subtitleEl ? subtitleEl.innerText : "";
+
+  let dateStr = fallbackDate || "Data não encontrada";
+  if (subtitleText.includes("|")) {
+    const parts = subtitleText.split("|");
+    if (parts[0] && parts[0].trim()) {
+      dateStr = parts[0].trim();
+    }
+  }
+
+  const titleEls = Array.from(root.querySelectorAll(".bf-ui-row-with-ellipsis__title"));
+  const isMultiItem = titleEls.length > 1 || (fallbackIds && fallbackIds.length > 1);
+
+  // On multi-item pack pages, extract each item's individual title, price and URL
+  // instead of duplicating checkout payment rows or the first item's URL across items.
+  if (isMultiItem && titleEls.length > 0) {
+    const items = [];
+    for (let idx = 0; idx < titleEls.length; idx++) {
+      const titleEl = titleEls[idx];
+      const itemTitle = (titleEl.innerText || "").trim() || placeholder;
+      const container =
+        (titleEl.closest &&
+          titleEl.closest(
+            ".bf-ui-card, .bf-ui-item-row, .bf-ui-row-with-ellipsis, .bf-ui-row, [class*='item'], [class*='product'], li, tr"
+          )) ||
+        titleEl.parentElement;
+
+      let itemPrice = "0,00";
+      if (container) {
+        const priceMeta = container.querySelector('meta[itemprop="price"]');
+        if (
+          priceMeta &&
+          priceMeta.content &&
+          priceMeta.content !== "null" &&
+          priceMeta.content !== "0,00"
+        ) {
+          itemPrice = priceMeta.content.replace("null", ",");
+        } else {
+          const richPriceEl = container.querySelector(".bf-ui-rich-price");
+          if (richPriceEl) {
+            const match = (richPriceEl.innerText || "").match(/R\$\s*([\d.]+,\d{2})/);
+            if (match) itemPrice = match[1];
+          }
+
+          if (itemPrice === "0,00") {
+            const priceSmallEl = container.querySelector(
+              '.bf-ui-price-small, [class*="price-small"]'
+            );
+            if (priceSmallEl) {
+              const centsEl = container.querySelector(
+                '.bf-ui-price-small-cents, [class*="price-cents"]'
+              );
+              const cents = centsEl ? centsEl.innerText.trim() : "00";
+              itemPrice = `${priceSmallEl.innerText.trim()},${cents}`;
+            }
+          }
+
+          if (itemPrice === "0,00") {
+            const match = (container.innerText || "").match(/R\$\s*([\d.]+,\d{2})/);
+            if (match) itemPrice = match[1];
+          }
+        }
+      }
+
+      let itemOrderId = "";
+      let itemUrl = "";
+      if (container) {
+        const links = Array.from(container.querySelectorAll("a"));
+        const ancestorLink = titleEl.closest && titleEl.closest("a");
+        if (ancestorLink) links.unshift(ancestorLink);
+
+        for (const link of links) {
+          const href = link.href || (link.getAttribute && link.getAttribute("href")) || "";
+          const m = href.match(/order[I_]d=(\d+)/);
+          if (m) {
+            itemOrderId = m[1];
+            itemUrl = href;
+            break;
+          }
+        }
+      }
+
+      if (!itemOrderId) {
+        if (fallbackIds && fallbackIds[idx]) {
+          itemOrderId = fallbackIds[idx];
+        } else if (idx === 0) {
+          itemOrderId = fallbackId;
+        } else {
+          itemOrderId = `${fallbackId}-${idx + 1}`;
+        }
+      }
+
+      items.push({
+        orderId: itemOrderId,
+        dateStr,
+        priceStr: itemPrice,
+        title: itemTitle,
+        url: itemUrl
+      });
+    }
+
+    return items;
+  }
+
+  const titles = titleEls.map((el) => (el.innerText || "").trim()).filter((t) => t !== "");
+  const title =
+    titles.join(" + ") ||
+    (fallbackItemTitle && fallbackItemTitle !== placeholder ? fallbackItemTitle : placeholder);
+
+  const assignOrderIds = (prices) => {
+    if (prices.length === 0) {
+      return [{ orderId: fallbackId, dateStr, priceStr: "0,00", title }];
+    }
+    return prices.map((priceStr, idx) => ({
+      orderId: idx === 0 ? fallbackId : `${fallbackId}-p${idx + 1}`,
+      dateStr,
+      priceStr,
+      title
+    }));
+  };
+
+  // 1. Check split/multiple payments in detail rows
+  const detailRows = Array.from(root.querySelectorAll(".bf-ui-detail-row"));
+  const splitPrices = [];
+
+  for (const row of detailRows) {
+    const priceMeta = row.querySelector('meta[itemprop="price"]');
+    const secondaryTitles = Array.from(
+      row.querySelectorAll(
+        '[data-testid^="detail-row-secondary-title-"], .bf-ui-detail-row__secondary-title'
+      )
+    );
+    const secondaryText = secondaryTitles.map((el) => el.innerText).join(" | ");
+
+    if (priceMeta && (secondaryText.includes("#") || secondaryText.includes("Pagamento"))) {
+      const priceStr = priceMeta.content.replace("null", ",");
+      if (priceStr && priceStr !== "0,00") {
+        splitPrices.push(priceStr);
+      }
+    }
+  }
+
+  if (splitPrices.length > 0) {
+    return assignOrderIds(splitPrices);
+  }
+
+  // 2. Fallback to payments_row_ elements
+  const paymentRows = Array.from(root.querySelectorAll('[id^="payments_row_"]'));
+  if (paymentRows.length > 0) {
+    const ticketPrices = [];
+    for (const row of paymentRows) {
+      let priceStr = "0,00";
+      const priceMeta = row.querySelector('meta[itemprop="price"]');
+      if (priceMeta && priceMeta.content) {
+        priceStr = priceMeta.content.replace("null", ",");
+      } else {
+        const priceEl = row.querySelector(".bf-ui-rich-price");
+        if (priceEl) {
+          const match = (priceEl.innerText || "").match(/R\$\s*([\d.]+,\d{2})/);
+          if (match) priceStr = match[1];
+        }
+      }
+
+      if (priceStr !== "0,00") {
+        ticketPrices.push(priceStr);
+      }
+    }
+
+    if (ticketPrices.length > 0) {
+      return assignOrderIds(ticketPrices);
+    }
+  }
+
+  // 3. Fallback to total_row_ or any visible R$ price in ticket
+  const totalRow = root.querySelector('[id^="total_row_"]');
+  let priceStr = "0,00";
+  if (totalRow) {
+    const priceMeta = totalRow.querySelector('meta[itemprop="price"]');
+    if (priceMeta && priceMeta.content) {
+      priceStr = priceMeta.content.replace("null", ",");
+    } else {
+      const priceEl = totalRow.querySelector(".bf-ui-rich-price");
+      if (priceEl) {
+        const match = (priceEl.innerText || "").match(/R\$\s*([\d.]+,\d{2})/);
+        if (match) priceStr = match[1];
+      }
+    }
+  }
+
+  return [{ orderId: fallbackId, dateStr, priceStr, title }];
+}
+
 const parser = {
   PLACEHOLDER_TITLE,
   parsePurchaseUrl,
@@ -417,6 +667,7 @@ const parser = {
   assertNonEmptyPurchases,
   extractRowData,
   extractListPurchases,
+  extractDetailDom,
   SCROLL_DELAY_MIN_MS,
   SCROLL_DELAY_MAX_MS,
   MAX_CONSECUTIVE_NO_NEW,
@@ -444,6 +695,7 @@ if (typeof module !== "undefined" && module.exports) {
   module.exports.assertNonEmptyPurchases = assertNonEmptyPurchases;
   module.exports.extractRowData = extractRowData;
   module.exports.extractListPurchases = extractListPurchases;
+  module.exports.extractDetailDom = extractDetailDom;
   module.exports.SCROLL_DELAY_MIN_MS = SCROLL_DELAY_MIN_MS;
   module.exports.SCROLL_DELAY_MAX_MS = SCROLL_DELAY_MAX_MS;
   module.exports.MAX_CONSECUTIVE_NO_NEW = MAX_CONSECUTIVE_NO_NEW;
