@@ -24,10 +24,170 @@ import {
   formatDateWithYear,
   stampGroupDate,
   mergeWithExisting,
-  parseExistingPurchases
+  parseExistingPurchases,
+  DEFAULT_LOGIN_TIMEOUT_MS,
+  POLL_INTERVAL_MS,
+  resolveLoginTimeoutMs,
+  isLoginUrl,
+  inspectPageReadiness,
+  waitForPurchasesList
 } from "./mercado_livre_parser.js";
+import fs from "node:fs";
 
 const scrapersDir = path.dirname(fileURLToPath(import.meta.url));
+
+test("login timeout uses LOGIN_TIMEOUT_MS or defaults to 300000", () => {
+  assert.equal(DEFAULT_LOGIN_TIMEOUT_MS, 300000);
+  assert.equal(POLL_INTERVAL_MS, 1000);
+  assert.equal(resolveLoginTimeoutMs({}), 300000);
+  assert.equal(resolveLoginTimeoutMs(), 300000);
+  assert.equal(resolveLoginTimeoutMs({ LOGIN_TIMEOUT_MS: "" }), 300000);
+  assert.equal(resolveLoginTimeoutMs({ LOGIN_TIMEOUT_MS: "45000" }), 45000);
+  for (const invalid of ["0", "-5", "abc", "1.5", "10s"]) {
+    assert.throws(() => resolveLoginTimeoutMs({ LOGIN_TIMEOUT_MS: invalid }), /LOGIN_TIMEOUT_MS/);
+  }
+});
+
+test("isLoginUrl recognizes Mercado Livre authentication pages", () => {
+  assert.equal(isLoginUrl("https://www.mercadolivre.com/jms/mlb/lgz/login?platform_id=ML"), true);
+  assert.equal(isLoginUrl("https://auth.mercadolivre.com.br/something"), true);
+  assert.equal(isLoginUrl("https://www.mercadolivre.com.br/login"), true);
+  assert.equal(isLoginUrl("https://www.mercadolivre.com.br/authentication/x"), true);
+  assert.equal(isLoginUrl("https://www.mercadolivre.com.br/gz/account-verification?x=1"), true);
+  assert.equal(isLoginUrl("https://myaccount.mercadolivre.com.br/my_purchases/list"), false);
+  assert.equal(isLoginUrl(""), false);
+  assert.equal(isLoginUrl(null), false);
+  assert.equal(isLoginUrl("not a url"), false);
+});
+
+test("inspectPageReadiness distinguishes ready, login_required, and loading states", () => {
+  const loginUrl = "https://www.mercadolivre.com/jms/mlb/lgz/login?platform_id=ML&go=x";
+  const listUrl = "https://myaccount.mercadolivre.com.br/my_purchases/list";
+  assert.equal(inspectPageReadiness({ url: loginUrl, hasPurchaseRow: true, hasLoginForm: true }), "ready");
+  assert.equal(inspectPageReadiness({ url: listUrl, hasPurchaseRow: true }), "ready");
+  assert.equal(inspectPageReadiness({ url: loginUrl, hasPurchaseRow: false }), "login_required");
+  assert.equal(
+    inspectPageReadiness({ url: listUrl, hasPurchaseRow: false, hasLoginForm: true }),
+    "login_required"
+  );
+  assert.equal(
+    inspectPageReadiness({ url: listUrl, hasPurchaseRow: false, hasLoginForm: false }),
+    "loading"
+  );
+  assert.equal(inspectPageReadiness({}), "loading");
+});
+
+// Fake clock: sleep advances time instantly so polling tests run fast
+function fakeClock() {
+  let current = 0;
+  return {
+    now: () => current,
+    sleep: async (ms) => {
+      current += ms;
+    }
+  };
+}
+
+test("waitForPurchasesList logs login notice once and resolves when purchase row appears", async () => {
+  const states = ["loading", "login_required", "login_required", "ready"];
+  let calls = 0;
+  let notices = 0;
+  const clock = fakeClock();
+
+  await waitForPurchasesList({
+    evaluateState: async () => states[calls++],
+    sleep: clock.sleep,
+    now: clock.now,
+    timeoutMs: 60000,
+    pollIntervalMs: 1000,
+    onLoginRequired: () => {
+      notices++;
+    }
+  });
+
+  assert.equal(calls, 4);
+  assert.equal(notices, 1);
+});
+
+test("waitForPurchasesList survives transient navigation errors and rejects on timeout", async () => {
+  let calls = 0;
+  let notices = 0;
+  const clock = fakeClock();
+
+  await assert.rejects(
+    waitForPurchasesList({
+      evaluateState: async () => {
+        calls++;
+        if (calls === 1) {
+          throw new Error("page.evaluate: Execution context was destroyed, most likely because of a navigation");
+        }
+        if (calls === 2) {
+          throw new Error("page.evaluate: Navigation interrupted");
+        }
+        return "login_required";
+      },
+      sleep: clock.sleep,
+      now: clock.now,
+      timeoutMs: 5000,
+      pollIntervalMs: 1000,
+      onLoginRequired: () => {
+        notices++;
+      }
+    }),
+    /Tempo limite esgotado aguardando a lista de compras do Mercado Livre/
+  );
+
+  assert.ok(calls > 2, "keeps polling after transient errors");
+  assert.equal(notices, 1);
+  assert.ok(clock.now() >= 5000);
+});
+
+test("waitForPurchasesList propagates non-transient evaluation errors", async () => {
+  const clock = fakeClock();
+  await assert.rejects(
+    waitForPurchasesList({
+      evaluateState: async () => {
+        throw new Error("Target page, context or browser has been closed");
+      },
+      sleep: clock.sleep,
+      now: clock.now,
+      timeoutMs: 5000,
+      pollIntervalMs: 1000
+    }),
+    /has been closed/
+  );
+});
+
+test("waitForPurchasesList uses real timers by default", async () => {
+  let calls = 0;
+  await waitForPurchasesList({
+    evaluateState: async () => (++calls >= 2 ? "ready" : "loading"),
+    timeoutMs: 1000,
+    pollIntervalMs: 5
+  });
+  assert.equal(calls, 2);
+});
+
+test("scraper does not use readline or fail on closed/piped stdin", () => {
+  const scriptPath = path.join(scrapersDir, "mercado_livre_orders.js");
+  const source = fs.readFileSync(scriptPath, "utf-8");
+  assert.doesNotMatch(source, /readline/);
+  assert.doesNotMatch(source, /\[ENTER\]/);
+
+  for (const stdio of [["pipe", "pipe", "pipe"], ["ignore", "pipe", "pipe"]]) {
+    const result = spawnSync("node", [scriptPath], {
+      encoding: "utf-8",
+      input: stdio[0] === "pipe" ? "\n" : undefined,
+      stdio,
+      env: { ...process.env, LOGIN_TIMEOUT_MS: "invalid" },
+      timeout: 15000
+    });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /LOGIN_TIMEOUT_MS/);
+    assert.doesNotMatch(result.stderr, /ERR_USE_AFTER_CLOSE/);
+    assert.doesNotMatch(result.stdout, /Iniciando navegador/);
+  }
+});
 
 test("cutoff uses SINCE over MIN_YEAR", () => {
   assert.equal(resolveCutoff({ SINCE: "2026-10-01", MIN_YEAR: "2024" }), "2026-10-01");

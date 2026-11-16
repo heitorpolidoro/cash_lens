@@ -291,6 +291,86 @@ function parseExistingPurchases(content) {
   return parsed;
 }
 
+// Automatic wait for the purchases list (CL-103): instead of an ENTER prompt,
+// the scraper polls the page until a purchase row renders, warning once when
+// a login is needed, and gives up after LOGIN_TIMEOUT_MS (default 5 minutes).
+const DEFAULT_LOGIN_TIMEOUT_MS = 300_000;
+const POLL_INTERVAL_MS = 1_000;
+const LOGIN_TIMEOUT_MESSAGE =
+  "Tempo limite esgotado aguardando a lista de compras do Mercado Livre carregar (login ou carregamento não concluído).";
+
+function resolveLoginTimeoutMs(env = {}) {
+  const raw = env.LOGIN_TIMEOUT_MS;
+  if (raw === undefined || raw === "") return DEFAULT_LOGIN_TIMEOUT_MS;
+  if (!/^\d+$/.test(raw) || Number(raw) <= 0) {
+    throw new Error(
+      `LOGIN_TIMEOUT_MS inválido: "${raw}" (use um número inteiro positivo de milissegundos)`
+    );
+  }
+  return Number(raw);
+}
+
+const LOGIN_HOSTS = ["www.mercadolivre.com", "auth.mercadolivre.com.br"];
+const LOGIN_PATH_MARKERS = ["/jms/", "/login", "/authentication", "/gz/account-verification"];
+
+function isLoginUrl(url) {
+  if (!url || typeof url !== "string") return false;
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch (_err) {
+    return false;
+  }
+  if (LOGIN_HOSTS.includes(parsed.hostname)) return true;
+  return LOGIN_PATH_MARKERS.some((marker) => parsed.pathname.includes(marker));
+}
+
+function inspectPageReadiness({ url, hasPurchaseRow, hasLoginForm } = {}) {
+  if (hasPurchaseRow) return "ready";
+  if (isLoginUrl(url) || hasLoginForm) return "login_required";
+  return "loading";
+}
+
+// Errors thrown while the page navigates between login steps; the poll tick
+// counts as "loading" instead of aborting the wait.
+function isTransientNavigationError(err) {
+  const message = (err && err.message) || "";
+  return /Execution context was destroyed|Navigation/i.test(message);
+}
+
+const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function waitForPurchasesList({
+  evaluateState,
+  sleep = defaultSleep,
+  now = Date.now,
+  timeoutMs = DEFAULT_LOGIN_TIMEOUT_MS,
+  pollIntervalMs = POLL_INTERVAL_MS,
+  onLoginRequired = () => {}
+} = {}) {
+  const deadline = now() + timeoutMs;
+  let notified = false;
+
+  for (;;) {
+    let state;
+    try {
+      state = await evaluateState();
+    } catch (err) {
+      if (!isTransientNavigationError(err)) throw err;
+      state = "loading";
+    }
+
+    if (state === "ready") return;
+    if (state === "login_required" && !notified) {
+      notified = true;
+      onLoginRequired();
+    }
+
+    if (now() >= deadline) throw new Error(LOGIN_TIMEOUT_MESSAGE);
+    await sleep(pollIntervalMs);
+  }
+}
+
 function extractRowData(row, placeholder = PLACEHOLDER_TITLE) {
   if (!row) return null;
 
@@ -682,7 +762,13 @@ const parser = {
   formatDateWithYear,
   stampGroupDate,
   mergeWithExisting,
-  parseExistingPurchases
+  parseExistingPurchases,
+  DEFAULT_LOGIN_TIMEOUT_MS,
+  POLL_INTERVAL_MS,
+  resolveLoginTimeoutMs,
+  isLoginUrl,
+  inspectPageReadiness,
+  waitForPurchasesList
 };
 
 if (typeof module !== "undefined" && module.exports) {
@@ -711,6 +797,12 @@ if (typeof module !== "undefined" && module.exports) {
   module.exports.stampGroupDate = stampGroupDate;
   module.exports.mergeWithExisting = mergeWithExisting;
   module.exports.parseExistingPurchases = parseExistingPurchases;
+  module.exports.DEFAULT_LOGIN_TIMEOUT_MS = DEFAULT_LOGIN_TIMEOUT_MS;
+  module.exports.POLL_INTERVAL_MS = POLL_INTERVAL_MS;
+  module.exports.resolveLoginTimeoutMs = resolveLoginTimeoutMs;
+  module.exports.isLoginUrl = isLoginUrl;
+  module.exports.inspectPageReadiness = inspectPageReadiness;
+  module.exports.waitForPurchasesList = waitForPurchasesList;
 }
 
 if (typeof window !== "undefined") {

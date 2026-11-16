@@ -2,9 +2,10 @@
 // Coleta até a data de corte (SINCE=YYYY-MM-DD, senão 1º de janeiro de MIN_YEAR,
 // padrão 2025) e mescla o lote com o mercado_livre_compras.json existente,
 // preservando os pedidos anteriores ao corte (CL-101).
+// Não lê o stdin: espera sozinho a lista de compras carregar, avisando quando
+// é preciso logar, e sai com código 1 ao estourar LOGIN_TIMEOUT_MS (CL-103).
 const fs = require("fs");
 const path = require("path");
-const readline = require("readline");
 const { downloadInvoices } = require("./mercado_livre_invoices");
 const { createInvoiceActions } = require("./mercado_livre_invoice_actions");
 
@@ -24,11 +25,35 @@ const {
   reachedCutoff,
   stampGroupDate,
   mergeWithExisting,
-  parseExistingPurchases
+  parseExistingPurchases,
+  POLL_INTERVAL_MS,
+  resolveLoginTimeoutMs,
+  inspectPageReadiness,
+  waitForPurchasesList
 } = require("./mercado_livre_parser");
 
-const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-const question = (query) => new Promise((resolve) => rl.question(query, resolve));
+const PURCHASES_LIST_URL = "https://myaccount.mercadolivre.com.br/my_purchases/list";
+
+// Classifies the current page as "ready", "login_required" or "loading". On an
+// intermediate page where the parser is not attached, falls back to selectors.
+async function evaluateReadiness(page) {
+  const dom = await page.evaluate((placeholder) => {
+    const parser = window.MercadoLivreParser;
+    const hasPurchaseRow = parser
+      ? parser.extractListPurchases(document, placeholder).length > 0
+      : Boolean(
+          document.querySelector(
+            'a[href*="my-purchases/"], a[href*="my_purchases/"][href*="/status"], a[href*="/purchases/"][href*="/detail"]'
+          )
+        );
+    const hasLoginForm = Boolean(
+      document.querySelector('#user_id, input[name="user_id"], form[action*="login"]')
+    );
+    return { hasPurchaseRow, hasLoginForm };
+  }, PLACEHOLDER_TITLE);
+
+  return inspectPageReadiness({ url: page.url(), ...dom });
+}
 
 async function extractDetailPage(
   page,
@@ -82,6 +107,7 @@ function readExistingPurchases(outputPath) {
 
 async function main() {
   const cutoff = resolveCutoff(process.env);
+  const loginTimeoutMs = resolveLoginTimeoutMs(process.env);
   const runIso = localIsoDate(new Date());
   console.log(`Data de corte: ${cutoff} (pedidos anteriores não serão coletados)`);
 
@@ -104,6 +130,25 @@ async function main() {
     channel: "chrome"
   });
 
+  try {
+    await scrape(browser, {
+      cutoff,
+      runIso,
+      loginTimeoutMs,
+      outputDir,
+      sessionPath,
+      outputPath,
+      existing
+    });
+  } finally {
+    await browser.close();
+  }
+}
+
+async function scrape(
+  browser,
+  { cutoff, runIso, loginTimeoutMs, outputDir, sessionPath, outputPath, existing }
+) {
   if (!fs.existsSync(outputDir)) {
     fs.mkdirSync(outputDir, { recursive: true });
   }
@@ -122,10 +167,24 @@ async function main() {
   const context = await browser.newContext(contextOptions);
   const page = await context.newPage();
 
-  console.log("Navegando para o Mercado Livre...");
-  await page.goto("https://myaccount.mercadolivre.com.br/purchases/list");
+  const parserPath = path.join(__dirname, "mercado_livre_parser.js");
+  await page.addInitScript({ path: parserPath });
 
-  await question("Pressione [ENTER] quando estiver logado na lista de compras...");
+  console.log("Navegando para o Mercado Livre...");
+  await page.goto(PURCHASES_LIST_URL);
+
+  const timeoutSeconds = Math.round(loginTimeoutMs / 1000);
+  console.log(`Aguardando a lista de compras carregar (timeout: ${timeoutSeconds}s)...`);
+  await waitForPurchasesList({
+    evaluateState: () => evaluateReadiness(page),
+    timeoutMs: loginTimeoutMs,
+    pollIntervalMs: POLL_INTERVAL_MS,
+    onLoginRequired: () =>
+      console.warn(
+        `Sessão expirada ou ausente — aguardando login no navegador (timeout: ${timeoutSeconds}s)...`
+      )
+  });
+  console.log("Lista de compras carregada.");
 
   try {
     await context.storageState({ path: sessionPath });
@@ -134,9 +193,11 @@ async function main() {
     console.log("Aviso: Não foi possível salvar os cookies da sessão.");
   }
 
-  const parserPath = path.join(__dirname, "mercado_livre_parser.js");
-  await page.addInitScript({ path: parserPath });
-  await page.addScriptTag({ path: parserPath });
+  // The init script attaches the parser on every new document; attach it
+  // explicitly when the list was reached without a fresh document load.
+  if (!(await page.evaluate(() => Boolean(window.MercadoLivreParser)))) {
+    await page.addScriptTag({ path: parserPath });
+  }
 
   let listPurchases = [];
   const seenOrderIds = new Set();
@@ -343,13 +404,9 @@ async function main() {
     outputDir: invoicesDir,
     actions: createInvoiceActions(context)
   });
-
-  rl.close();
-  await browser.close();
 }
 
 main().catch((err) => {
-  console.error("Erro na execução do script:", err);
-  rl.close();
+  console.error("Erro na execução do script:", err.message || err);
   process.exit(1);
 });
