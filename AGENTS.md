@@ -189,6 +189,12 @@ Mix aliases worth knowing (`mix.exs`):
   existing file: orders older than the cutoff (or with an unreadable date) are kept, the batch replaces
   everything from the cutoff on, and every readable date is written with its year. Invoices are downloaded
   only for the orders collected in that run (on or after the cutoff).
+  The same refresh runs from `/imports` (CL-92): the "Pedidos do Mercado Livre" card starts
+  `CashLens.MercadoLivre.Runner`, which spawns the scraper as an external process **on the machine
+  running the server** (the visible Chromium window opens there), streams its output to the card,
+  shows when the scraper is waiting for the login in that window (it goes on by itself once the
+  purchases list loads), and on exit 0 imports `statements/mercado_livre_compras.json` for the
+  logged-in user.
 - `mix cash_lens.link_mercado_livre [--user <email>]` — automatically links unlinked Mercado Livre orders
   to their candidate card charges or Pix-to-Mercado-Pago lines of the same amount within 5 days.
 - `mix cash_lens.assistant.ask [--user <email>] "<question>"` — asks the financial assistant one
@@ -242,6 +248,18 @@ lib/cash_lens/                     Business logic ("contexts") — framework-agn
   installments.ex / installments/  Installment groups spanning multiple months
   forecast.ex / forecast/          Recurring income/expense items → cash-flow forecast
   mercado_livre.ex / mercado_livre/ Mercado Livre order import (CL-84), manual link/unlink (`order_links.ex`), and automatic matcher (`order_matcher.ex`) (CL-87)
+                                      runner.ex — scrape+import run for one user under
+                                      `CashLens.MercadoLivre.TaskSupervisor` (not linked), at most
+                                      one per user via `CashLens.MercadoLivre.Registry`; the scraper
+                                      is a Port (stderr merged, line mode); a line containing
+                                      "Pressione [ENTER]" moves the run to `:awaiting_login` until
+                                      `confirm_login/1` writes a newline to its stdin; a non-zero
+                                      exit imports nothing; the import runs under `Repo.with_user/2`.
+                                      Events `{:mercado_livre, {:line | :status | :finished, _}}` on
+                                      `"mercado_livre:<user_id>"`. Command, `cd`, order file and
+                                      import options come from
+                                      `config :cash_lens, CashLens.MercadoLivre.Runner` (tests use a
+                                      shell stub) (CL-92)
   pluggy.ex / pluggy/              Open Finance integration (items, account links, API client, sync)
   parsers/                         File-format parsers + the Ingestor dispatch/pipeline
     parser.ex        — behaviour all format parsers implement

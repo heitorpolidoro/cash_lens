@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CashLens — Atualizar pedidos do Mercado Livre na Central de Importação (CL-92)</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://unpkg.com/lucide@latest"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+<style>body{font-family:'Plus Jakarta Sans',sans-serif}</style>
+</head>
+<body class="bg-[#f8fafc] text-slate-800 min-h-screen">
+
+<header class="border-b border-slate-200 bg-white sticky top-0 z-40 px-6 py-4 shadow-xs">
+  <div class="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-3">
+    <div class="flex items-center gap-6">
+      <span class="text-2xl font-black text-blue-600 tracking-tight">CashLens</span>
+      <nav class="hidden md:flex items-center gap-1 text-sm font-semibold">
+        <span class="px-3 py-2 rounded-lg text-slate-400 cursor-default">Painel</span>
+        <span class="px-3 py-2 rounded-lg text-slate-400 cursor-default">Transações</span>
+        <span class="px-3 py-2 rounded-lg bg-slate-100 text-blue-600 font-bold">Central de Importação</span>
+      </nav>
+    </div>
+    <span class="text-[11px] font-bold text-slate-500 border border-dashed border-slate-300 px-3 py-1.5 rounded-lg">
+      Mockup CL-92 — Mercado Livre em /imports
+    </span>
+  </div>
+</header>
+
+<main class="max-w-6xl mx-auto px-6 py-8 space-y-6">
+
+  <!-- Controles do mockup para testar cada estado -->
+  <section class="bg-slate-900 text-slate-100 rounded-2xl p-4 space-y-3">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <span class="text-xs font-bold uppercase tracking-wider text-slate-400">
+        Estados do card Mercado Livre (clique para inspecionar ou use os botões do próprio card)
+      </span>
+      <div class="flex flex-wrap gap-1.5" id="state-tabs">
+        <button type="button" data-state="idle" class="state-btn px-3 py-1.5 rounded-lg text-xs font-bold bg-white/10 text-slate-200">
+          1. Parado (inicial)
+        </button>
+        <button type="button" data-state="awaiting_login" class="state-btn px-3 py-1.5 rounded-lg text-xs font-bold bg-amber-500 text-slate-950">
+          2. Aguardando login
+        </button>
+        <button type="button" data-state="scraping" class="state-btn px-3 py-1.5 rounded-lg text-xs font-bold bg-white/10 text-slate-200">
+          3. Extraindo pedidos
+        </button>
+        <button type="button" data-state="done" class="state-btn px-3 py-1.5 rounded-lg text-xs font-bold bg-white/10 text-slate-200">
+          4. Concluído
+        </button>
+        <button type="button" data-state="failed" class="state-btn px-3 py-1.5 rounded-lg text-xs font-bold bg-white/10 text-slate-200">
+          5. Falha no scraper
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <div>
+    <h1 class="text-2xl font-bold text-slate-900 tracking-tight">Central de Importação</h1>
+    <p class="text-xs text-slate-500 mt-0.5">
+      Acompanhe a pasta de extratos sincronizada e veja o que ainda não foi ingerido.
+    </p>
+  </div>
+
+  <!-- Card da pasta monitorada (contexto da página) -->
+  <section class="bg-white border border-slate-200 rounded-2xl shadow-xs p-5 opacity-75">
+    <div class="flex flex-col lg:flex-row lg:items-end gap-4">
+      <div class="flex-1 min-w-0">
+        <label class="text-[10px] font-black uppercase text-slate-400">Pasta monitorada</label>
+        <div class="font-mono text-xs mt-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-slate-600">
+          /Users/heitor/workspace/cash_lens/statements
+        </div>
+      </div>
+      <div class="flex items-center gap-2">
+        <button type="button" class="px-3.5 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold">Salvar</button>
+        <button type="button" class="px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold">Reescanear</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== CL-92: CARD MERCADO LIVRE ==================== -->
+  <section id="mercado-livre-card" class="bg-white border border-slate-200 rounded-2xl shadow-xs p-5 space-y-4">
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div>
+        <div class="flex items-center gap-2">
+          <h2 class="text-sm font-black uppercase tracking-wider text-slate-700">Pedidos do Mercado Livre</h2>
+          <span id="ml-status-badge" class="hidden px-2 py-0.5 rounded-full text-[10px] font-black uppercase"></span>
+        </div>
+        <p class="text-xs text-slate-500 mt-1">
+          Executa o scraper Playwright na máquina do servidor (abre uma janela visível do Chromium) e importa os pedidos na conta <span class="font-semibold text-slate-700">Mercado Livre</span> do usuário logado.
+        </p>
+      </div>
+      <div class="flex items-center gap-2 shrink-0">
+        <button
+          id="ml-start-button"
+          type="button"
+          class="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition"
+        >
+          <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+          <span id="ml-start-label">Atualizar pedidos do Mercado Livre</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Aviso de execução concorrente recusada (Resultado esperado 5) -->
+    <div id="ml-refused-banner" class="hidden rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-900 flex items-center justify-between gap-3">
+      <div class="flex items-center gap-2 font-bold">
+        <i data-lucide="alert-triangle" class="w-4 h-4 text-amber-600 shrink-0"></i>
+        <span>Já existe uma atualização do Mercado Livre em andamento para a sua conta.</span>
+      </div>
+      <button id="ml-dismiss-refused" type="button" class="text-[11px] font-bold underline">Fechar</button>
+    </div>
+
+    <!-- Confirmação de login na tela (Resultado esperado 3) -->
+    <div id="ml-login-prompt" class="hidden rounded-xl border border-amber-300 bg-amber-50 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div class="space-y-0.5">
+        <p class="text-xs font-black uppercase tracking-wider text-amber-800">
+          Confirmação de login necessária
+        </p>
+        <p class="text-xs text-amber-900">
+          O navegador Chromium foi aberto na máquina do servidor. Faça login no Mercado Livre (se necessário), aguarde a lista de compras carregar e confirme abaixo para iniciar a extração.
+        </p>
+      </div>
+      <button
+        id="ml-confirm-login"
+        type="button"
+        class="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shrink-0"
+      >
+        <i data-lucide="check-circle-2" class="w-4 h-4"></i>
+        Já estou logado — continuar
+      </button>
+    </div>
+
+    <!-- Resumo final quando termina com sucesso (Resultado esperado 4) -->
+    <div id="ml-result" class="hidden rounded-xl border border-emerald-200 bg-emerald-50 p-4 space-y-2">
+      <div class="flex items-center justify-between">
+        <p class="text-xs font-black uppercase tracking-wider text-emerald-800">
+          Importação concluída · Conta: Mercado Livre
+        </p>
+        <span class="text-xs font-bold text-emerald-700">
+          ✓ 3 importados, 616 já existiam, 3 ignorados (sem valor ou data)
+        </span>
+      </div>
+      <div class="grid grid-cols-3 gap-3 pt-1">
+        <div class="rounded-lg bg-white/80 border border-emerald-200 px-3 py-2">
+          <div class="text-[10px] font-black uppercase text-emerald-700">Importados</div>
+          <div class="text-xl font-black text-emerald-800">3</div>
+        </div>
+        <div class="rounded-lg bg-white/80 border border-slate-200 px-3 py-2">
+          <div class="text-[10px] font-black uppercase text-slate-500">Já existiam</div>
+          <div class="text-xl font-black text-slate-700">616</div>
+        </div>
+        <div class="rounded-lg bg-white/80 border border-slate-200 px-3 py-2">
+          <div class="text-[10px] font-black uppercase text-slate-500">Ignorados</div>
+          <div class="text-xl font-black text-slate-700">3</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Erro quando o scraper sai com código != 0 (Resultado esperado 6) -->
+    <div id="ml-error" class="hidden rounded-xl border border-red-200 bg-red-50 p-4 flex items-start gap-3">
+      <i data-lucide="x-circle" class="w-5 h-5 text-red-600 shrink-0 mt-0.5"></i>
+      <div class="space-y-1">
+        <p class="text-xs font-bold text-red-800">
+          O scraper do Mercado Livre encerrou com falha (código de saída 1). Nenhuma importação foi executada.
+        </p>
+        <p class="text-[11px] text-red-700">
+          Verifique as linhas de saída abaixo e tente novamente.
+        </p>
+      </div>
+    </div>
+
+    <!-- Saída em tempo real do scraper (Resultado esperado 2) -->
+    <div id="ml-log-wrapper" class="hidden space-y-1.5">
+      <div class="flex items-center justify-between text-[11px] font-bold text-slate-400">
+        <span>Progresso do scraper</span>
+        <span id="ml-line-count"></span>
+      </div>
+      <pre id="ml-progress-log" class="bg-slate-900 text-slate-100 rounded-xl p-4 text-xs font-mono max-h-56 overflow-y-auto whitespace-pre-wrap"></pre>
+    </div>
+  </section>
+
+</main>
+
+<script>
+const STATES = {
+  idle: {
+    badge: null,
+    awaitingLogin: false,
+    result: false,
+    error: false,
+    lines: []
+  },
+  awaiting_login: {
+    badge: { text: "Aguardando login", cls: "bg-amber-100 text-amber-800 border border-amber-300" },
+    awaitingLogin: true,
+    result: false,
+    error: false,
+    lines: [
+      "Iniciando navegador Chromium visível...",
+      "Sessão anterior detectada. Restaurando cookies...",
+      "Navegando para o Mercado Livre...",
+      "Pressione [ENTER] quando estiver logado na lista de compras..."
+    ]
+  },
+  scraping: {
+    badge: { text: "Extraindo...", cls: "bg-blue-100 text-blue-800 border border-blue-300" },
+    awaitingLogin: false,
+    result: false,
+    error: false,
+    lines: [
+      "Iniciando navegador Chromium visível...",
+      "Sessão anterior detectada. Restaurando cookies...",
+      "Navegando para o Mercado Livre...",
+      "Pressione [ENTER] quando estiver logado na lista de compras...",
+      "Sessão (cookies) atualizada e salva com sucesso.",
+      "Extraindo dados da página 1...",
+      "Extraindo dados da página 2...",
+      "Fim do histórico (botão 'Seguinte' não encontrado).",
+      "Reprecificando 622 compras sem valor pela página de detalhe...",
+      "  [1/622] 2000011234567890 → R$ 65,94 · Suporte Articulado Monitor",
+      "  [2/622] 2000011112223334 → 2 pagamentos: R$ 1.200,00 + R$ 388,90 (…-p2)"
+    ]
+  },
+  done: {
+    badge: { text: "Concluído", cls: "bg-emerald-100 text-emerald-800 border border-emerald-300" },
+    awaitingLogin: false,
+    result: true,
+    error: false,
+    lines: [
+      "Iniciando navegador Chromium visível...",
+      "Sessão anterior detectada. Restaurando cookies...",
+      "Navegando para o Mercado Livre...",
+      "Pressione [ENTER] quando estiver logado na lista de compras...",
+      "Sessão (cookies) atualizada e salva com sucesso.",
+      "Extraindo dados da página 1...",
+      "Fim do histórico (botão 'Seguinte' não encontrado).",
+      "Reprecificando 622 compras sem valor pela página de detalhe...",
+      "  [1/622] 2000011234567890 → R$ 65,94 · Suporte Articulado Monitor",
+      "  [2/622] 2000011112223334 → 2 pagamentos: R$ 1.200,00 + R$ 388,90 (…-p2)",
+      "✓ 619 reprecificadas, 3 continuam em R$ 0,00 (sem valor na página de detalhe)",
+      "Dados gravados com sucesso em: /Users/heitor/workspace/cash_lens/statements/mercado_livre_compras.json"
+    ]
+  },
+  failed: {
+    badge: { text: "Erro", cls: "bg-red-100 text-red-800 border border-red-300" },
+    awaitingLogin: false,
+    result: false,
+    error: true,
+    lines: [
+      "Iniciando navegador Chromium visível...",
+      "Erro na execução do script: Error: browserType.launch: Target page, context or browser has been closed"
+    ]
+  }
+};
+
+let currentState = "awaiting_login";
+
+function renderState(name) {
+  currentState = name;
+  const st = STATES[name];
+
+  document.getElementById("ml-refused-banner").classList.add("hidden");
+
+  const badgeEl = document.getElementById("ml-status-badge");
+  if (st.badge) {
+    badgeEl.textContent = st.badge.text;
+    badgeEl.className = "px-2 py-0.5 rounded-full text-[10px] font-black uppercase " + st.badge.cls;
+  } else {
+    badgeEl.className = "hidden";
+  }
+
+  const running = name === "awaiting_login" || name === "scraping";
+  document.getElementById("ml-start-label").textContent = running
+    ? "Atualização em andamento (clique para testar recusa)"
+    : "Atualizar pedidos do Mercado Livre";
+
+  document.getElementById("ml-login-prompt").classList.toggle("hidden", !st.awaitingLogin);
+  document.getElementById("ml-result").classList.toggle("hidden", !st.result);
+  document.getElementById("ml-error").classList.toggle("hidden", !st.error);
+
+  const logWrapper = document.getElementById("ml-log-wrapper");
+  if (st.lines.length > 0) {
+    logWrapper.classList.remove("hidden");
+    document.getElementById("ml-progress-log").textContent = st.lines.join("\n");
+    document.getElementById("ml-line-count").textContent = st.lines.length + " linhas";
+  } else {
+    logWrapper.classList.add("hidden");
+  }
+
+  document.querySelectorAll(".state-btn").forEach((btn) => {
+    const active = btn.dataset.state === name;
+    btn.className =
+      "state-btn px-3 py-1.5 rounded-lg text-xs font-bold " +
+      (active ? "bg-amber-500 text-slate-950" : "bg-white/10 text-slate-200");
+  });
+
+  if (window.lucide) {
+    window.lucide.createIcons();
+  }
+}
+
+document.querySelectorAll(".state-btn").forEach((btn) => {
+  btn.addEventListener("click", () => renderState(btn.dataset.state));
+});
+
+document.getElementById("ml-start-button").addEventListener("click", () => {
+  if (currentState === "awaiting_login" || currentState === "scraping") {
+    document.getElementById("ml-refused-banner").classList.remove("hidden");
+  } else {
+    renderState("awaiting_login");
+  }
+});
+
+document.getElementById("ml-confirm-login").addEventListener("click", () => {
+  renderState("scraping");
+  setTimeout(() => {
+    if (currentState === "scraping") {
+      renderState("done");
+    }
+  }, 900);
+});
+
+document.getElementById("ml-dismiss-refused").addEventListener("click", () => {
+  document.getElementById("ml-refused-banner").classList.add("hidden");
+});
+
+renderState("awaiting_login");
+</script>
+</body>
+</html>

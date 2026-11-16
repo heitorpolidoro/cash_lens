@@ -25,6 +25,10 @@ defmodule CashLens.Application do
           # tells a reloaded panel whether a reply is still on its way.
           {Task.Supervisor, name: CashLens.Assistant.TaskSupervisor},
           {Registry, keys: :unique, name: CashLens.Assistant.Registry},
+          # Mercado Livre refreshes started from /imports (CL-92): one run per
+          # user, registered under the user id.
+          {Task.Supervisor, name: CashLens.MercadoLivre.TaskSupervisor},
+          {Registry, keys: :unique, name: CashLens.MercadoLivre.Registry},
           # Start a worker by calling: CashLens.Worker.start_link(arg)
           # {CashLens.Worker, arg},
           # Start to serve requests, typically the last entry

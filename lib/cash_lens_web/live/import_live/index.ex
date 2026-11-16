@@ -13,8 +13,10 @@ defmodule CashLensWeb.ImportLive.Index do
 
   alias CashLens.Imports
   alias CashLens.Installments
+  alias CashLens.MercadoLivre.Runner
   alias CashLens.Parsers.Ingestor
   alias CashLens.Transactions
+  alias CashLensWeb.ImportLive.MercadoLivreCard
 
   @pending_actions %{
     "replace" => :replace,
@@ -113,6 +115,15 @@ defmodule CashLensWeb.ImportLive.Index do
           </p>
         </div>
       </section>
+
+      <MercadoLivreCard.card
+        status={@ml_status}
+        lines={@streams.ml_lines}
+        line_count={@ml_line_count}
+        result={@ml_result}
+        error={@ml_error}
+        refused={@ml_refused}
+      />
 
       <section
         id="dropzone"
@@ -698,6 +709,8 @@ defmodule CashLensWeb.ImportLive.Index do
         progress: &handle_progress/3
       )
       |> assign_history()
+      |> assign_ml_run(nil)
+      |> assign(:ml_refused, false)
 
     # The scan reads and SHA-256s every file in the monitored folder, so it is
     # the slowest thing this screen does and it grows with the folder. Running
@@ -709,10 +722,19 @@ defmodule CashLensWeb.ImportLive.Index do
     # `connected?/1` guard matters on its own: `mount/3` runs twice, once for
     # the dead render and once for the live one, and the dead render has no use
     # for a file list it cannot update.
-    if connected?(socket) do
-      Imports.sweep_stale_drops(session_id)
-      send(self(), {:scan, root})
-    end
+    socket =
+      if connected?(socket) do
+        Imports.sweep_stale_drops(session_id)
+        send(self(), {:scan, root})
+
+        # Subscribed before the snapshot, so no line falls between the two; a
+        # tab opened mid-run picks the run up where it is.
+        user = socket.assigns.current_user
+        :ok = Runner.subscribe(user)
+        assign_ml_run(socket, Runner.snapshot(user))
+      else
+        socket
+      end
 
     {:ok, assign_scanning(socket, root)}
   end
@@ -720,6 +742,34 @@ defmodule CashLensWeb.ImportLive.Index do
   @impl true
   def handle_info({:scan, root}, socket) do
     {:noreply, assign_scan(socket, root)}
+  end
+
+  @impl true
+  def handle_info({:mercado_livre, {:line, line}}, socket) do
+    socket =
+      if MercadoLivreCard.running?(socket.assigns.ml_status),
+        do: socket,
+        else: assign_ml_run(socket, %{status: :scraping, lines: []})
+
+    {:noreply, put_ml_line(socket, line)}
+  end
+
+  @impl true
+  def handle_info({:mercado_livre, {:status, status}}, socket) do
+    {:noreply, assign(socket, :ml_status, status)}
+  end
+
+  @impl true
+  def handle_info({:mercado_livre, {:finished, {:ok, result}}}, socket) do
+    {:noreply, socket |> assign(:ml_status, :done) |> assign(:ml_result, result)}
+  end
+
+  @impl true
+  def handle_info({:mercado_livre, {:finished, {:error, reason}}}, socket) do
+    {:noreply,
+     socket
+     |> assign(:ml_status, :failed)
+     |> assign(:ml_error, MercadoLivreCard.error_message(reason))}
   end
 
   # `terminate/2` is best-effort — it does not run on a crash, a `:brutal_kill`
@@ -875,12 +925,62 @@ defmodule CashLensWeb.ImportLive.Index do
   end
 
   @impl true
+  def handle_event("ml_start", _params, socket) do
+    case Runner.start(socket.assigns.current_user) do
+      {:ok, _pid} ->
+        {:noreply,
+         socket
+         |> assign_ml_run(%{status: :scraping, lines: []})
+         |> assign(:ml_refused, false)}
+
+      {:error, :already_running} ->
+        {:noreply, assign(socket, :ml_refused, true)}
+
+      {:error, reason} ->
+        {:noreply,
+         socket
+         |> assign_ml_run(nil)
+         |> assign(:ml_status, :failed)
+         |> assign(:ml_error, MercadoLivreCard.error_message(reason))}
+    end
+  end
+
+  @impl true
+  def handle_event("ml_dismiss_refused", _params, socket) do
+    {:noreply, assign(socket, :ml_refused, false)}
+  end
+
+  @impl true
   def handle_event("rescan", _params, socket) do
     {:noreply,
      socket
      |> assign_scan(socket.assigns.root)
      |> assign_history()
      |> put_flash(:info, "Pasta reescaneada.")}
+  end
+
+  # Resets the Mercado Livre card to `run` (a `Runner.snapshot/1`), or to no
+  # run at all for `nil`.
+  defp assign_ml_run(socket, run) do
+    {status, lines} = if run, do: {run.status, run.lines}, else: {:idle, []}
+
+    socket =
+      socket
+      |> assign(:ml_status, status)
+      |> assign(:ml_result, nil)
+      |> assign(:ml_error, nil)
+      |> assign(:ml_line_count, 0)
+      |> stream(:ml_lines, [], reset: true)
+
+    Enum.reduce(lines, socket, &put_ml_line(&2, &1))
+  end
+
+  defp put_ml_line(socket, line) do
+    n = socket.assigns.ml_line_count + 1
+
+    socket
+    |> assign(:ml_line_count, n)
+    |> stream_insert(:ml_lines, %{id: n, text: line})
   end
 
   # The path coming from the client is never used as a filesystem path: it is
