@@ -81,10 +81,11 @@ defmodule CashLens.TransactionsPendingRowsTest do
   end
 
   describe "resolve_pending_row/3" do
-    test ":discard removes the pending row and leaves the transaction unchanged", ctx do
-      assert {:ok, _} = Transactions.resolve_pending_row(user(), ctx.pending.id, :discard)
+    test ":discard is rejected as an invalid action and keeps the row", ctx do
+      assert {:error, :invalid_action} =
+               Transactions.resolve_pending_row(user(), ctx.pending.id, :discard)
 
-      assert Repo.all(PendingImportRow) == []
+      assert Repo.get(PendingImportRow, ctx.pending.id)
       assert Repo.reload!(ctx.existing) == ctx.existing
       assert Repo.aggregate(Transaction, :count) == 1
     end
@@ -109,15 +110,19 @@ defmodule CashLens.TransactionsPendingRowsTest do
       assert Repo.aggregate(Balance, :count) > 0
     end
 
-    test ":replace with a fingerprint already stored errors and keeps the pending row", ctx do
+    test ":replace with a fingerprint already stored removes the row and changes no transaction",
+         ctx do
       other =
         transaction_fixture(%{account_id: ctx.account.id, description: "OTHER", amount: "-1.00"})
 
       pending = pending_row(ctx.account, ctx.existing, %{fingerprint: other.fingerprint})
+      count = Repo.aggregate(Transaction, :count)
 
-      assert {:error, _} = Transactions.resolve_pending_row(user(), pending.id, :replace)
-      assert Repo.get(PendingImportRow, pending.id)
-      assert Repo.reload!(ctx.existing).description == "PROVISAO GASTO CART CRED"
+      assert {:ok, nil} = Transactions.resolve_pending_row(user(), pending.id, :replace)
+      assert Repo.get(PendingImportRow, pending.id) == nil
+      assert Repo.reload!(ctx.existing) == ctx.existing
+      assert Repo.reload!(other) == other
+      assert Repo.aggregate(Transaction, :count) == count
     end
 
     test ":keep_separate inserts a new transaction and removes the pending row", ctx do
@@ -144,14 +149,14 @@ defmodule CashLens.TransactionsPendingRowsTest do
     test "any action on a row whose match is gone inserts it as a separate charge", ctx do
       orphan = pending_row(ctx.account, nil, %{description: "ORPHAN"})
 
-      assert {:ok, tx} = Transactions.resolve_pending_row(user(), orphan.id, :discard)
+      assert {:ok, tx} = Transactions.resolve_pending_row(user(), orphan.id, :replace)
       assert tx.description == "ORPHAN"
       assert Repo.get(PendingImportRow, orphan.id) == nil
     end
 
     test "an unknown id or action is rejected", ctx do
       assert {:error, :not_found} =
-               Transactions.resolve_pending_row(user(), Ecto.UUID.generate(), :discard)
+               Transactions.resolve_pending_row(user(), Ecto.UUID.generate(), :replace)
 
       assert {:error, :invalid_action} =
                Transactions.resolve_pending_row(user(), ctx.pending.id, :bogus)
@@ -166,7 +171,7 @@ defmodule CashLens.TransactionsPendingRowsTest do
       assert Transactions.list_pending_rows(b) == []
       assert Transactions.count_pending_rows(b) == 0
 
-      for action <- [:discard, :replace, :keep_separate] do
+      for action <- [:replace, :keep_separate] do
         assert {:error, :not_found} = Transactions.resolve_pending_row(b, ctx.pending.id, action)
       end
 

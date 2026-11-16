@@ -17,7 +17,6 @@ defmodule CashLensWeb.ImportLive.Index do
   alias CashLens.Transactions
 
   @pending_actions %{
-    "discard" => :discard,
     "replace" => :replace,
     "keep_separate" => :keep_separate
   }
@@ -71,7 +70,7 @@ defmodule CashLensWeb.ImportLive.Index do
         class="alert alert-warning rounded-2xl text-xs font-bold"
       >
         <.icon name="hero-exclamation-triangle" class="size-4 shrink-0" />
-        {@pending_import_count} possible duplicates need review
+        {pending_summary(@pending_import_count)}
       </a>
 
       <section class="card bg-base-100 shadow-sm border border-base-300">
@@ -276,10 +275,10 @@ defmodule CashLensWeb.ImportLive.Index do
         class="card bg-base-100 shadow-sm border border-base-300 overflow-hidden"
       >
         <div class="px-5 py-4 border-b border-base-300">
-          <h2 class="text-sm font-black uppercase opacity-50">Possible duplicates</h2>
+          <h2 class="text-sm font-black uppercase opacity-50">Possíveis duplicatas</h2>
           <p class="text-[11px] font-bold opacity-40 mt-0.5">
-            Imported rows with the same account, date and amount as a stored transaction were not
-            saved. Decide what each one is.
+            Linhas importadas com a mesma conta, data e valor de uma transação já salva não foram
+            gravadas. Diga o que cada uma é.
           </p>
         </div>
 
@@ -293,15 +292,15 @@ defmodule CashLensWeb.ImportLive.Index do
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
               <div data-role="pending-new" class="rounded-xl bg-amber-50 border border-amber-200 p-3">
                 <p class="text-[10px] font-black uppercase tracking-wider text-amber-700">
-                  New (from the import)
+                  Nova (da importação)
                 </p>
                 <p class="mt-1 font-semibold break-all">{row.description}</p>
                 <p class="font-mono">{format_date(row.date)} · {format_currency(row.amount)}</p>
-                <p class="opacity-60">File: {row.source_file || "—"}</p>
+                <p class="opacity-60">Arquivo: {row.source_file || "—"}</p>
               </div>
               <div data-role="pending-existing" class="rounded-xl bg-base-200/50 border p-3">
                 <p class="text-[10px] font-black uppercase tracking-wider opacity-50">
-                  Existing
+                  Existente
                 </p>
                 <p class="mt-1 font-semibold break-all">{row.matched_transaction.description}</p>
                 <p class="font-mono">
@@ -310,24 +309,14 @@ defmodule CashLensWeb.ImportLive.Index do
                   )}
                 </p>
                 <p class="opacity-60">
-                  Category: {(row.matched_transaction.category &&
-                                row.matched_transaction.category.name) ||
+                  Categoria: {(row.matched_transaction.category &&
+                                 row.matched_transaction.category.name) ||
                     "—"}
                 </p>
-                <p class="opacity-60">Import: {row.matched_transaction.source || "—"}</p>
+                <p class="opacity-60">Importação: {row.matched_transaction.source || "—"}</p>
               </div>
             </div>
             <div class="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                data-role="resolve-discard"
-                phx-click="resolve_pending"
-                phx-value-id={row.id}
-                phx-value-action="discard"
-                class="btn btn-sm rounded-xl"
-              >
-                Duplicate
-              </button>
               <button
                 type="button"
                 data-role="resolve-replace"
@@ -336,7 +325,7 @@ defmodule CashLensWeb.ImportLive.Index do
                 phx-value-action="replace"
                 class="btn btn-sm btn-primary rounded-xl"
               >
-                Real
+                É a mesma
               </button>
               <button
                 type="button"
@@ -346,14 +335,14 @@ defmodule CashLensWeb.ImportLive.Index do
                 phx-value-action="keep_separate"
                 class="btn btn-sm rounded-xl"
               >
-                Separate charge
+                É outra
               </button>
             </div>
           </div>
         </div>
 
         <div :if={@pending_rows == []} id="pending-empty" class="px-5 py-8 text-center">
-          <p class="text-sm font-bold opacity-60">No possible duplicates to review.</p>
+          <p class="text-sm font-bold opacity-60">Nenhuma possível duplicata para revisar.</p>
         </div>
       </section>
 
@@ -556,7 +545,7 @@ defmodule CashLensWeb.ImportLive.Index do
                 class="col-span-2 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3"
               >
                 <p class="text-[10px] font-black uppercase tracking-wider text-amber-700">
-                  Possible duplicates (need review)
+                  Possíveis duplicatas (para revisar)
                 </p>
                 <p id="preview-pending-count" class="text-3xl font-black text-amber-700 mt-0.5">
                   {@inspect.summary.pending}
@@ -986,6 +975,9 @@ defmodule CashLensWeb.ImportLive.Index do
     |> assign(:pending_rows, rows)
     |> assign(:pending_import_count, length(rows))
   end
+
+  defp pending_summary(1), do: "1 possível duplicata para revisar"
+  defp pending_summary(count), do: "#{count} possíveis duplicatas para revisar"
 
   defp resolve_message({:ok, _}, _action), do: nil
   defp resolve_message({:error, :already_imported}, _action), do: "Essa linha já foi importada."

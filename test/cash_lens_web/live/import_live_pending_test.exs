@@ -66,12 +66,41 @@ defmodule CashLensWeb.ImportLivePendingTest do
     )
   end
 
+  defp count_buttons(html) do
+    html |> LazyHTML.from_fragment() |> LazyHTML.query("button") |> Enum.count()
+  end
+
   test "shows the empty state when nothing is pending", %{conn: conn} do
     {:ok, view, _html} = live(conn, ~p"/imports")
 
     assert has_element?(view, "#possible-duplicates")
-    assert has_element?(view, "#pending-empty")
+
+    assert view |> element("#pending-empty") |> render() =~
+             "Nenhuma possível duplicata para revisar."
+
     refute has_element?(view, "#pending-summary")
+  end
+
+  test "index.ex holds none of the review's former English strings" do
+    source = File.read!("lib/cash_lens_web/live/import_live/index.ex")
+
+    for english <- [
+          "possible duplicates need review",
+          "Possible duplicates",
+          "Imported rows with the same account",
+          "New (from the import)",
+          ">\n                  Existing\n",
+          "File:",
+          "Category:",
+          "Import:",
+          "Real\n",
+          "Separate charge",
+          "Duplicate\n",
+          "No possible duplicates to review.",
+          "(need review)"
+        ] do
+      refute source =~ english, "index.ex still contains #{inspect(english)}"
+    end
   end
 
   test "lists pending rows with the new and existing transaction side by side",
@@ -80,33 +109,48 @@ defmodule CashLensWeb.ImportLivePendingTest do
 
     {:ok, view, html} = live(conn, ~p"/imports")
 
-    assert html =~ "Possible duplicates"
+    assert html =~ "Possíveis duplicatas"
+    assert html =~ "Diga o que cada uma é."
     refute has_element?(view, "#pending-empty")
 
-    assert view |> element("#pending-#{row.id} [data-role=pending-new]") |> render() =~
-             "BB MM OURO"
-
-    assert view |> element("#pending-#{row.id} [data-role=pending-new]") |> render() =~
-             "extrato.csv"
+    new_side = view |> element("#pending-#{row.id} [data-role=pending-new]") |> render()
+    assert new_side =~ "Nova (da importação)"
+    assert new_side =~ "BB MM OURO"
+    assert new_side =~ "Arquivo: extrato.csv"
 
     existing = view |> element("#pending-#{row.id} [data-role=pending-existing]") |> render()
+    assert existing =~ "Existente"
     assert existing =~ "APLICACAO"
-    assert existing =~ "Investimentos"
+    assert existing =~ "Categoria: Investimentos"
+    assert existing =~ "Importação:"
   end
 
-  test "Duplicate drops the row and leaves the transaction", %{conn: conn} = ctx do
+  test ~s(a row offers only "É a mesma" and "É outra"), %{conn: conn} = ctx do
     row = pending_row(ctx)
     {:ok, view, _html} = live(conn, ~p"/imports")
 
-    view |> element("#pending-#{row.id} [data-role=resolve-discard]") |> render_click()
+    assert view |> element("#pending-#{row.id} [data-role=resolve-replace]") |> render() =~
+             "É a mesma"
 
-    refute has_element?(view, "#pending-#{row.id}")
-    assert has_element?(view, "#pending-empty")
-    assert Repo.aggregate(PendingImportRow, :count) == 0
-    assert Repo.reload!(ctx.existing).description == "APLICACAO"
+    assert view |> element("#pending-#{row.id} [data-role=resolve-keep-separate]") |> render() =~
+             "É outra"
+
+    refute has_element?(view, "[data-role=resolve-discard]")
+    assert view |> element("#pending-#{row.id}") |> render() |> count_buttons() == 2
   end
 
-  test "Real replaces the existing data and keeps its category", %{conn: conn} = ctx do
+  test "a \"discard\" event is no longer an action", %{conn: conn} = ctx do
+    row = pending_row(ctx)
+    {:ok, view, _html} = live(conn, ~p"/imports")
+
+    html = render_click(view, "resolve_pending", %{"id" => row.id, "action" => "discard"})
+
+    assert html =~ "Não foi possível resolver"
+    assert has_element?(view, "#pending-#{row.id}")
+    assert Repo.aggregate(PendingImportRow, :count) == 1
+  end
+
+  test "É a mesma replaces the existing data and keeps its category", %{conn: conn} = ctx do
     row = pending_row(ctx)
     {:ok, view, _html} = live(conn, ~p"/imports")
 
@@ -119,7 +163,20 @@ defmodule CashLensWeb.ImportLivePendingTest do
     assert Repo.aggregate(Transaction, :count) == 1
   end
 
-  test "Separate charge inserts a new transaction", %{conn: conn} = ctx do
+  test "É a mesma clears a row whose line is already stored", %{conn: conn} = ctx do
+    other = transaction_fixture(%{account_id: ctx.account.id, description: "OTHER"})
+    row = pending_row(ctx, %{fingerprint: other.fingerprint})
+    {:ok, view, _html} = live(conn, ~p"/imports")
+
+    view |> element("#pending-#{row.id} [data-role=resolve-replace]") |> render_click()
+
+    refute has_element?(view, "#pending-#{row.id}")
+    assert Repo.aggregate(PendingImportRow, :count) == 0
+    assert Repo.reload!(ctx.existing).description == "APLICACAO"
+    assert Repo.aggregate(Transaction, :count) == 2
+  end
+
+  test "É outra inserts a new transaction", %{conn: conn} = ctx do
     row = pending_row(ctx)
     {:ok, view, _html} = live(conn, ~p"/imports")
 
@@ -184,7 +241,7 @@ defmodule CashLensWeb.ImportLivePendingTest do
       {:ok, view, _html} = live(conn, ~p"/imports")
 
       assert view |> element("#pending-summary") |> render() =~
-               "2 possible duplicates need review"
+               "2 possíveis duplicatas para revisar"
     end
 
     test "an import that parks nothing keeps the stored total",
@@ -215,7 +272,7 @@ defmodule CashLensWeb.ImportLivePendingTest do
       assert Repo.aggregate(PendingImportRow, :count) == 1
 
       assert view |> element("#pending-summary") |> render() =~
-               "1 possible duplicates need review"
+               "1 possível duplicata para revisar"
     end
 
     test "resolving rows decrements the count and the last one removes the banner",
@@ -225,14 +282,14 @@ defmodule CashLensWeb.ImportLivePendingTest do
 
       {:ok, view, _html} = live(conn, ~p"/imports")
 
-      view |> element("#pending-#{first.id} [data-role=resolve-discard]") |> render_click()
+      view |> element("#pending-#{first.id} [data-role=resolve-replace]") |> render_click()
 
       assert view |> element("#pending-summary") |> render() =~
-               "1 possible duplicates need review"
+               "1 possível duplicata para revisar"
 
       assert view |> element("#nav-pending-imports") |> render() =~ "1"
 
-      view |> element("#pending-#{second.id} [data-role=resolve-discard]") |> render_click()
+      view |> element("#pending-#{second.id} [data-role=resolve-replace]") |> render_click()
 
       refute has_element?(view, "#pending-summary")
       refute has_element?(view, "#nav-pending-imports")
@@ -311,15 +368,50 @@ defmodule CashLensWeb.ImportLivePendingTest do
 
     view |> element("#confirm-import") |> render_click()
 
-    assert view |> element("#pending-summary") |> render() =~ "1 possible duplicates need review"
+    assert view |> element("#pending-summary") |> render() =~ "1 possível duplicata para revisar"
     assert has_element?(view, ~s(#pending-summary[href="#possible-duplicates"]))
     assert has_element?(view, "[data-role=pending-row]")
     assert Repo.aggregate(PendingImportRow, :count) == 1
 
     [row] = Repo.all(PendingImportRow)
-    view |> element("#pending-#{row.id} [data-role=resolve-discard]") |> render_click()
+    view |> element("#pending-#{row.id} [data-role=resolve-replace]") |> render_click()
 
     refute has_element?(view, "#pending-summary")
-    assert Repo.reload!(ctx.existing).description == "APLICACAO"
+    assert Repo.reload!(ctx.existing).description == "BB MM OURO"
+  end
+
+  test "after \"É a mesma\", re-importing the same file parks no new row",
+       %{conn: conn, root: root} = ctx do
+    dir = Path.join(root, "bb")
+    File.mkdir_p!(dir)
+
+    File.write!(
+      Path.join(dir, ".account"),
+      "bank: Banco do Brasil\naccount: Conta Corrente\nparser: bb_csv\n"
+    )
+
+    File.write!(Path.join(dir, "extrato.csv"), @bb_sample)
+
+    {:ok, view, _html} = live(conn, ~p"/imports")
+    inspect_file = ~s(tr[data-path="bb/extrato.csv"] [data-role="inspect"])
+
+    view |> element(inspect_file) |> render_click()
+    assert render(view) =~ "Possíveis duplicatas (para revisar)"
+    view |> element("#confirm-import") |> render_click()
+
+    [row] = Repo.all(PendingImportRow)
+    view |> element("#pending-#{row.id} [data-role=resolve-replace]") |> render_click()
+    assert Repo.aggregate(PendingImportRow, :count) == 0
+    transactions = Repo.aggregate(Transaction, :count)
+
+    view |> element(inspect_file) |> render_click()
+    refute has_element?(view, "#preview-pending-count")
+
+    view |> element("#confirm-import") |> render_click()
+
+    assert Repo.aggregate(PendingImportRow, :count) == 0
+    assert Repo.aggregate(Transaction, :count) == transactions
+    refute has_element?(view, "#pending-summary")
+    assert Repo.reload!(ctx.existing).description == "BB MM OURO"
   end
 end

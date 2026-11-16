@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>CL-104 — Possíveis duplicatas (mock)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+</head>
+<body class="bg-slate-100 text-slate-800 min-h-screen">
+  <div class="max-w-5xl mx-auto p-6 space-y-6">
+    <header class="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h1 class="text-xl font-black">CL-104 — Possíveis duplicatas no import</h1>
+        <p class="text-xs opacity-60">Mock of <code>/imports</code>, section <code>#possible-duplicates</code>. Click the buttons to see each result.</p>
+      </div>
+      <div class="flex gap-1 bg-white rounded-xl p-1 border" id="tabs">
+        <button data-tab="after" class="tab px-3 py-1.5 text-xs font-bold rounded-lg">Depois (CL-104)</button>
+        <button data-tab="before" class="tab px-3 py-1.5 text-xs font-bold rounded-lg">Antes (hoje)</button>
+        <button data-tab="preview" class="tab px-3 py-1.5 text-xs font-bold rounded-lg">Prévia do import</button>
+      </div>
+    </header>
+
+    <!-- AFTER -->
+    <div id="panel-after" class="panel space-y-6">
+      <a id="banner-after" href="#dups-after" class="flex items-center gap-2 rounded-2xl bg-amber-100 border border-amber-300 text-amber-900 px-4 py-3 text-xs font-bold">
+        <i data-lucide="triangle-alert" class="size-4"></i>
+        <span id="banner-after-text"></span>
+      </a>
+
+      <section id="dups-after" class="bg-white rounded-2xl shadow-sm border overflow-hidden">
+        <div class="px-5 py-4 border-b">
+          <h2 class="text-sm font-black uppercase opacity-50">Possíveis duplicatas</h2>
+          <p class="text-[11px] font-bold opacity-40 mt-0.5">
+            Linhas importadas com a mesma conta, data e valor de uma transação já salva não foram gravadas. Diga o que cada uma é.
+          </p>
+        </div>
+        <div id="rows-after" class="p-5 space-y-4"></div>
+        <div id="empty-after" class="px-5 py-8 text-center hidden">
+          <p class="text-sm font-bold opacity-60">Nenhuma possível duplicata para revisar.</p>
+        </div>
+      </section>
+
+      <div id="log-after" class="text-xs bg-slate-800 text-slate-100 rounded-xl p-3 font-mono min-h-[3rem]">Resultado das ações aparece aqui.</div>
+      <button id="reset" class="text-xs font-bold underline opacity-60">Restaurar linhas</button>
+    </div>
+
+    <!-- BEFORE -->
+    <div id="panel-before" class="panel space-y-6 hidden">
+      <a class="flex items-center gap-2 rounded-2xl bg-amber-100 border border-amber-300 text-amber-900 px-4 py-3 text-xs font-bold">
+        <i data-lucide="triangle-alert" class="size-4"></i> 2 possible duplicates need review
+      </a>
+      <section class="bg-white rounded-2xl shadow-sm border overflow-hidden">
+        <div class="px-5 py-4 border-b">
+          <h2 class="text-sm font-black uppercase opacity-50">Possible duplicates</h2>
+          <p class="text-[11px] font-bold opacity-40 mt-0.5">
+            Imported rows with the same account, date and amount as a stored transaction were not saved. Decide what each one is.
+          </p>
+        </div>
+        <div class="p-5 space-y-4">
+          <div class="rounded-2xl border p-4 space-y-3">
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+              <div class="rounded-xl bg-amber-50 border border-amber-200 p-3">
+                <p class="text-[10px] font-black uppercase tracking-wider text-amber-700">New (from the import)</p>
+                <p class="mt-1 font-semibold">BB MM OURO</p>
+                <p class="font-mono">24/02/2026 · R$ -150,00</p>
+                <p class="opacity-60">File: extrato.csv</p>
+              </div>
+              <div class="rounded-xl bg-slate-50 border p-3">
+                <p class="text-[10px] font-black uppercase tracking-wider opacity-50">Existing</p>
+                <p class="mt-1 font-semibold">APLICACAO</p>
+                <p class="font-mono">24/02/2026 · R$ -150,00</p>
+                <p class="opacity-60">Category: Investimentos</p>
+                <p class="opacity-60">Import: file</p>
+              </div>
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <button class="px-3 py-1.5 text-sm rounded-xl bg-slate-200 font-semibold">Duplicate</button>
+              <button class="px-3 py-1.5 text-sm rounded-xl bg-indigo-600 text-white font-semibold">Real</button>
+              <button class="px-3 py-1.5 text-sm rounded-xl bg-slate-200 font-semibold">Separate charge</button>
+            </div>
+          </div>
+        </div>
+        <div class="px-5 py-3 border-t text-center text-xs opacity-50">Empty state today: “No possible duplicates to review.”</div>
+      </section>
+    </div>
+
+    <!-- PREVIEW -->
+    <div id="panel-preview" class="panel hidden">
+      <div class="bg-white rounded-2xl shadow-sm border p-5 max-w-md space-y-4">
+        <p class="text-xs font-black uppercase opacity-50">Gaveta "Inspecionar" — resumo</p>
+        <div class="grid grid-cols-2 gap-4">
+          <div class="col-span-2 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3">
+            <p class="text-[10px] font-black uppercase tracking-wider text-amber-700">Possíveis duplicatas (para revisar)</p>
+            <p class="text-3xl font-black text-amber-700 mt-0.5">1</p>
+            <p class="text-[10px] opacity-50 mt-1 line-through">Possible duplicates (need review)</p>
+          </div>
+          <div class="rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3">
+            <p class="text-[10px] font-black uppercase tracking-wider text-emerald-600">Novas transações</p>
+            <p class="text-3xl font-black text-emerald-700 mt-0.5">12</p>
+          </div>
+          <div class="rounded-2xl border bg-slate-50 px-4 py-3">
+            <p class="text-[10px] font-black uppercase tracking-wider opacity-50">Já importadas</p>
+            <p class="text-3xl font-black opacity-60 mt-0.5">3</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const initialRows = [
+      { id: 1, new: { description: "BB MM OURO", date: "24/02/2026", amount: "R$ -150,00", file: "extrato.csv" },
+        existing: { description: "APLICACAO", date: "24/02/2026", amount: "R$ -150,00", category: "Investimentos", source: "file" },
+        alreadyStored: false },
+      { id: 2, new: { description: "PIX ENVIADO MARIA", date: "03/03/2026", amount: "R$ -80,00", file: "extrato-marco.csv" },
+        existing: { description: "PIX MARIA SILVA", date: "03/03/2026", amount: "R$ -80,00", category: "Presentes", source: "ofx" },
+        alreadyStored: true }
+    ];
+    let rows = structuredClone(initialRows);
+
+    function log(msg) { document.getElementById("log-after").textContent = msg; }
+
+    function renderAfter() {
+      const container = document.getElementById("rows-after");
+      const banner = document.getElementById("banner-after");
+      const bannerText = document.getElementById("banner-after-text");
+      const empty = document.getElementById("empty-after");
+      container.innerHTML = "";
+      rows.forEach(r => {
+        const card = document.createElement("div");
+        card.className = "rounded-2xl border p-4 space-y-3";
+        card.innerHTML = `
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+            <div class="rounded-xl bg-amber-50 border border-amber-200 p-3">
+              <p class="text-[10px] font-black uppercase tracking-wider text-amber-700">Nova (da importação)</p>
+              <p class="mt-1 font-semibold">${r.new.description}</p>
+              <p class="font-mono">${r.new.date} · ${r.new.amount}</p>
+              <p class="opacity-60">Arquivo: ${r.new.file}</p>
+            </div>
+            <div class="rounded-xl bg-slate-50 border p-3">
+              <p class="text-[10px] font-black uppercase tracking-wider opacity-50">Existente</p>
+              <p class="mt-1 font-semibold">${r.existing.description}</p>
+              <p class="font-mono">${r.existing.date} · ${r.existing.amount}</p>
+              <p class="opacity-60">Categoria: ${r.existing.category}</p>
+              <p class="opacity-60">Importação: ${r.existing.source}</p>
+            </div>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <button data-action="replace" data-id="${r.id}" class="px-3 py-1.5 text-sm rounded-xl bg-indigo-600 text-white font-semibold">É a mesma</button>
+            <button data-action="keep_separate" data-id="${r.id}" class="px-3 py-1.5 text-sm rounded-xl bg-slate-200 font-semibold">É outra</button>
+          </div>
+          ${r.alreadyStored ? '<p class="text-[10px] opacity-50">(mock: this line\'s fingerprint is already stored — "É outra" fails, "É a mesma" clears it)</p>' : ""}`;
+        container.appendChild(card);
+      });
+      const n = rows.length;
+      banner.classList.toggle("hidden", n === 0);
+      bannerText.textContent = n === 1 ? "1 possível duplicata para revisar" : `${n} possíveis duplicatas para revisar`;
+      container.classList.toggle("hidden", n === 0);
+      empty.classList.toggle("hidden", n !== 0);
+      lucide.createIcons();
+    }
+
+    document.getElementById("rows-after").addEventListener("click", e => {
+      const btn = e.target.closest("button[data-action]");
+      if (!btn) return;
+      const row = rows.find(r => r.id === Number(btn.dataset.id));
+      if (btn.dataset.action === "replace") {
+        rows = rows.filter(r => r !== row);
+        log(row.alreadyStored
+          ? `É a mesma: line already stored — pending row removed, no transaction changed.`
+          : `É a mesma: "${row.existing.description}" now reads "${row.new.description}", keeps category ${row.existing.category}; re-importing ${row.new.file} will not flag it again.`);
+      } else if (row.alreadyStored) {
+        log(`Flash (erro): "Essa linha já foi importada." — row kept.`);
+      } else {
+        rows = rows.filter(r => r !== row);
+        log(`É outra: new transaction "${row.new.description}" created alongside "${row.existing.description}".`);
+      }
+      renderAfter();
+    });
+
+    document.getElementById("reset").addEventListener("click", () => {
+      rows = structuredClone(initialRows);
+      log("Resultado das ações aparece aqui.");
+      renderAfter();
+    });
+
+    function showTab(name) {
+      document.querySelectorAll(".panel").forEach(p => p.classList.add("hidden"));
+      document.getElementById("panel-" + name).classList.remove("hidden");
+      document.querySelectorAll(".tab").forEach(t => {
+        const active = t.dataset.tab === name;
+        t.classList.toggle("bg-slate-800", active);
+        t.classList.toggle("text-white", active);
+      });
+    }
+    document.getElementById("tabs").addEventListener("click", e => {
+      const t = e.target.closest(".tab");
+      if (t) showTab(t.dataset.tab);
+    });
+
+    renderAfter();
+    showTab("after");
+  </script>
+</body>
+</html>

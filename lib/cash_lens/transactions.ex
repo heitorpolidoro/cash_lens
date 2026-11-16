@@ -2689,20 +2689,23 @@ defmodule CashLens.Transactions do
   @doc """
   Resolves one pending row for `user`:
 
-    * `:discard` — the row is a duplicate: it is deleted, nothing else changes.
-    * `:replace` — the row is the real version: the matched transaction takes its
+    * `:replace` — "it is the same": the matched transaction takes the row's
       description, time, source, fingerprint, dedup key and statement link while
       keeping its category and every link the user set; balances are rebuilt.
-    * `:keep_separate` — a genuine repeated charge: it is inserted as a new
+      When the row's fingerprint is already stored on some transaction, the line
+      is already imported: the row is deleted, no transaction changes, and the
+      result is `{:ok, nil}`.
+    * `:keep_separate` — "it is another one": it is inserted as a new
       transaction through the importer's insert path; balances are rebuilt.
 
+  Any other action (`:discard` included) is `{:error, :invalid_action}`.
   A row whose matched transaction is gone is inserted whatever the action.
   Returns `{:ok, transaction | nil}` or `{:error, :not_found | :invalid_action |
   :already_imported}`; on an error the pending row is left intact.
   """
   def resolve_pending_row(%User{} = user, id, action) do
     cond do
-      action not in [:discard, :replace, :keep_separate] ->
+      action not in [:replace, :keep_separate] ->
         {:error, :invalid_action}
 
       row = Repo.one(Ownership.scope(from(p in PendingImportRow, where: p.id == ^id), user)) ->
@@ -2723,14 +2726,10 @@ defmodule CashLens.Transactions do
     resolve_pending(user, row, action, Repo.one(matched))
   end
 
-  defp resolve_pending(_user, row, :discard, %Transaction{}) do
-    Repo.delete!(row)
-    {:ok, nil}
-  end
-
   defp resolve_pending(user, row, :replace, %Transaction{} = matched) do
     if fingerprint_taken?(user, row.fingerprint) do
-      {:error, :already_imported}
+      Repo.delete!(row)
+      {:ok, nil}
     else
       attrs =
         %{

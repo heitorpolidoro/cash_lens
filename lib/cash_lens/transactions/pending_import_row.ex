@@ -2,8 +2,9 @@ defmodule CashLens.Transactions.PendingImportRow do
   @moduledoc """
   An imported row parked because a stored transaction of the same account has
   the same date and amount (CL-65). It is not a transaction yet: the user
-  decides whether it is a duplicate, the real version of the stored row, or a
-  separate charge. See `CashLens.Transactions.resolve_pending_row/3`.
+  decides whether it is the same as the stored row (`:replace`, the import's
+  data replaces it) or another one (`:keep_separate`, a separate charge). See
+  `CashLens.Transactions.resolve_pending_row/3`.
 
   `matched_transaction_id` is nilified when the matched transaction is deleted;
   a row with no match is treated as a separate charge.

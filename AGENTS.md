@@ -445,11 +445,15 @@ audit exceptions. Migrations are reviewed against [`docs/migration-checklist.md`
   already stored *before the run began* (description may differ) is not inserted: it is parked in
   `pending_import_rows` (`PendingImportRow`, unique per `(user_id, fingerprint)`, linked to the oldest
   matching transaction). The import summary carries `pending`, a dry run marks such rows
-  `:possible_duplicate`, and `/imports` ("Possible duplicates") lets the user resolve each one via
-  `Transactions.resolve_pending_row/3`: `:discard` (it was a duplicate), `:replace` (the new data
-  replaces the stored row's description/fingerprint, keeping its category and links) or
-  `:keep_separate` (insert it as its own transaction). Rows of the same file never match each other;
-  a pending row whose matched transaction was deleted is inserted as a separate charge.
+  `:possible_duplicate`, and `/imports` ("Possíveis duplicatas") lets the user resolve each one via
+  `Transactions.resolve_pending_row/3` with one of two actions: `:replace` ("É a mesma": the new
+  data replaces the stored row's description/fingerprint, keeping its category and links, so a
+  re-import does not flag the line again) or `:keep_separate` ("É outra": insert it as its own
+  transaction). There is no `:discard` (it is `{:error, :invalid_action}`). When the row's
+  fingerprint is already stored on some transaction, `:replace` just deletes the row and returns
+  `{:ok, nil}`, while `:keep_separate` answers `{:error, :already_imported}`. Rows of the same file
+  never match each other; a pending row whose matched transaction was deleted is inserted as a
+  separate charge.
 - **Category** — hierarchical (parent/child via `parent_id`) classification of spending, with a
   `type` of `"fixed"` or `"variable"` and an auto-generated hierarchical `slug`. Used for
   reporting, forecasting, and auto-categorization rules.
