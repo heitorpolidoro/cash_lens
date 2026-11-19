@@ -2090,7 +2090,7 @@ defmodule CashLens.Transactions do
 
     transfer_suggestion_candidates(user, transfer_cat_id)
     |> pick_disjoint_pairs()
-    |> Enum.map(&order_transfer_pair(user, &1))
+    |> preload_transfer_pairs(user, [:account, :category])
   end
 
   defp transfer_suggestion_candidates(user, transfer_cat_id) do
@@ -2144,12 +2144,20 @@ defmodule CashLens.Transactions do
     |> Enum.sort_by(fn {a, _b} -> a.date end, {:desc, Date})
   end
 
-  # Preloads both sides of a suggested transfer pair and orders them so the
-  # debit (negative amount) comes first.
-  defp order_transfer_pair(user, {a, b}) do
-    a = preload_owned(a, user, [:account, :category])
-    b = preload_owned(b, user, [:account, :category])
-    if Decimal.lt?(a.amount, Decimal.new("0")), do: {a, b}, else: {b, a}
+  # Preloads `assocs` on every transaction of `pairs` at once — one query per
+  # association for the whole list, not per pair — then re-pairs them in the
+  # original order, each oriented debit first.
+  defp preload_transfer_pairs(pairs, user, assocs) do
+    pairs
+    |> Enum.flat_map(fn {a, b} -> [a, b] end)
+    |> preload_owned(user, assocs)
+    |> Enum.chunk_every(2)
+    |> Enum.map(fn [a, b] -> debit_first({a, b}) end)
+  end
+
+  # Orders a transfer pair so the debit (negative amount) comes first.
+  defp debit_first({a, b}) do
+    if Decimal.negative?(a.amount), do: {a, b}, else: {b, a}
   end
 
   @doc """
@@ -2305,11 +2313,7 @@ defmodule CashLens.Transactions do
       select: {a, b}
     )
     |> Repo.all()
-    |> Enum.map(fn {a, b} ->
-      a = preload_owned(a, user, [:account])
-      b = preload_owned(b, user, [:account])
-      if Decimal.lt?(a.amount, Decimal.new("0")), do: {a, b}, else: {b, a}
-    end)
+    |> preload_transfer_pairs(user, [:account])
   end
 
   @doc """
