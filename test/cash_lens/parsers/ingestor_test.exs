@@ -10,6 +10,7 @@ defmodule CashLens.Parsers.IngestorTest do
 
   @bb_sample "test/support/fixtures/files/bb_sample.csv"
   @mercado_pago_extrato "test/support/fixtures/files/mercado_pago_extrato_shapes.txt"
+  @tauste_fatura "test/support/fixtures/files/tauste_fatura_2026_11.txt"
 
   describe "parse/2" do
     test "dispatches to bb_csv parser" do
@@ -81,6 +82,22 @@ defmodule CashLens.Parsers.IngestorTest do
       meta = Ingestor.statement_meta(content, "OUROCARD-Jul_26.txt")
       assert meta.due_date == ~D[2026-07-16]
       assert Decimal.equal?(meta.total_a_pagar, Decimal.new("10.00"))
+    end
+
+    test "parse/2 routes tauste_cartao_pdf to TaustePDFParser and expected_extensions returns [.pdf]" do
+      content = File.read!(@tauste_fatura)
+      transactions = Ingestor.parse(content, "tauste_cartao_pdf")
+
+      assert transactions == [
+               %{
+                 date: ~D[2026-10-23],
+                 time: nil,
+                 description: "TAUSTE COLINAS PARC 1/3",
+                 amount: Decimal.new("-131.42")
+               }
+             ]
+
+      assert Ingestor.expected_extensions("tauste_cartao_pdf") == [".pdf"]
     end
   end
 

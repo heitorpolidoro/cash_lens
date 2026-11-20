@@ -12,6 +12,7 @@ defmodule CashLens.Parsers.Ingestor do
   alias CashLens.Parsers.OFXParser
   alias CashLens.Parsers.OurocardTXTParser
   alias CashLens.Parsers.PDFParser
+  alias CashLens.Parsers.TaustePDFParser
   alias CashLens.Transactions.AutoCategorizer
   alias CashLens.Transactions.PendingImportRow
   alias CashLens.Transactions.Transaction
@@ -28,7 +29,8 @@ defmodule CashLens.Parsers.Ingestor do
     "sem_parar_pdf",
     "bradesco_cartao_pdf",
     "mercadopago_cartao_pdf",
-    "mercado_pago_pdf"
+    "mercado_pago_pdf",
+    "tauste_cartao_pdf"
   ]
 
   # parser_type => {log label, parser module, parser variant}
@@ -40,6 +42,7 @@ defmodule CashLens.Parsers.Ingestor do
     "sem_parar_pdf" => {"Sem Parar PDF", PDFParser, :sem_parar},
     "bradesco_cartao_pdf" => {"Bradesco Cartao PDF", PDFParser, :bradesco_card},
     "mercadopago_cartao_pdf" => {"Mercado Pago Cartao PDF", PDFParser, :mercado_pago_card},
+    "tauste_cartao_pdf" => {"Tauste Cartao PDF", TaustePDFParser, :tauste_card},
     "standard_ofx" => {"Standard OFX", OFXParser, :standard},
     "ourocard_ofx" => {"Ourocard OFX", OFXParser, :ourocard},
     "ourocard_txt" => {"Ourocard TXT", OurocardTXTParser, :ourocard}

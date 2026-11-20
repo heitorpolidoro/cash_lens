@@ -101,5 +101,16 @@ defmodule CashLens.Parsers.AccountFileTest do
                parser: "mercadopago_cartao_pdf"
              }) == :ok
     end
+
+    test "validate_parser accepts tauste_cartao_pdf" do
+      assert "tauste_cartao_pdf" in AccountFile.valid_parsers()
+
+      assert AccountFile.validate_parser(%{
+               bank: "Tauste",
+               account: "Cartão de Crédito",
+               parser: "tauste_cartao_pdf",
+               credit_card: true
+             }) == :ok
+    end
   end
 end

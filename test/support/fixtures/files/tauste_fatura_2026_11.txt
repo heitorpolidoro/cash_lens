@@ -1,0 +1,33 @@
+TAUSTEPay                                       TAUSTE ADMINISTRADORA DE CARTOES LTDA
+Cartão: 6389.XXXX.XXXX.6036                     Limite Total de Crédito: R$ 1.200,00
+
+Titular                                                                 Vencimento
+JOAO CARLOS SILVA                                                       25/11/2026
+CPF: 000.000.000-00
+RUA EXEMPLO, 100 - CENTRO
+SAO JOSE DOS CAMPOS - SP - CEP 00000-000
+
+Atenção: caso o pagamento seja inferior ao valor integral e não cubra o total da fatura, incidirão os encargos
+de financiamento no próximo período no valor estimado de R$ 18,99.
+
+Demonstrativo de Lançamentos
+Data         Descrição                        Origem               Valor        Total desta Fatura      R$ 131,42
+14/10/2026   SALDO FATURA ANTERIOR            FATURA ANTERIOR      0,00+        Fatura fechada em       14/11/2026
+23/10/2026   TAUSTE COLINAS 1/3               JOAO CARLOS SILV…    131,42+      Melhor dia de compras   15/11/2026
+
+Lançamentos Futuros
+Dezembro/2026                                                      131,42
+Janeiro/2027                                                       131,43
+
+Planos de parcelamento da fatura
+03x de R$ 49,80   06x de R$ 26,90   12x de R$ 15,40
+
+Encargos e Tarifas
+Juros rotativo: 14,99% a.m.   Multa: 2,00%   Mora: 1,00% a.m.
+
+---------------------------------------------------------------------------------------------------------
+Recibo do Pagador / Ficha de Compensação
+Beneficiário: TAUSTE ADMINISTRADORA DE CARTOES
+Vencimento: 25/11/2026                        Valor total da fatura: R$ 131,42
+Pagador: JOAO CARLOS SILVA
+23793.38128 60000.000003 00000.000409 1 00000000013142

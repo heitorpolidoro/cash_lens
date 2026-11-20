@@ -853,5 +853,28 @@ defmodule CashLens.PDFParserTest do
       assert meta.due_date == ~D[2026-07-17]
       assert Decimal.equal?(meta.total_a_pagar, Decimal.new("1357.95"))
     end
+
+    test "extract_statement_meta on the Tauste fatura fixture returns due date 25/11/2026 and total 131.42 (not 18.99)" do
+      text = File.read!("test/support/fixtures/files/tauste_fatura_2026_11.txt")
+
+      meta = PDFParser.extract_statement_meta(text)
+
+      assert meta.due_date == ~D[2026-11-25]
+      assert Decimal.equal?(meta.total_a_pagar, Decimal.new("131.42"))
+      assert meta.competencia == ~D[2026-11-01]
+    end
+
+    test "extract_statement_meta on a Tauste fatura falls back to Valor total da fatura when Total desta Fatura is absent" do
+      text =
+        "test/support/fixtures/files/tauste_fatura_2026_11.txt"
+        |> File.read!()
+        |> String.replace("Total desta Fatura      R$ 131,42", "")
+
+      meta = PDFParser.extract_statement_meta(text)
+
+      assert meta.due_date == ~D[2026-11-25]
+      assert Decimal.equal?(meta.total_a_pagar, Decimal.new("131.42"))
+      assert meta.competencia == ~D[2026-11-01]
+    end
   end
 end

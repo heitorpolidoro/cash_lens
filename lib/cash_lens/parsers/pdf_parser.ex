@@ -6,6 +6,8 @@ defmodule CashLens.Parsers.PDFParser do
 
   require Logger
 
+  alias CashLens.Parsers.TaustePDFParser
+
   @mercado_pago_line_regex ~r/^(\d{2}\/\d{2})\s+(.+?)(?:\s+Parcela\s+(\d+)\s+de\s+(\d+))?\s+R\$\s*([\d.]+,\d{2})\s*$/
 
   # Matches the transaction table's closing "Total" row, the same shape
@@ -150,7 +152,12 @@ defmodule CashLens.Parsers.PDFParser do
   # installment, and a description that already carries PARC is left alone.
   @bare_installment_marker ~r/\b(\d{1,2})\/(\d{1,2})\b/
 
-  defp normalize_installment_marker(description) do
+  @doc """
+  Rewrites a bare `N/M` installment marker into the canonical `PARC N/M` form
+  expected by `CashLens.Transactions.InstallmentDetector`, when `total > 1`,
+  `number <= total`, and the description does not already carry `PARC `.
+  """
+  def normalize_installment_marker(description) do
     if String.contains?(String.upcase(description), "PARC ") do
       description
     else
@@ -641,10 +648,15 @@ defmodule CashLens.Parsers.PDFParser do
   # statements) rather than widening the shared regex to cover both formats
   # unsafely.
   defp extract_total_amount(text) do
-    if String.contains?(text, "Total a pagar") do
-      extract_mercado_pago_total(text)
-    else
-      extract_total(text)
+    cond do
+      TaustePDFParser.tauste_statement?(text) ->
+        TaustePDFParser.extract_total(text)
+
+      String.contains?(text, "Total a pagar") ->
+        extract_mercado_pago_total(text)
+
+      true ->
+        extract_total(text)
     end
   end
 

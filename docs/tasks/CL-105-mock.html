@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>CL-105 — Tauste Cartão (PDF) mock</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://unpkg.com/lucide@latest"></script>
+</head>
+<body class="bg-slate-50 text-slate-800 p-8 space-y-10">
+<h1 class="text-xl font-bold">CL-105 — the only visible changes</h1>
+<p class="text-sm text-slate-500 max-w-2xl">The parser itself has no UI. Two places show it: the account form's
+"Extrator" select gains <b>Tauste Cartão (PDF)</b>, and the account card shows that label once chosen.
+Below, the imported result for the November 2026 fatura.</p>
+
+<section>
+  <h2 class="font-semibold mb-3">1. Account form — "Extrator" select</h2>
+  <div class="bg-white rounded-xl shadow p-6 max-w-md space-y-4">
+    <div>
+      <label class="block text-sm font-medium mb-1">Nome</label>
+      <input class="w-full border rounded-lg px-3 py-2" value="Tauste Pay">
+    </div>
+    <div>
+      <label class="block text-sm font-medium mb-1">Extrator</label>
+      <select id="parser-select" class="w-full border rounded-lg px-3 py-2"></select>
+    </div>
+    <label class="flex items-center gap-2 text-sm"><input type="checkbox" checked> Cartão de crédito</label>
+    <button id="save-btn" class="bg-indigo-600 text-white rounded-lg px-4 py-2 text-sm">Salvar</button>
+  </div>
+</section>
+
+<section>
+  <h2 class="font-semibold mb-3">2. Account card</h2>
+  <div class="bg-white rounded-xl shadow p-5 max-w-md flex items-start gap-3">
+    <div class="w-10 h-10 rounded-full bg-slate-500 flex items-center justify-center text-white">
+      <i data-lucide="credit-card"></i>
+    </div>
+    <div>
+      <div class="font-semibold">Tauste Pay</div>
+      <div class="text-xs text-slate-500">Tauste · Cartão de crédito</div>
+      <div class="text-xs mt-1">Extrator: <strong id="card-parser-label">Tauste Cartão (PDF)</strong></div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2 class="font-semibold mb-3">3. Imported result (fatura venc. 25/11/2026)</h2>
+  <div class="bg-white rounded-xl shadow p-5 max-w-2xl">
+    <div class="flex justify-between text-sm mb-3">
+      <span>Vencimento <b>25/11/2026</b></span>
+      <span>Total <b>R$ 131,42</b></span>
+    </div>
+    <table class="w-full text-sm">
+      <thead class="text-left text-slate-500 border-b"><tr><th class="py-1">Data</th><th>Descrição</th><th class="text-right">Valor</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <p class="text-xs text-slate-500 mt-3">Not imported: SALDO FATURA ANTERIOR (0,00), Lançamentos Futuros (Dez/2026 131,42, Jan/2027 131,43), encargos (18,99), boleto.</p>
+  </div>
+</section>
+
+<script>
+  const options = [
+    ["Bradesco (CSV)", "bradesco_csv"],
+    ["Bradesco Cartão (PDF)", "bradesco_cartao_pdf"],
+    ["Mercado Pago Cartão (PDF)", "mercadopago_cartao_pdf"],
+    ["Banco do Brasil (CSV)", "bb_csv"],
+    ["Mercado Pago (CSV)", "mercado_pago_csv"],
+    ["Mercado Pago (PDF)", "mercado_pago_pdf"],
+    ["Ourocard (OFX)", "ourocard_ofx"],
+    ["Ourocard (TXT)", "ourocard_txt"],
+    ["Sem Parar (PDF)", "sem_parar_pdf"],
+    ["Tauste Cartão (PDF)", "tauste_cartao_pdf"],
+    ["OFX Padrão", "standard_ofx"]
+  ];
+  const rows = [{ date: "23/10/2026", description: "TAUSTE COLINAS PARC 1/3", amount: "-131,42" }];
+
+  const select = document.getElementById("parser-select");
+  options.forEach(([label, value]) => {
+    const opt = document.createElement("option");
+    opt.value = value;
+    opt.textContent = label + (value === "tauste_cartao_pdf" ? "  (new)" : "");
+    if (value === "tauste_cartao_pdf") opt.selected = true;
+    select.appendChild(opt);
+  });
+  document.getElementById("save-btn").addEventListener("click", () => {
+    const chosen = options.find(([, v]) => v === select.value);
+    document.getElementById("card-parser-label").textContent = chosen[0];
+  });
+
+  document.getElementById("rows").innerHTML = rows.map(r =>
+    `<tr class="border-b"><td class="py-1">${r.date}</td><td>${r.description}</td><td class="text-right text-red-600">${r.amount}</td></tr>`
+  ).join("");
+  lucide.createIcons();
+</script>
+</body>
+</html>

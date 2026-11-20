@@ -27,6 +27,7 @@ defmodule CashLensWeb.AccountLive.FormComponent do
     {"Ourocard (OFX)", "ourocard_ofx"},
     {"Ourocard (TXT)", "ourocard_txt"},
     {"Sem Parar (PDF)", "sem_parar_pdf"},
+    {"Tauste Cartão (PDF)", "tauste_cartao_pdf"},
     {"OFX Padrão", "standard_ofx"}
   ]
 

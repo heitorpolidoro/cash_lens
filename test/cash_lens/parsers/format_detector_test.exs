@@ -134,6 +134,7 @@ defmodule CashLens.Parsers.FormatDetectorTest do
   """
 
   @bb_sample_path "test/support/fixtures/files/bb_sample.csv"
+  @tauste_fatura_path "test/support/fixtures/files/tauste_fatura_2026_11.txt"
 
   describe "CSV detection" do
     test "bb_sample.csv fixture detects as bb_csv" do
@@ -384,6 +385,35 @@ defmodule CashLens.Parsers.FormatDetectorTest do
       assert {:ok, %{parser_type: "bradesco_cartao_pdf"}} = FormatDetector.detect("", text: text)
     end
 
+    test "P5: the Tauste fatura fixture text detects as tauste_cartao_pdf" do
+      text = File.read!(@tauste_fatura_path)
+
+      assert FormatDetector.detect("", text: text) ==
+               {:ok,
+                %{
+                  format: :pdf,
+                  parser_type: "tauste_cartao_pdf",
+                  account_hint: %{
+                    bank: "Tauste",
+                    credit_card: true,
+                    account_identifier: nil
+                  }
+                }}
+    end
+
+    test "P5 also matches on TAUSTEPay alone" do
+      assert {:ok,
+              %{
+                parser_type: "tauste_cartao_pdf",
+                account_hint: %{bank: "Tauste", credit_card: true}
+              }} =
+               FormatDetector.detect("", text: "Fatura mensal TAUSTEPay")
+    end
+
+    test "detectable_parsers/0 includes tauste_cartao_pdf" do
+      assert "tauste_cartao_pdf" in FormatDetector.detectable_parsers()
+    end
+
     test "with :text supplied the format is :pdf even when content has no %PDF- magic" do
       content = "Data;Histórico;Docto.;Crédito (R$);Débito (R$);Saldo (R$)\n"
 
@@ -484,7 +514,8 @@ defmodule CashLens.Parsers.FormatDetectorTest do
         {"", [text: @sem_parar_text]},
         {"", [text: @mercado_pago_pdf_text]},
         {"", [text: @bradesco_pdf_text]},
-        {"", [text: @mercado_pago_extrato_text]}
+        {"", [text: @mercado_pago_extrato_text]},
+        {"", [text: File.read!(@tauste_fatura_path)]}
       ]
 
       valid = AccountFile.valid_parsers()

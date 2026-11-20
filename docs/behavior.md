@@ -38,7 +38,8 @@ What Cash Lens does today, one short line per observable behavior, each with a `
 
 ## Imports and parsers
 - Statement format is detected from the file content, which also yields the parser and the owning account. (`lib/cash_lens/parsers/format_detector.ex`)
-- The ingestor dispatches a file to the CSV, OFX, PDF, Mercado Pago PDF or Ourocard TXT parser. (`lib/cash_lens/parsers/ingestor.ex`)
+- The ingestor dispatches a file to the CSV, OFX, PDF, Mercado Pago PDF, Tauste PDF or Ourocard TXT parser. (`lib/cash_lens/parsers/ingestor.ex`) (CL-105)
+- A Tauste Pay fatura PDF is detected and parsed as `tauste_cartao_pdf`: printed full-year dates, `+` charges and `-` credits, `N/M` parcels normalised to `PARC N/M`, statement total read from "Total desta Fatura". (`lib/cash_lens/parsers/tauste_pdf_parser.ex`) (CL-105)
 - A `.account` marker file declares which account a folder belongs to. (`lib/cash_lens/parsers/account_file.ex`)
 - A directory import routes each folder to the account in its `.account` file. (`lib/cash_lens/parsers/directory_importer.ex`)
 - Files already ingested are remembered so they are not imported twice. (`lib/cash_lens/imports.ex`)

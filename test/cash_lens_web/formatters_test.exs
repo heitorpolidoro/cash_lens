@@ -127,6 +127,9 @@ defmodule CashLensWeb.FormattersTest do
 
       assert Formatters.translate_parser_type("mercadopago_cartao_pdf") ==
                "Mercado Pago Cartão (PDF)"
+
+      assert Formatters.translate_parser_type("tauste_cartao_pdf") ==
+               "Tauste Cartão (PDF)"
     end
 
     test "returns default for unknown types" do
