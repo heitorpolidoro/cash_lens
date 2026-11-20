@@ -1,0 +1,417 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>CL-108 — Transações: tirar a lista de categorias de cada linha</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+</head>
+<body class="min-h-screen bg-slate-100 font-sans text-slate-800">
+  <div class="mx-auto max-w-6xl space-y-6 p-4 md:p-6">
+
+    <!-- Header -->
+    <header class="space-y-2">
+      <div class="flex items-center gap-2">
+        <span class="rounded-lg bg-emerald-100 px-2 py-0.5 text-xs font-black uppercase text-emerald-800">Performance</span>
+        <h1 class="text-xl font-black text-slate-900">CL-108 — Transações: tirar a lista de categorias de cada linha</h1>
+      </div>
+      <p class="text-sm text-slate-600">
+        Redução do HTML inicial de <b>2,2 MB</b> para <b>&lt; 400 KB</b> (50 linhas). Cada linha da tabela agora possui apenas o botão/gatilho da categoria atual, e um único popover compartilhado na página atende todas as linhas.
+      </p>
+    </header>
+
+    <!-- Comparison & Context Banner -->
+    <section class="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div class="rounded-2xl border border-red-200 bg-red-50/50 p-4 space-y-2">
+        <div class="flex items-center gap-2 text-red-700 font-black text-sm">
+          <i data-lucide="alert-triangle" class="h-4 w-4"></i>
+          <span>Antes: ~44 KB por linha (2,2 MB em 50 linhas)</span>
+        </div>
+        <ul class="text-xs text-red-900/80 space-y-1 list-disc pl-4 font-mono">
+          <li>Cada &lt;tr&gt; trazia atributo <code>data-categories</code> com JSON de 70 categorias (~7 KB com escapes HTML).</li>
+          <li>Cada &lt;tr&gt; trazia um <code>.dropdown-content</code> próprio com <code>&lt;ul&gt;</code> e botões.</li>
+          <li>Cada &lt;tr&gt; montava hook <code>CategoryAutocomplete</code> registrando 6 listeners globais (scroll, resize, click).</li>
+        </ul>
+      </div>
+
+      <div class="rounded-2xl border border-emerald-200 bg-emerald-50/50 p-4 space-y-2">
+        <div class="flex items-center gap-2 text-emerald-700 font-black text-sm">
+          <i data-lucide="check-circle" class="h-4 w-4"></i>
+          <span>Depois: &lt; 400 KB no carregamento inicial</span>
+        </div>
+        <ul class="text-xs text-emerald-900/80 space-y-1 list-disc pl-4 font-mono">
+          <li>Linhas trazem apenas botão de gatilho leve com a categoria atual (ou "Pendente").</li>
+          <li>O JSON de categorias e o elemento popover/menu existem <b>apenas uma vez</b> na página.</li>
+          <li>Ao clicar no gatilho de qualquer linha, o popover compartilhado se posiciona dinamicamente via JS.</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- Interactive Demo -->
+    <section class="space-y-4 rounded-2xl border border-slate-300 bg-white p-5 shadow-sm">
+      <div class="flex items-center justify-between border-b border-slate-200 pb-3">
+        <div>
+          <h2 class="text-base font-black text-slate-900">Extrato de Transações (Demonstração Interativa)</h2>
+          <p class="text-xs text-slate-500">Clique no campo de categoria de qualquer linha para abrir o popover compartilhado.</p>
+        </div>
+        <span class="text-xs bg-slate-100 text-slate-600 px-3 py-1 rounded-full font-bold">
+          Popover único: <code id="popover-status" class="text-blue-600">Oculto</code>
+        </span>
+      </div>
+
+      <!-- Transactions Table -->
+      <div class="overflow-x-auto rounded-xl border border-slate-200">
+        <table class="w-full text-left text-xs border-collapse">
+          <thead class="bg-slate-50 font-bold text-slate-600 uppercase text-[10px] border-b border-slate-200">
+            <tr>
+              <th class="py-3 px-4 w-32">Data</th>
+              <th class="py-3 px-4">Descrição</th>
+              <th class="py-3 px-4 w-28 text-right">Valor</th>
+              <th class="py-3 px-4 w-60">Categoria</th>
+              <th class="py-3 px-4 w-40">Conta</th>
+            </tr>
+          </thead>
+          <tbody id="transaction-rows" class="divide-y divide-slate-100 font-medium">
+            <!-- Rendered by JS below -->
+          </tbody>
+        </table>
+      </div>
+
+      <div class="text-[11px] text-slate-500 italic flex items-center gap-1.5 pt-1">
+        <i data-lucide="info" class="h-3.5 w-3.5"></i>
+        <span>Passe o mouse sobre uma linha categorizada para ver o botão de limpar categoria (X). O botão de sugestão (se houver) aplica a categoria imediatamente.</span>
+      </div>
+    </section>
+
+    <!-- Shared Popover (Rendered ONCE outside the table) -->
+    <div
+      id="shared-category-popover"
+      class="hidden fixed z-50 w-64 bg-white border border-slate-300 rounded-xl shadow-2xl overflow-hidden transition-all duration-75"
+      style="top: 0; left: 0;"
+    >
+      <div class="p-2 border-b border-slate-100 bg-slate-50">
+        <div class="relative">
+          <input
+            type="text"
+            id="popover-search-input"
+            placeholder="Buscar ou criar categoria..."
+            class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-800 placeholder-slate-400 focus:border-blue-500 focus:outline-none"
+          />
+          <i data-lucide="search" class="absolute right-2 top-2 h-3.5 w-3.5 text-slate-400"></i>
+        </div>
+      </div>
+
+      <ul id="popover-category-list" class="max-h-56 overflow-y-auto p-1 text-xs divide-y divide-slate-50">
+        <!-- New category button -->
+        <li class="p-1">
+          <button
+            type="button"
+            id="btn-new-category"
+            class="flex items-center gap-1.5 w-full text-left px-2 py-1.5 rounded-lg text-blue-600 hover:bg-blue-50 font-black text-[11px]"
+          >
+            <i data-lucide="plus-circle" class="h-3.5 w-3.5"></i>
+            <span id="new-category-label">+ Nova Categoria</span>
+          </button>
+        </li>
+        <!-- Options rendered dynamically -->
+      </ul>
+    </div>
+
+    <!-- Quick Category Modal Simulation -->
+    <div id="quick-category-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+      <div class="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl space-y-4">
+        <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+          <h3 class="text-lg font-black text-slate-900">Nova Categoria</h3>
+          <button type="button" id="btn-close-modal" class="rounded-lg p-1 text-slate-400 hover:bg-slate-100">
+            <i data-lucide="x" class="h-5 w-5"></i>
+          </button>
+        </div>
+        <p class="text-xs text-slate-500">
+          Simulação do modal acionado por <code class="font-bold">open_quick_category</code> para a transação <span id="modal-tx-info" class="font-bold text-slate-700"></span>.
+        </p>
+        <div class="space-y-3 text-xs">
+          <div>
+            <label class="block font-bold text-slate-600 mb-1">Nome da Categoria</label>
+            <input type="text" id="modal-category-name" class="w-full rounded-xl border border-slate-300 p-2 font-bold uppercase text-xs" />
+          </div>
+          <div class="flex justify-end gap-2 pt-2">
+            <button type="button" id="btn-cancel-modal" class="rounded-xl px-4 py-2 font-bold text-slate-600 hover:bg-slate-100">Cancelar</button>
+            <button type="button" id="btn-save-modal" class="rounded-xl bg-blue-600 px-4 py-2 font-bold text-white hover:bg-blue-700">Salvar e Atribuir</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <script>
+    // Embedded category options (rendered ONCE on page)
+    const CATEGORIES = [
+      { id: "cat-1", name: "Alimentação > Supermercado" },
+      { id: "cat-2", name: "Alimentação > Restaurante" },
+      { id: "cat-3", name: "Alimentação > Padaria" },
+      { id: "cat-4", name: "Moradia > Aluguel" },
+      { id: "cat-5", name: "Moradia > Condomínio" },
+      { id: "cat-6", name: "Moradia > Energia Elétrica" },
+      { id: "cat-7", name: "Transporte > Uber / 99" },
+      { id: "cat-8", name: "Transporte > Combustível" },
+      { id: "cat-9", name: "Lazer > Streaming / Assinaturas" },
+      { id: "cat-10", name: "Saúde > Farmácia" },
+      { id: "cat-11", name: "Transferência" }
+    ];
+
+    // Mock transactions
+    const TRANSACTIONS = [
+      { id: "tx-1", date: "18/11/2026", description: "PÃO DE AÇÚCAR", amount: -214.50, categoryId: "cat-1", account: "Nubank", suggestion: null },
+      { id: "tx-2", date: "17/11/2026", description: "UBER *TRIP BR", amount: -28.90, categoryId: "cat-7", account: "Itaú", suggestion: null },
+      { id: "tx-3", date: "17/11/2026", description: "DROGASIL SAO PAULO", amount: -85.20, categoryId: null, account: "Nubank", suggestion: { id: "cat-10", name: "Saúde > Farmácia" } },
+      { id: "tx-4", date: "16/11/2026", description: "REST MADERO SP", amount: -142.00, categoryId: "cat-2", account: "Bradesco", suggestion: null },
+      { id: "tx-5", date: "15/11/2026", description: "PADARIA PÃO QUENTE", amount: -18.50, categoryId: null, account: "Itaú", suggestion: { id: "cat-3", name: "Alimentação > Padaria" } },
+      { id: "tx-6", date: "14/11/2026", description: "ENEL SP ENERGIA", amount: -198.30, categoryId: "cat-6", account: "Nubank", suggestion: null }
+    ];
+
+    let activeTxId = null;
+
+    function renderTable() {
+      const tbody = document.getElementById("transaction-rows");
+      tbody.innerHTML = "";
+
+      TRANSACTIONS.forEach(tx => {
+        const tr = document.createElement("tr");
+        tr.className = "hover:bg-slate-50/80 group transition-colors";
+        tr.id = `row-${tx.id}`;
+
+        const cat = tx.categoryId ? CATEGORIES.find(c => c.id === tx.categoryId) : null;
+        const catName = cat ? cat.name : "Pendente";
+        const isPending = !tx.categoryId;
+
+        tr.innerHTML = `
+          <td class="py-2.5 px-4 text-slate-500">${tx.date}</td>
+          <td class="py-2.5 px-4 font-semibold text-slate-800">${tx.description}</td>
+          <td class="py-2.5 px-4 text-right font-mono font-bold ${tx.amount < 0 ? 'text-red-600' : 'text-emerald-600'}">
+            R$ ${tx.amount.toFixed(2).replace('.', ',')}
+          </td>
+          <td class="py-2.5 px-4">
+            <div class="flex items-center gap-1 relative">
+              <!-- Lightweight trigger button: NO categories JSON, NO dropdown HTML inside row -->
+              <button
+                type="button"
+                data-category-trigger
+                data-tx-id="${tx.id}"
+                class="w-full text-left px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase truncate border transition-all ${
+                  isPending
+                    ? 'bg-amber-100 text-amber-900 border-amber-300 hover:bg-amber-200'
+                    : 'bg-slate-100 text-slate-700 border-slate-300 hover:border-slate-400'
+                }"
+              >
+                ${catName}
+              </button>
+
+              ${!isPending ? `
+                <button
+                  type="button"
+                  data-clear-category
+                  data-tx-id="${tx.id}"
+                  title="Limpar categoria"
+                  class="p-1 text-slate-400 hover:text-red-600 opacity-0 group-hover:opacity-100 transition-opacity"
+                >
+                  <i data-lucide="x" class="h-3.5 w-3.5"></i>
+                </button>
+              ` : ''}
+
+              ${isPending && tx.suggestion ? `
+                <button
+                  type="button"
+                  data-apply-suggestion
+                  data-tx-id="${tx.id}"
+                  data-cat-id="${tx.suggestion.id}"
+                  class="mt-1 flex items-center gap-1 text-[9px] font-bold text-sky-700 bg-sky-50 border border-sky-300 hover:bg-sky-100 px-2 py-0.5 rounded-full"
+                  title="Aplicar sugestão"
+                >
+                  <i data-lucide="sparkles" class="h-2.5 w-2.5"></i>
+                  <span>Sugestão: ${tx.suggestion.name}</span>
+                </button>
+              ` : ''}
+            </div>
+          </td>
+          <td class="py-2.5 px-4 text-slate-500">${tx.account}</td>
+        `;
+
+        tbody.appendChild(tr);
+      });
+
+      lucide.createIcons();
+      attachRowEvents();
+    }
+
+    function attachRowEvents() {
+      // Category trigger click
+      document.querySelectorAll("[data-category-trigger]").forEach(btn => {
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const txId = btn.getAttribute("data-tx-id");
+          openSharedPopover(btn, txId);
+        });
+      });
+
+      // Clear category click
+      document.querySelectorAll("[data-clear-category]").forEach(btn => {
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const txId = btn.getAttribute("data-tx-id");
+          const tx = TRANSACTIONS.find(t => t.id === txId);
+          if (tx) {
+            tx.categoryId = null;
+            closeSharedPopover();
+            renderTable();
+          }
+        });
+      });
+
+      // Apply suggestion click
+      document.querySelectorAll("[data-apply-suggestion]").forEach(btn => {
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const txId = btn.getAttribute("data-tx-id");
+          const catId = btn.getAttribute("data-cat-id");
+          const tx = TRANSACTIONS.find(t => t.id === txId);
+          if (tx) {
+            tx.categoryId = catId;
+            tx.suggestion = null;
+            closeSharedPopover();
+            renderTable();
+          }
+        });
+      });
+    }
+
+    function openSharedPopover(triggerEl, txId) {
+      activeTxId = txId;
+      const popover = document.getElementById("shared-category-popover");
+      const searchInput = document.getElementById("popover-search-input");
+      const statusLabel = document.getElementById("popover-status");
+
+      // Position popover under the trigger button
+      const rect = triggerEl.getBoundingClientRect();
+      popover.style.top = `${rect.bottom + window.scrollY + 4}px`;
+      popover.style.left = `${rect.left + window.scrollX}px`;
+      popover.style.minWidth = `${Math.max(rect.width, 260)}px`;
+
+      popover.classList.remove("hidden");
+      statusLabel.textContent = `Aberto para ${txId}`;
+      searchInput.value = "";
+      renderPopoverOptions("");
+      searchInput.focus();
+    }
+
+    function closeSharedPopover() {
+      const popover = document.getElementById("shared-category-popover");
+      const statusLabel = document.getElementById("popover-status");
+      if (popover) {
+        popover.classList.add("hidden");
+        statusLabel.textContent = "Oculto";
+      }
+      activeTxId = null;
+    }
+
+    function renderPopoverOptions(filter) {
+      const list = document.getElementById("popover-category-list");
+      const newCatLabel = document.getElementById("new-category-label");
+
+      if (filter.trim()) {
+        newCatLabel.textContent = `+ Criar "${filter.trim()}"...`;
+      } else {
+        newCatLabel.textContent = "+ Nova Categoria";
+      }
+
+      // Remove existing category items (keep only the first new category item)
+      while (list.children.length > 1) {
+        list.removeChild(list.lastChild);
+      }
+
+      const filtered = CATEGORIES.filter(c => c.name.toLowerCase().includes(filter.toLowerCase()));
+
+      filtered.forEach(cat => {
+        const li = document.createElement("li");
+        li.className = "p-0.5";
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "w-full text-left px-2.5 py-1.5 rounded-lg text-[11px] font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 transition-colors";
+        btn.textContent = cat.name;
+        btn.addEventListener("click", () => {
+          if (activeTxId) {
+            const tx = TRANSACTIONS.find(t => t.id === activeTxId);
+            if (tx) {
+              tx.categoryId = cat.id;
+              tx.suggestion = null;
+              closeSharedPopover();
+              renderTable();
+            }
+          }
+        });
+        li.appendChild(btn);
+        list.appendChild(li);
+      });
+    }
+
+    // Search filter input listener
+    document.getElementById("popover-search-input").addEventListener("input", (e) => {
+      renderPopoverOptions(e.target.value);
+    });
+
+    // New category button inside popover
+    document.getElementById("btn-new-category").addEventListener("click", () => {
+      const searchVal = document.getElementById("popover-search-input").value;
+      const tx = TRANSACTIONS.find(t => t.id === activeTxId);
+      closeSharedPopover();
+
+      // Open quick category modal
+      const modal = document.getElementById("quick-category-modal");
+      document.getElementById("modal-tx-info").textContent = tx ? `${tx.description} (${tx.date})` : activeTxId;
+      document.getElementById("modal-category-name").value = searchVal || (tx ? tx.description : "");
+      modal.classList.remove("hidden");
+    });
+
+    // Close modal handlers
+    document.getElementById("btn-close-modal").addEventListener("click", () => {
+      document.getElementById("quick-category-modal").classList.add("hidden");
+    });
+    document.getElementById("btn-cancel-modal").addEventListener("click", () => {
+      document.getElementById("quick-category-modal").classList.add("hidden");
+    });
+    document.getElementById("btn-save-modal").addEventListener("click", () => {
+      const name = document.getElementById("modal-category-name").value.trim();
+      if (name) {
+        const newId = `cat-${Date.now()}`;
+        CATEGORIES.push({ id: newId, name: name });
+        if (activeTxId) {
+          const tx = TRANSACTIONS.find(t => t.id === activeTxId);
+          if (tx) tx.categoryId = newId;
+        }
+      }
+      document.getElementById("quick-category-modal").classList.add("hidden");
+      renderTable();
+    });
+
+    // Close popover on click outside
+    document.addEventListener("click", (e) => {
+      const popover = document.getElementById("shared-category-popover");
+      if (!popover.contains(e.target) && !e.target.closest("[data-category-trigger]")) {
+        closeSharedPopover();
+      }
+    });
+
+    // Close popover on Escape
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        closeSharedPopover();
+        document.getElementById("quick-category-modal").classList.add("hidden");
+      }
+    });
+
+    // Initial render
+    renderTable();
+  </script>
+</body>
+</html>

@@ -373,6 +373,179 @@ const liveSocket = new LiveSocket("/live", Socket, {
       },
       destroyed() { if (this.observer) this.observer.disconnect(); }
     },
+    SharedCategoryPicker: {
+      mounted() {
+        this.activeTransactionId = null;
+        this.activeTrigger = null;
+        this.categories = this.parseCategories();
+
+        const searchInput = this.searchInput();
+        const list = this.optionsList();
+
+        this.onSearchInput = (e) => {
+          this.renderOptions(e.target.value);
+          this.positionPicker();
+        };
+
+        this.onListClick = (e) => {
+          if (e.target.closest(".new-option")) {
+            if (this.activeTransactionId) {
+              const txId = this.activeTransactionId;
+              const input = this.searchInput();
+              const name = input ? input.value || "" : "";
+              this.hide();
+              this.pushEvent("open_quick_category", { id: txId, name });
+            }
+            return;
+          }
+
+          const optBtn = e.target.closest("button[data-cat-id]");
+          if (optBtn && this.activeTransactionId) {
+            const txId = this.activeTransactionId;
+            const categoryId = optBtn.dataset.catId;
+            this.hide();
+            this.pushEvent("update_category", {
+              transaction_id: txId,
+              category_id: categoryId
+            });
+          }
+        };
+
+        this.onDocumentClick = (e) => {
+          const trigger = e.target.closest("[data-category-trigger]");
+          if (trigger) {
+            this.openForTrigger(trigger);
+            return;
+          }
+
+          if (
+            !this.el.classList.contains("hidden") &&
+            !this.el.contains(e.target) &&
+            (!this.activeTrigger || !this.activeTrigger.contains(e.target))
+          ) {
+            this.hide();
+          }
+        };
+
+        this.onDocumentKeyDown = (e) => {
+          if (e.key === "Escape" && !this.el.classList.contains("hidden")) {
+            this.hide();
+          }
+        };
+
+        this.onViewportChange = () => this.positionPicker();
+
+        if (searchInput) searchInput.addEventListener("input", this.onSearchInput);
+        if (list) list.addEventListener("click", this.onListClick);
+        document.addEventListener("click", this.onDocumentClick);
+        document.addEventListener("keydown", this.onDocumentKeyDown);
+        window.addEventListener("scroll", this.onViewportChange, true);
+        window.addEventListener("resize", this.onViewportChange);
+
+        this.renderOptions("");
+      },
+      updated() {
+        this.categories = this.parseCategories();
+        const input = this.searchInput();
+        this.renderOptions(input ? input.value : "");
+      },
+      destroyed() {
+        const searchInput = this.searchInput();
+        const list = this.optionsList();
+        if (searchInput && this.onSearchInput) {
+          searchInput.removeEventListener("input", this.onSearchInput);
+        }
+        if (list && this.onListClick) {
+          list.removeEventListener("click", this.onListClick);
+        }
+        if (this.onDocumentClick) {
+          document.removeEventListener("click", this.onDocumentClick);
+        }
+        if (this.onDocumentKeyDown) {
+          document.removeEventListener("keydown", this.onDocumentKeyDown);
+        }
+        if (this.onViewportChange) {
+          window.removeEventListener("scroll", this.onViewportChange, true);
+          window.removeEventListener("resize", this.onViewportChange);
+        }
+      },
+      searchInput() {
+        return this.el.querySelector("#category-search-input");
+      },
+      optionsList() {
+        return this.el.querySelector("#category-options-list");
+      },
+      parseCategories() {
+        try {
+          return JSON.parse(this.el.getAttribute("data-categories") || "[]");
+        } catch (_) {
+          return [];
+        }
+      },
+      normalize(str) {
+        return (str || "")
+          .normalize("NFD")
+          .replace(/[\u0300-\u036f]/g, "")
+          .toLowerCase();
+      },
+      openForTrigger(trigger) {
+        this.activeTrigger = trigger;
+        this.activeTransactionId = trigger.getAttribute("data-transaction-id");
+        const input = this.searchInput();
+        if (input) input.value = "";
+        this.renderOptions("");
+        this.el.classList.remove("hidden");
+        this.positionPicker();
+        if (input) input.focus();
+      },
+      hide() {
+        this.el.classList.add("hidden");
+        this.activeTransactionId = null;
+        this.activeTrigger = null;
+        const input = this.searchInput();
+        if (input) input.value = "";
+      },
+      positionPicker() {
+        if (!this.activeTrigger || this.el.classList.contains("hidden")) return;
+        const rect = this.activeTrigger.getBoundingClientRect();
+        this.el.style.top = `${rect.bottom + 4}px`;
+        this.el.style.left = `${rect.left}px`;
+        this.el.style.width = `${rect.width}px`;
+        this.el.style.minWidth = "250px";
+      },
+      renderOptions(filter = "") {
+        const list = this.optionsList();
+        if (!list) return;
+
+        const newOpt = list.querySelector(".new-option");
+        list.innerHTML = "";
+        if (newOpt) {
+          const trimmed = filter.trim();
+          const span = newOpt.querySelector("span");
+          if (span) {
+            span.textContent = trimmed ? `+ Criar "${trimmed}"` : "+ Nova Categoria";
+          }
+          list.appendChild(newOpt);
+        }
+
+        const normalizedFilter = this.normalize(filter);
+        const filtered = (this.categories || [])
+          .filter(c => this.normalize(c.name).includes(normalizedFilter))
+          .sort((a, b) => a.name.localeCompare(b.name));
+
+        filtered.forEach(cat => {
+          const li = document.createElement("li");
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.textContent = cat.name;
+          btn.className = "text-[10px] py-1 font-medium";
+          btn.dataset.catId = cat.id;
+          btn.dataset.catName = cat.name;
+          li.appendChild(btn);
+          list.appendChild(li);
+        });
+      }
+    },
     CategoryAutocomplete: {
       mounted() {
         this.init();
