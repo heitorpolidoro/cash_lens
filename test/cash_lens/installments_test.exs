@@ -1097,4 +1097,184 @@ defmodule CashLens.InstallmentsTest do
       assert card_type_off_card.id in ids
     end
   end
+
+  describe "batched dynamic fields and progress (CL-109)" do
+    alias CashLens.QueryCounter
+
+    # `n` groups with no total, each resolved from its own matching transaction.
+    # The patterns are fenced ("…X") so no pattern is a substring of another.
+    defp pattern_groups(n, acc, prefix) do
+      for i <- 1..n do
+        pattern = "#{prefix}#{i}X"
+
+        transaction_fixture(%{
+          account_id: acc.id,
+          amount: "-#{10 + i}.00",
+          description: "LOJA #{pattern} MENSAL",
+          date: ~D[2026-03-05]
+        })
+
+        group(%{description_pattern: pattern, installments: 4, start_date: ~D[2026-03-01]})
+      end
+    end
+
+    defp count_listing do
+      user = user()
+      {groups, counts} = QueryCounter.count(fn -> Installments.list_installment_groups(user) end)
+      {groups, counts.total}
+    end
+
+    test "list_installment_groups/1 costs the same for 1 and for 10 pattern groups" do
+      acc = account_fixture()
+
+      pattern_groups(1, acc, "ONE")
+      {[_], one} = count_listing()
+
+      pattern_groups(9, acc, "MORE")
+      {groups, ten} = count_listing()
+
+      assert length(groups) == 10
+      assert Enum.all?(groups, &(not is_nil(&1.installment_amount)))
+      assert one == ten
+      assert ten <= 2
+    end
+
+    test "list_installment_groups/1 issues exactly 1 query when no group needs a lookup" do
+      for i <- 1..3 do
+        group(%{description_pattern: "FIXED#{i}", total_amount: "300.00"})
+      end
+
+      {groups, total} = count_listing()
+
+      assert length(groups) == 3
+      assert total == 1
+    end
+
+    test "the batched fields equal load_dynamic_fields/2 on each group alone" do
+      acc = account_fixture()
+
+      with_total =
+        group(%{description_pattern: "WITH_TOTAL", installments: 3, total_amount: "300.00"})
+
+      matching = group(%{description_pattern: "MIXPAT", installments: 4})
+      unmatched = group(%{description_pattern: "NOTHING_MATCHES_ZZ", installments: 5})
+
+      transaction_fixture(%{
+        account_id: acc.id,
+        amount: "-30.00",
+        description: "MIXPAT JAN",
+        date: ~D[2026-01-10]
+      })
+
+      # Same date: the tie is broken by inserted_at, not by insertion order —
+      # the later row in time is created first.
+      late =
+        transaction_fixture(%{
+          account_id: acc.id,
+          amount: "-45.00",
+          description: "mixpat fev b",
+          date: ~D[2026-02-10]
+        })
+
+      early =
+        transaction_fixture(%{
+          account_id: acc.id,
+          amount: "-40.00",
+          description: "MIXPAT FEV A",
+          date: ~D[2026-02-10]
+        })
+
+      set_inserted_at(late, ~U[2026-02-10 11:00:00Z])
+      set_inserted_at(early, ~U[2026-02-10 10:00:00Z])
+
+      listed = Map.new(Installments.list_installment_groups(user()), &{&1.id, &1})
+
+      for g <- [with_total, matching, unmatched] do
+        alone =
+          Installments.load_dynamic_fields(
+            user(),
+            Installments.get_installment_group!(user(), g.id)
+          )
+
+        batched = Map.fetch!(listed, g.id)
+
+        assert batched.installment_amount == alone.installment_amount
+        assert batched.total_amount == alone.total_amount
+      end
+
+      assert Decimal.equal?(listed[with_total.id].installment_amount, Decimal.new("100.00"))
+      assert Decimal.equal?(listed[with_total.id].total_amount, Decimal.new("300.00"))
+      assert Decimal.equal?(listed[matching.id].installment_amount, Decimal.new("45.00"))
+      assert Decimal.equal?(listed[matching.id].total_amount, Decimal.new("180.00"))
+      assert is_nil(listed[unmatched.id].installment_amount)
+      assert is_nil(listed[unmatched.id].total_amount)
+    end
+
+    test "a group with neither total nor pattern is left unchanged, single or batched" do
+      neither = %InstallmentGroup{installments: 3, start_date: ~D[2026-01-01]}
+
+      assert Installments.load_dynamic_fields(user(), neither) == neither
+      assert Installments.load_dynamic_fields_for(user(), [neither]) == [neither]
+      assert Installments.load_dynamic_fields_for(user(), []) == []
+    end
+
+    test "list_groups_with_progress/1 matches get_group_with_progress/2 for every group" do
+      acc = account_fixture()
+      today = Date.utc_today()
+
+      partial =
+        group(%{description_pattern: "PROG_PARTIAL", installments: 3, total_amount: "300.00"})
+
+      complete =
+        group(%{
+          description_pattern: "PROG_COMPLETE",
+          installments: 2,
+          total_amount: "200.00",
+          start_date: Installments.add_months(today, -6)
+        })
+
+      untouched = group(%{description_pattern: "PROG_NONE", installments: 4})
+
+      for {g, n} <- [{partial, 1}, {complete, 2}] do
+        for i <- 1..n do
+          transaction_fixture(%{
+            account_id: acc.id,
+            amount: "-100.00",
+            description: "#{g.description_pattern} PARCELA #{i}",
+            date: today,
+            installment_group_id: g.id,
+            installment_number: i
+          })
+        end
+      end
+
+      user = user()
+
+      {listed, counts} =
+        QueryCounter.count(fn -> Installments.list_groups_with_progress(user) end)
+
+      assert counts.total <= 3
+
+      listed = Map.new(listed, &{&1.id, &1})
+
+      for g <- [partial, complete, untouched] do
+        single = Installments.get_group_with_progress(user(), g.id)
+        batched = Map.fetch!(listed, g.id)
+
+        for key <- [:paid_count, :remaining_count, :is_completed, :is_finished] do
+          assert Map.fetch!(batched, key) == Map.fetch!(single, key),
+                 "#{key} of #{g.description_pattern}"
+        end
+      end
+
+      assert listed[partial.id].paid_count == 1
+      assert listed[complete.id].is_completed
+      assert listed[complete.id].is_finished
+      assert listed[untouched.id].paid_count == 0
+    end
+
+    defp set_inserted_at(tx, at) do
+      from(t in Transaction, where: t.id == ^tx.id) |> Repo.update_all(set: [inserted_at: at])
+    end
+  end
 end

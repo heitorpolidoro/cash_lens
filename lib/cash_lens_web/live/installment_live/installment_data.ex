@@ -55,7 +55,7 @@ defmodule CashLensWeb.InstallmentLive.InstallmentData do
   @spec load(User.t(), map()) :: map()
   def load(%User{} = user, filters) do
     reference = Installments.current_month()
-    groups = Enum.map(Installments.list_installment_groups(user), &decorate(user, &1))
+    groups = Enum.map(Installments.list_groups_with_progress(user), &decorate/1)
 
     %{
       commitments: filter_commitments(groups, filters),
@@ -86,16 +86,12 @@ defmodule CashLensWeb.InstallmentLive.InstallmentData do
 
   defp query(_q), do: ""
 
-  defp decorate(user, group) do
-    user
-    |> Installments.get_group_with_progress(group.id)
-    |> then(fn g ->
-      g
-      |> Map.put(:last_installment_date, Installments.last_installment_date(g))
-      |> Map.put(:commitment_type, Installments.commitment_type(g))
-      |> Map.put(:outstanding, Installments.remaining_debt(g))
-      |> Map.put(:elapsed_count, g.installments - Installments.remaining_parcels(g))
-    end)
+  defp decorate(g) do
+    g
+    |> Map.put(:last_installment_date, Installments.last_installment_date(g))
+    |> Map.put(:commitment_type, Installments.commitment_type(g))
+    |> Map.put(:outstanding, Installments.remaining_debt(g))
+    |> Map.put(:elapsed_count, g.installments - Installments.remaining_parcels(g))
   end
 
   defp filter_commitments(groups, filters) do

@@ -1015,4 +1015,52 @@ defmodule CashLensWeb.InstallmentLiveTest do
       refute html =~ "FOREIGN FINANCING"
     end
   end
+
+  describe "query budget (CL-109)" do
+    alias CashLens.QueryCounter
+
+    # Pattern-based groups (no total) with one linked parcel each, so both the
+    # dynamic-field lookup and the progress count have something to resolve.
+    defp pattern_commitments(range) do
+      acc = account_fixture()
+
+      for i <- range do
+        pattern = "BUDGET#{i}X"
+
+        {:ok, group} =
+          Installments.create_installment_group(user(), %{
+            description_pattern: pattern,
+            installments: 6,
+            start_date: month_start(0)
+          })
+
+        transaction_fixture(%{
+          account_id: acc.id,
+          amount: "-#{20 + i}.00",
+          description: "LOJA #{pattern}",
+          date: month_start(0),
+          installment_group_id: group.id,
+          installment_number: 1
+        })
+      end
+    end
+
+    defp render_count(conn) do
+      {conn, counts} = QueryCounter.count(fn -> get(conn, ~p"/installments") end)
+      assert html_response(conn, 200) =~ "Compromissos a Prazo"
+      counts.total
+    end
+
+    test "rendering /installments costs the same with 2 and with 20 pattern groups", %{
+      conn: conn
+    } do
+      pattern_commitments(1..2)
+      two = render_count(conn)
+
+      pattern_commitments(3..20)
+      twenty = render_count(conn)
+
+      assert two == twenty
+    end
+  end
 end

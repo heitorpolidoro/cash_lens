@@ -22,7 +22,41 @@ defmodule CashLens.Installments do
   def list_installment_groups(%User{} = user) do
     from(g in Ownership.scope(InstallmentGroup, user), order_by: [desc: g.inserted_at])
     |> Repo.all()
-    |> Enum.map(&load_dynamic_fields(user, &1))
+    |> then(&load_dynamic_fields_for(user, &1))
+  end
+
+  @doc """
+  `list_installment_groups/1` with every group's progress, as
+  `get_group_with_progress/2` reports it for one group: `paid_count`,
+  `remaining_count`, `is_completed` and `is_finished`. A constant number of
+  queries: the listing's plus one grouped count of linked transactions.
+  """
+  def list_groups_with_progress(%User{} = user) do
+    groups = list_installment_groups(user)
+    paid = paid_counts(user, groups)
+
+    Enum.map(groups, &put_progress(&1, Map.get(paid, &1.id, 0)))
+  end
+
+  defp paid_counts(_user, []), do: %{}
+
+  defp paid_counts(user, _groups) do
+    from(t in Ownership.scope(Transaction, user),
+      where: not is_nil(t.installment_group_id),
+      group_by: t.installment_group_id,
+      select: {t.installment_group_id, count(t.id)}
+    )
+    |> Repo.all()
+    |> Map.new()
+  end
+
+  defp put_progress(group, paid_count) do
+    Map.merge(group, %{
+      paid_count: paid_count,
+      remaining_count: max(0, group.installments - paid_count),
+      is_completed: paid_count >= group.installments,
+      is_finished: finished?(group)
+    })
   end
 
   @doc """
@@ -206,12 +240,7 @@ defmodule CashLens.Installments do
         :count
       )
 
-    Map.merge(group, %{
-      paid_count: paid_count,
-      remaining_count: max(0, group.installments - paid_count),
-      is_completed: paid_count >= group.installments,
-      is_finished: finished?(group)
-    })
+    put_progress(group, paid_count)
   end
 
   # A plan is "finished" once its last parcel's billing month is already in the past.
@@ -361,16 +390,13 @@ defmodule CashLens.Installments do
   end
 
   @doc """
-  Returns all active (non-completed) installment groups.
+  Returns all active (non-completed) installment groups, with their progress
+  (see `list_groups_with_progress/1`).
   """
   def list_active_groups(%User{} = user) do
-    groups = list_installment_groups(user)
-
-    # Simple in-memory filtering for now; can be optimized with SQL if needed.
-    Enum.filter(groups, fn g ->
-      progress = get_group_with_progress(user, g.id)
-      !progress.is_completed
-    end)
+    user
+    |> list_groups_with_progress()
+    |> Enum.reject(& &1.is_completed)
   end
 
   @doc """
@@ -768,38 +794,79 @@ defmodule CashLens.Installments do
 
   @doc """
   Dynamically calculates total_amount and installment_amount at read-time if total_amount is nil.
+
+  The single-group form of `load_dynamic_fields_for/2`, which it delegates to.
   """
   def load_dynamic_fields(%User{}, nil), do: nil
 
   def load_dynamic_fields(%User{} = user, %InstallmentGroup{} = group) do
-    cond do
-      not is_nil(group.total_amount) ->
-        inst_val = Decimal.round(Decimal.div(group.total_amount, group.installments), 2)
-        %{group | installment_amount: inst_val}
+    [loaded] = load_dynamic_fields_for(user, [group])
+    loaded
+  end
 
-      not is_nil(group.description_pattern) ->
-        pattern = "%#{group.description_pattern}%"
+  @doc """
+  `load_dynamic_fields/2` for a list of groups, in their order, issuing at most
+  one query whatever the number of groups.
 
-        query =
-          from t in Ownership.scope(Transaction, user),
-            where: ilike(t.description, ^pattern),
-            order_by: [desc: t.date, desc: t.inserted_at],
-            limit: 1
+  A group with `total_amount` gets `installment_amount = round(total / installments, 2)`.
+  A group without one but with a `description_pattern` takes its parcel from the
+  latest of the user's transactions whose description `ILIKE '%pattern%'`
+  (ordered `date DESC, inserted_at DESC`) and `total_amount = parcel * installments`;
+  with no matching transaction it is returned unchanged, as is a group with neither.
+  The query runs only when some group needs that lookup.
+  """
+  def load_dynamic_fields_for(%User{} = user, groups) when is_list(groups) do
+    latest =
+      groups
+      |> Enum.filter(&needs_pattern_lookup?/1)
+      |> Enum.map(& &1.description_pattern)
+      |> Enum.uniq()
+      |> then(&latest_amounts_by_pattern(user, &1))
 
-        case Repo.one(query) do
-          nil ->
-            group
+    Enum.map(groups, &put_dynamic_fields(&1, latest))
+  end
 
-          transaction ->
-            valor_parcela = Decimal.abs(transaction.amount)
-            calculated_total = Decimal.mult(valor_parcela, group.installments)
+  defp needs_pattern_lookup?(group),
+    do: is_nil(group.total_amount) and not is_nil(group.description_pattern)
 
-            %{group | installment_amount: valor_parcela, total_amount: calculated_total}
-        end
+  defp put_dynamic_fields(%{total_amount: total} = group, _latest) when not is_nil(total) do
+    %{group | installment_amount: Decimal.round(Decimal.div(total, group.installments), 2)}
+  end
 
-      true ->
+  defp put_dynamic_fields(%{description_pattern: pattern} = group, latest)
+       when not is_nil(pattern) do
+    case Map.fetch(latest, pattern) do
+      {:ok, amount} ->
+        parcel = Decimal.abs(amount)
+
+        %{
+          group
+          | installment_amount: parcel,
+            total_amount: Decimal.mult(parcel, group.installments)
+        }
+
+      :error ->
         group
     end
+  end
+
+  defp put_dynamic_fields(group, _latest), do: group
+
+  # The latest matching transaction's amount per pattern, in one statement: every
+  # pattern is joined to the transactions its `ILIKE '%pattern%'` matches, and
+  # DISTINCT ON keeps the newest row per pattern.
+  defp latest_amounts_by_pattern(_user, []), do: %{}
+
+  defp latest_amounts_by_pattern(user, patterns) do
+    from(t in Ownership.scope(Transaction, user),
+      join: p in fragment("SELECT unnest(?::text[]) AS pattern", ^patterns),
+      on: ilike(t.description, fragment("'%' || ? || '%'", p.pattern)),
+      distinct: p.pattern,
+      order_by: [asc: p.pattern, desc: t.date, desc: t.inserted_at],
+      select: {p.pattern, t.amount}
+    )
+    |> Repo.all()
+    |> Map.new()
   end
 
   @relief_window_months 1
