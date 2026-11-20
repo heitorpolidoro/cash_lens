@@ -374,7 +374,10 @@ defmodule CashLens.Transactions do
     with {year, ""} <- Integer.parse(to_string(filters["year"])),
          {month, ""} when month in 1..12 <- Integer.parse(to_string(filters["month"])) do
       {first, last} = month_range(year, month)
-      opened_ids = opened_lines_query(user, first, last, :cash) |> select([t], t.id)
+
+      opened_ids =
+        opened_lines_query(user, category_sets(user), first, last, :cash) |> select([t], t.id)
+
       where(query, [t], t.id not in subquery(opened_ids))
     else
       _ -> query
@@ -658,9 +661,10 @@ defmodule CashLens.Transactions do
     first = Date.new!(year, month, 1)
     last = Date.end_of_month(first)
     categories = owned_query(:category, user)
-    excluded_ids = excluded_cash_summary_category_ids(user)
-    detailed_ids = detailed_payments_query(user, first, last) |> select([t], t.id)
-    opened_ids = opened_lines_query(user, first, last, :cash) |> select([t], t.id)
+    sets = category_sets(user)
+    excluded_ids = sets.cash_summary
+    detailed_ids = detailed_payments_query(user, sets, first, last) |> select([t], t.id)
+    opened_ids = opened_lines_query(user, sets, first, last, :cash) |> select([t], t.id)
 
     categorized =
       from(t in Ownership.scope(Transaction, user),
@@ -719,8 +723,8 @@ defmodule CashLens.Transactions do
         else: [%{name: "Uncategorized", category_id: nil, type: nil, total: uncategorized_total}]
 
     (uncategorized_rows ++ categorized)
-    |> merge_card_bill_rows(user, first, last)
-    |> merge_order_rows(user, first, last)
+    |> merge_card_bill_rows(user, sets, first, last)
+    |> merge_order_rows(user, sets, first, last)
     |> Enum.filter(&Decimal.gt?(&1.total, 0))
     |> Enum.sort_by(& &1.total, {:desc, Decimal})
     |> then(fn rows ->
@@ -735,8 +739,8 @@ defmodule CashLens.Transactions do
   # their distributed children join their root category and whatever they do not
   # explain lands in the undetailed row, which also takes the rename for
   # payments without a reconciled bill.
-  defp merge_card_bill_rows(rows, user, first, last) do
-    card_category = Categories.get_category_by_slug(user, "cartao-de-credito")
+  defp merge_card_bill_rows(rows, user, sets, first, last) do
+    card_category = sets.card_category
     card_id = card_category && card_category.id
 
     rows =
@@ -748,16 +752,16 @@ defmodule CashLens.Transactions do
           row
       end)
 
-    case list_detailed_payments(user, first, last) do
+    case list_detailed_payments(user, sets, first, last) do
       [] ->
         rows
 
       payments ->
-        children = detailed_children_rows(user, first, last)
+        children = detailed_children_rows(user, sets, first, last)
         # Over every distributed child, opened ones included: what a card
         # purchase's orders do not explain goes to the Mercado Livre row, so the
         # card row must not change when a purchase is opened.
-        spent = Decimal.negate(detailed_children_total(user, first, last))
+        spent = Decimal.negate(detailed_children_total(user, sets, first, last))
 
         payments_total =
           Enum.reduce(payments, Decimal.new(0), &Decimal.add(&2, Decimal.abs(&1.amount)))
@@ -791,8 +795,8 @@ defmodule CashLens.Transactions do
   # subtree, that own at least one child on a credit-card account. A payment
   # already hidden by the cash-children rule stays hidden (and keeps its card
   # children out), so the totals never move.
-  defp detailed_payments_query(user, first, last) do
-    card_ids = category_ids_with_children(user, ["cartao-de-credito"])
+  defp detailed_payments_query(user, sets, first, last) do
+    card_ids = sets.card
     accounts = owned_query(:account, user)
 
     card_parent_ids =
@@ -814,10 +818,10 @@ defmodule CashLens.Transactions do
     |> exclude_transactions_with_cash_children(user)
   end
 
-  defp list_detailed_payments(user, first, last) do
+  defp list_detailed_payments(user, sets, first, last) do
     # The query is already owner-scoped; scoping again keeps the guard explicit.
     user
-    |> detailed_payments_query(first, last)
+    |> detailed_payments_query(sets, first, last)
     |> Ownership.scope(user)
     |> Repo.all()
   end
@@ -826,10 +830,10 @@ defmodule CashLens.Transactions do
   # candidates: not reimbursement-linked and not in the transfer, opening-value
   # or card-payment subtrees (e.g. the mirror credit of the payment).
   # `base` is the caller's user-scoped Transaction query.
-  defp detailed_children_query(base, user, first, last) do
-    payment_ids = detailed_payments_query(user, first, last) |> select([t], t.id)
+  defp detailed_children_query(base, user, sets, first, last) do
+    payment_ids = detailed_payments_query(user, sets, first, last) |> select([t], t.id)
     accounts = owned_query(:account, user)
-    excluded_ids = excluded_report_category_ids(user)
+    excluded_ids = sets.report
 
     base
     |> join(:inner, [c], a in ^accounts, on: a.id == c.account_id)
@@ -841,19 +845,19 @@ defmodule CashLens.Transactions do
 
   # Children summed per root category (signed: negative = spending), the
   # opened ones left out: `merge_order_rows/4` distributes their orders.
-  defp detailed_children_rows(user, first, last) do
-    opened_ids = opened_lines_query(user, first, last, :card) |> select([c], c.id)
+  defp detailed_children_rows(user, sets, first, last) do
+    opened_ids = opened_lines_query(user, sets, first, last, :card) |> select([c], c.id)
 
     Ownership.scope(Transaction, user)
-    |> detailed_children_query(user, first, last)
+    |> detailed_children_query(user, sets, first, last)
     |> where([c], c.id not in subquery(opened_ids))
     |> sum_by_root_category(user)
   end
 
   # Signed sum of every distributed child of the month's detailed payments.
-  defp detailed_children_total(user, first, last) do
+  defp detailed_children_total(user, sets, first, last) do
     Ownership.scope(Transaction, user)
-    |> detailed_children_query(user, first, last)
+    |> detailed_children_query(user, sets, first, last)
     |> select([c], coalesce(sum(c.amount), 0))
     |> Repo.one()
     |> Decimal.new()
@@ -895,18 +899,19 @@ defmodule CashLens.Transactions do
   def list_month_card_children(%User{} = user, year, month, category_id)
       when is_integer(year) and is_integer(month) do
     {first, last} = month_range(year, month)
-    opened_ids = opened_lines_query(user, first, last, :card) |> select([c], c.id)
+    sets = category_sets(user)
+    opened_ids = opened_lines_query(user, sets, first, last, :card) |> select([c], c.id)
 
     children =
       Ownership.scope(Transaction, user)
-      |> detailed_children_query(user, first, last)
+      |> detailed_children_query(user, sets, first, last)
       |> where([c], c.id not in subquery(opened_ids))
       |> filter_by_category(user, category_id)
       |> join_associations(user)
       |> order_by_date(:asc)
       |> Repo.all()
 
-    orders = list_distributed_orders(user, first, last, :card, category_id)
+    orders = list_distributed_orders(user, sets, first, last, :card, category_id)
 
     Enum.sort_by(children ++ orders, & &1.date, Date)
   end
@@ -930,7 +935,7 @@ defmodule CashLens.Transactions do
   def list_month_line_orders(%User{} = user, year, month, category_id)
       when is_integer(year) and is_integer(month) do
     {first, last} = month_range(year, month)
-    list_distributed_orders(user, first, last, :cash, category_id)
+    list_distributed_orders(user, category_sets(user), first, last, :cash, category_id)
   end
 
   @doc """
@@ -945,7 +950,7 @@ defmodule CashLens.Transactions do
 
     ids =
       user
-      |> opened_line_remainders(first, last)
+      |> opened_line_remainders(category_sets(user), first, last)
       |> Enum.reject(&Decimal.eq?(&1.remainder, 0))
       |> Enum.map(& &1.id)
 
@@ -963,15 +968,15 @@ defmodule CashLens.Transactions do
   # Opens the lines of the month that have linked orders (already left out of
   # `rows`): their distributed orders join their root category and what they
   # do not explain lands in the Mercado Livre remainder row.
-  defp merge_order_rows(rows, user, first, last) do
-    case opened_line_remainders(user, first, last) do
+  defp merge_order_rows(rows, user, sets, first, last) do
+    case opened_line_remainders(user, sets, first, last) do
       [] ->
         rows
 
       lines ->
         orders =
           user
-          |> distributed_orders_query(first, last, [:cash, :card])
+          |> distributed_orders_query(sets, first, last, [:cash, :card])
           |> sum_by_root_category(user)
           |> Enum.map(&%{&1 | total: Decimal.negate(&1.total)})
 
@@ -993,10 +998,10 @@ defmodule CashLens.Transactions do
   # Every opened line of the month with the spending its orders do not explain
   # (`|line| − net spending of its distributed orders`, signed). The queries are
   # already owner-scoped; scoping again keeps the guard explicit.
-  defp opened_line_remainders(user, first, last) do
+  defp opened_line_remainders(user, sets, first, last) do
     explained =
       user
-      |> distributed_orders_query(first, last, [:cash, :card])
+      |> distributed_orders_query(sets, first, last, [:cash, :card])
       |> Ownership.scope(user)
       |> group_by([o], o.parent_transaction_id)
       |> select([o], {o.parent_transaction_id, sum(o.amount)})
@@ -1006,7 +1011,7 @@ defmodule CashLens.Transactions do
     for shape <- [:cash, :card],
         line <-
           user
-          |> opened_lines_query(first, last, shape)
+          |> opened_lines_query(sets, first, last, shape)
           |> Ownership.scope(user)
           |> select([t], %{id: t.id, amount: t.amount})
           |> Repo.all() do
@@ -1022,9 +1027,9 @@ defmodule CashLens.Transactions do
   # the categorized query of `get_month_category_breakdown/3`) or in
   # Uncategorized. `:card` — a child `detailed_children_query/4` distributes
   # from a detailed bill payment of the month.
-  defp opened_lines_query(user, first, last, :cash) do
-    excluded_ids = excluded_cash_summary_category_ids(user)
-    detailed_ids = detailed_payments_query(user, first, last) |> select([t], t.id)
+  defp opened_lines_query(user, sets, first, last, :cash) do
+    excluded_ids = sets.cash_summary
+    detailed_ids = detailed_payments_query(user, sets, first, last) |> select([t], t.id)
     hidden_ids = cash_children_parent_ids(user)
 
     from(t in Ownership.scope(Transaction, user),
@@ -1040,9 +1045,9 @@ defmodule CashLens.Transactions do
     |> Scopes.cash_accounts_only(user)
   end
 
-  defp opened_lines_query(user, first, last, :card) do
+  defp opened_lines_query(user, sets, first, last, :card) do
     Ownership.scope(Transaction, user)
-    |> detailed_children_query(user, first, last)
+    |> detailed_children_query(user, sets, first, last)
     |> where([c], c.id in subquery(order_parent_ids(user)))
   end
 
@@ -1062,13 +1067,13 @@ defmodule CashLens.Transactions do
   # not reimbursement-linked and not in the transfer / opening-value /
   # card-payment subtrees (the exclusion `detailed_children_query/4` applies to
   # card children). The other orders stay in the remainder.
-  defp distributed_orders_query(user, first, last, shapes) do
+  defp distributed_orders_query(user, sets, first, last, shapes) do
     accounts = owned_query(:account, user)
-    excluded_ids = excluded_report_category_ids(user)
+    excluded_ids = sets.report
 
     of_opened_lines =
       Enum.reduce(shapes, dynamic(false), fn shape, acc ->
-        ids = opened_lines_query(user, first, last, shape) |> select([t], t.id)
+        ids = opened_lines_query(user, sets, first, last, shape) |> select([t], t.id)
         dynamic([o], ^acc or o.parent_transaction_id in subquery(ids))
       end)
 
@@ -1082,9 +1087,9 @@ defmodule CashLens.Transactions do
     )
   end
 
-  defp list_distributed_orders(user, first, last, shape, category_id) do
+  defp list_distributed_orders(user, sets, first, last, shape, category_id) do
     user
-    |> distributed_orders_query(first, last, [shape])
+    |> distributed_orders_query(sets, first, last, [shape])
     # Already owner-scoped; scoping again keeps the guard explicit.
     |> Ownership.scope(user)
     |> filter_by_category(user, category_id)
@@ -1326,9 +1331,7 @@ defmodule CashLens.Transactions do
         excluded_cash_summary_category_ids(user)
       end)
 
-  defp excluded_cash_summary_category_ids(user) do
-    category_ids_with_children(user, ["initial_value", "transfer"])
-  end
+  defp excluded_cash_summary_category_ids(user), do: category_sets(user).cash_summary
 
   # Category ids to exclude from every income/expense report: transfers, the
   # opening-balance placeholder, and the WHOLE "cartao-de-credito" subtree —
@@ -1338,16 +1341,32 @@ defmodule CashLens.Transactions do
   # and they're just as often filed under a per-card child category (e.g.
   # "cartao-de-credito-pagamento", "cartao-de-credito-ourocard") as under the
   # bare parent slug.
-  defp excluded_report_category_ids(user) do
-    category_ids_with_children(user, ["initial_value", "transfer", "cartao-de-credito"])
-  end
+  defp excluded_report_category_ids(user), do: category_sets(user).report
 
-  defp category_ids_with_children(user, slugs) do
-    slugs
-    |> Enum.map(&Categories.get_category_by_slug(user, &1))
-    |> Enum.reject(&is_nil/1)
-    |> Enum.flat_map(&Categories.get_category_ids_with_children(user, &1.id))
-    |> Enum.uniq()
+  @card_slug "cartao-de-credito"
+
+  # Every category id set the month closing and reimbursement code needs,
+  # derived in memory from ONE load of the user's categories. A public entry
+  # point builds it once and passes it down to its private helpers, which call
+  # each other and would otherwise reload the tree at every step. Never cached:
+  # a long-lived process (a LiveView) would keep a stale tree after an edit.
+  #
+  # * `:cash_summary` — transfers and opening balances (with subtrees).
+  # * `:report` — the same plus the whole `cartao-de-credito` subtree.
+  # * `:card` — the `cartao-de-credito` subtree.
+  # * `:reimbursement` — `@excluded_reimbursement_slugs` (with subtrees).
+  # * `:card_category` — the `cartao-de-credito` category itself, or `nil`.
+  defp category_sets(user) do
+    categories = Category |> Ownership.scope(user) |> Repo.all()
+    ids = &Categories.subtree_ids(user, categories, &1)
+
+    %{
+      cash_summary: ids.(["initial_value", "transfer"]),
+      report: ids.(["initial_value", "transfer", @card_slug]),
+      card: ids.([@card_slug]),
+      reimbursement: ids.(@excluded_reimbursement_slugs),
+      card_category: Enum.find(categories, &(&1.slug == @card_slug))
+    }
   end
 
   # Transactions that are themselves a parent (another transaction points its
@@ -2334,7 +2353,20 @@ defmodule CashLens.Transactions do
         is_nil(a.transfer_key) and is_nil(b.transfer_key) and
         a.reimbursement_status != "paid" and b.reimbursement_status != "paid"
     end)
-    |> Enum.map(&order_reimbursement_pair(user, &1))
+    |> preload_pairs(user)
+    |> Enum.map(&order_reimbursement_pair/1)
+  end
+
+  # Preloads account and category on every struct of `pairs` with one
+  # owner-scoped preload over the whole list, not one per pair.
+  defp preload_pairs([], _user), do: []
+
+  defp preload_pairs(pairs, user) do
+    pairs
+    |> Enum.flat_map(fn {a, b} -> [a, b] end)
+    |> preload_owned(user, [:account, :category])
+    |> Enum.chunk_every(2)
+    |> Enum.map(fn [a, b] -> {a, b} end)
   end
 
   defp reimbursement_suggestions(user, excluded_ids) do
@@ -2364,22 +2396,24 @@ defmodule CashLens.Transactions do
     |> Repo.all()
   end
 
-  defp excluded_reimbursement_category_ids(user) do
-    category_ids_with_children(user, @excluded_reimbursement_slugs)
-  end
+  defp excluded_reimbursement_category_ids(user), do: category_sets(user).reimbursement
 
-  defp order_reimbursement_pair(user, {a, b}) do
-    a = preload_owned(a, user, [:account, :category])
-    b = preload_owned(b, user, [:account, :category])
+  defp order_reimbursement_pair({a, b}) do
     if Decimal.lt?(a.amount, Decimal.new("0")), do: {a, b}, else: {b, a}
   end
 
   @doc """
   Returns the user's unmatched reimbursement expenses (pending or requested) that have no auto-suggestion pair.
+
+  `suggestions` is what `list_reimbursement_suggestions/1` returned, so a
+  caller that already has them does not compute them again; without it they
+  are computed here.
   """
   def list_unmatched_reimbursements_without_suggestion(%User{} = user) do
-    suggestions = list_reimbursement_suggestions(user)
+    list_unmatched_reimbursements_without_suggestion(user, list_reimbursement_suggestions(user))
+  end
 
+  def list_unmatched_reimbursements_without_suggestion(%User{} = user, suggestions) do
     suggested_ids =
       Enum.flat_map(suggestions, fn {a, b} -> [a.id, b.id] end)
       |> MapSet.new()

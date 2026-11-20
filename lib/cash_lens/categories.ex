@@ -162,6 +162,39 @@ defmodule CashLens.Categories do
   end
 
   @doc """
+  The ids of the categories of `user` whose slug is in `slugs`, together with
+  all their descendants (any depth), computed in memory from `categories`, an
+  already-loaded list (e.g. `list_categories/2`).
+
+  Returns the same id set as `get_category_by_slug/2` followed by
+  `get_category_ids_with_children/2` for each slug, without a query. A slug
+  with no category contributes nothing, and entries of `categories` owned by
+  another user are ignored, so they can neither be a root nor join the tree.
+  A `parent_id` cycle is walked once.
+  """
+  def subtree_ids(%User{id: user_id}, categories, slugs) do
+    owned = Enum.filter(categories, &(&1.user_id == user_id))
+    wanted = MapSet.new(slugs)
+    children = Enum.group_by(owned, & &1.parent_id, & &1.id)
+
+    owned
+    |> Enum.filter(&MapSet.member?(wanted, &1.slug))
+    |> Enum.map(& &1.id)
+    |> collect_descendants(children, MapSet.new())
+    |> MapSet.to_list()
+  end
+
+  defp collect_descendants([], _children, seen), do: seen
+
+  defp collect_descendants([id | rest], children, seen) do
+    if MapSet.member?(seen, id) do
+      collect_descendants(rest, children, seen)
+    else
+      collect_descendants(Map.get(children, id, []) ++ rest, children, MapSet.put(seen, id))
+    end
+  end
+
+  @doc """
   Gets a single category by its slug.
   """
   def get_category_by_slug(%User{} = user, slug) do

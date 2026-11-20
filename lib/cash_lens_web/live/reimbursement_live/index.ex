@@ -1312,7 +1312,7 @@ defmodule CashLensWeb.ReimbursementLive.Index do
   defp load_data(socket) do
     user = socket.assigns.current_user
     suggestions = Transactions.list_reimbursement_suggestions(user)
-    unmatched = Transactions.list_unmatched_reimbursements_without_suggestion(user)
+    unmatched = Transactions.list_unmatched_reimbursements_without_suggestion(user, suggestions)
 
     pending = Transactions.list_all_transactions(user, %{"reimbursement_status" => "pending"})
     requested = Transactions.list_all_transactions(user, %{"reimbursement_status" => "requested"})

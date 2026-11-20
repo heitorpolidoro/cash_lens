@@ -204,6 +204,80 @@ defmodule CashLens.CategoriesTest do
     end
   end
 
+  describe "subtree_ids/3" do
+    import CashLens.CategoriesFixtures
+
+    setup %{user: user} do
+      root = category_fixture(%{name: "Subtree Root", slug: "subtree-root"})
+      child = category_fixture(%{name: "Subtree Child", parent_id: root.id})
+      grandchild = category_fixture(%{name: "Subtree Grandchild", parent_id: child.id})
+      other_root = category_fixture(%{name: "Other Root", slug: "other-root"})
+      sibling = category_fixture(%{name: "Other Child", parent_id: other_root.id})
+
+      {:ok,
+       categories: Categories.list_categories(user),
+       root: root,
+       child: child,
+       grandchild: grandchild,
+       other_root: other_root,
+       sibling: sibling}
+    end
+
+    test "matches get_category_ids_with_children/2 on a 3-level tree", ctx do
+      %{user: user, categories: categories, root: root} = ctx
+
+      assert Enum.sort(Categories.subtree_ids(user, categories, ["subtree-root"])) ==
+               Enum.sort(Categories.get_category_ids_with_children(user, root.id))
+
+      assert Enum.sort(Categories.subtree_ids(user, categories, ["subtree-root"])) ==
+               Enum.sort([root.id, ctx.child.id, ctx.grandchild.id])
+    end
+
+    test "unions several slugs without duplicates", ctx do
+      ids = Categories.subtree_ids(ctx.user, ctx.categories, ["subtree-root", "other-root"])
+
+      assert length(ids) == length(Enum.uniq(ids))
+
+      assert Enum.sort(ids) ==
+               Enum.sort([
+                 ctx.root.id,
+                 ctx.child.id,
+                 ctx.grandchild.id,
+                 ctx.other_root.id,
+                 ctx.sibling.id
+               ])
+    end
+
+    test "returns [] for an unknown slug", %{user: user, categories: categories} do
+      assert Categories.subtree_ids(user, categories, ["no-such-slug"]) == []
+      assert Categories.subtree_ids(user, categories, []) == []
+    end
+
+    test "ignores another user's categories in the list", ctx do
+      %{b: other} = CashLens.Tenancy.cross_tenant()
+      foreign_root = category_fixture(%{user: other, name: "Foreign", slug: "foreign-root"})
+
+      foreign_child =
+        category_fixture(%{user: other, name: "Foreign Child", parent_id: foreign_root.id})
+
+      # A foreign category claiming a parent in the user's tree must not join it.
+      intruder = %{foreign_child | parent_id: ctx.root.id}
+      mixed = ctx.categories ++ [foreign_root, intruder]
+
+      assert Categories.subtree_ids(ctx.user, mixed, ["foreign-root"]) == []
+
+      assert Enum.sort(Categories.subtree_ids(ctx.user, mixed, ["subtree-root"])) ==
+               Enum.sort([ctx.root.id, ctx.child.id, ctx.grandchild.id])
+    end
+
+    test "terminates on a parent_id cycle", %{user: user, root: root, child: child} do
+      looped = [%{root | parent_id: child.id}, child]
+
+      assert Enum.sort(Categories.subtree_ids(user, looped, ["subtree-root"])) ==
+               Enum.sort([root.id, child.id])
+    end
+  end
+
   describe "group_by_parent/1" do
     import CashLens.CategoriesFixtures
 
