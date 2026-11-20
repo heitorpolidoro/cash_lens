@@ -142,6 +142,12 @@ So: **before running the container suite, check for a live `./run`** —
 and EXIT but not HUP, so it can survive as a child of init with its Postgres
 still holding the volume. `pgrep -f 'bash ./run'` finds it.
 
+**Per-query SQL logs are off in dev by default** (`CashLens.Repo` has `log: false`,
+`stacktrace: false`), so the `./run` terminal shows request logs only. Set
+`CASH_LENS_SQL_LOG=1` (or `true`) — in the shell (`CASH_LENS_SQL_LOG=1 ./run`) or in
+`.env` — to print every query with its stacktrace again. It is read at boot; no
+recompile needed.
+
 ### Two database roles (CL-53)
 
 The app never connects as the table owner. `CashLens.Repo` connects as the unprivileged

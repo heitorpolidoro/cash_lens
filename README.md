@@ -69,6 +69,9 @@ Postgres processes must never open one data directory. Bring them back with
 `DATABASE_HOST`, `DATABASE_PORT` and `DATABASE_NAME` set in the environment override the
 defaults. Run `mix setup` once first, to install dependencies.
 
+Per-query SQL logs are off by default; `CASH_LENS_SQL_LOG=1 ./run` (or the same line in
+`.env`) prints every query with its stacktrace.
+
 Either way the app is at [`localhost:4444`](http://localhost:4444).
 
 ### Importing from a Google Drive folder

@@ -7,13 +7,19 @@ db_host = System.get_env("DATABASE_HOST") || "localhost"
 db_port = String.to_integer(System.get_env("DATABASE_PORT") || "5432")
 db_name = System.get_env("DATABASE_NAME") || "cash_lens"
 
+# Per-query SQL logging is opt-in: with it on, every query (RLS BEGIN/set_config/
+# COMMIT included) is printed with its stacktrace, which floods the ./run terminal.
+# CASH_LENS_SQL_LOG=1 (or true) restores it; request logs are unaffected.
+sql_log? = System.get_env("CASH_LENS_SQL_LOG") in ["1", "true"]
+
 config :cash_lens, CashLens.Repo,
   username: System.get_env("DATABASE_APP_USER") || "cash_lens_app",
   password: System.get_env("DATABASE_APP_PASSWORD") || "cash_lens_app",
   hostname: db_host,
   port: db_port,
   database: db_name,
-  stacktrace: true,
+  log: if(sql_log?, do: :debug, else: false),
+  stacktrace: sql_log?,
   show_sensitive_data_on_connection_error: true,
   pool_size: 10
 
