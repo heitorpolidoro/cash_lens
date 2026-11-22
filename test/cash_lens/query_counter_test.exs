@@ -61,6 +61,53 @@ defmodule CashLens.QueryCounterTest do
     assert counts.total == 1
   end
 
+  describe "RLS binds" do
+    test "counts each set_config of a user, keyed by the emitting process" do
+      user_id = Repo.current_user_id()
+      Repo.put_current_user_id(nil)
+
+      {_result, counts} =
+        QueryCounter.count(fn ->
+          Repo.with_user(user_id, fn ->
+            Repo.aggregate(Account, :count)
+            Repo.aggregate(Account, :count)
+          end)
+        end)
+
+      assert QueryCounter.binds(counts, self()) == 2
+      assert counts.binds_by_pid == %{self() => 2}
+      # Binds are counted apart: the table tally is unchanged.
+      assert counts.total == 2
+    end
+
+    test "does not count the sandbox's reset to an empty user" do
+      {_result, counts} =
+        QueryCounter.count(fn ->
+          Repo.query!("SELECT set_config($1, $2, true)", ["app.current_user_id", ""])
+        end)
+
+      assert QueryCounter.binds(counts, self()) == 0
+    end
+
+    test "counts binds of processes whose callers include the collector" do
+      user_id = Repo.current_user_id()
+
+      {task_pid, counts} =
+        QueryCounter.count(fn ->
+          Task.async(fn ->
+            Repo.put_current_user_id(user_id)
+            Repo.aggregate(Account, :count)
+            self()
+          end)
+          |> Task.await()
+        end)
+
+      assert QueryCounter.binds(counts, task_pid) == 1
+      assert QueryCounter.binds(counts, self()) == 0
+      assert counts.total == 0
+    end
+  end
+
   test "detaches its handler when the block raises" do
     before = handler_ids()
 

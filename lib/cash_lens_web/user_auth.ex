@@ -111,8 +111,21 @@ defmodule CashLensWeb.UserAuth do
   end
 
   # The user a session points at, only while its nonce is still the current one.
+  # `users` has no row-level security, so outside a bound transaction the lookup
+  # runs with no user pinned: otherwise, where one is already pinned (the
+  # LiveView hook on the disconnected render runs after `fetch_current_user/2`),
+  # it would pay a binding transaction for nothing. Inside a bound transaction
+  # (e.g. the assistant panel rendered inside a `PageController` action) it
+  # reuses the open transaction instead of switching the setting away and back.
   defp session_user(user_id, nonce) do
-    case Users.get_user(user_id) do
+    user =
+      if Process.get(:cash_lens_rls_bound) do
+        Users.get_user(user_id)
+      else
+        Repo.with_user(nil, fn -> Users.get_user(user_id) end)
+      end
+
+    case user do
       %{session_nonce: ^nonce} = user when is_binary(nonce) -> user
       _ -> nil
     end

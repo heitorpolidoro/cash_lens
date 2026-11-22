@@ -20,6 +20,15 @@ defmodule CashLens.Repo do
 
   `query/3` (raw SQL) and `stream/2` are not wrapped; run them inside
   `with_user/2` plus `transaction/2`, or accept that they see no user rows.
+
+  ## One binding for many calls
+
+  Each wrapped call outside a bound transaction pays `BEGIN`, `set_config`,
+  the statement and `COMMIT`. `scoped/1` runs a whole block in one bound
+  transaction instead, so its calls pay the binding once. The dashboard and the
+  LiveViews that opt in through `CashLensWeb.RlsScopedLive` run their data-loading
+  callbacks through it. Keep external calls, tasks and file IO out of it: the
+  transaction stays open while they run.
   """
   use Ecto.Repo,
     otp_app: :cash_lens,
@@ -30,6 +39,10 @@ defmodule CashLens.Repo do
 
   @setting "app.current_user_id"
   @bound_key :cash_lens_rls_bound
+  # Where the process is relative to a `scoped/1` transaction: `:top` directly
+  # inside it, `:nested` inside a transaction opened within it, `:failed` once
+  # such a nested transaction rolled back.
+  @scoped_key :cash_lens_rls_scoped
 
   # Every write and read below is wrapped so it runs with the current user bound
   # for row-level security (see `bound/2`). Rows must name their owner: nothing
@@ -97,6 +110,57 @@ defmodule CashLens.Repo do
   end
 
   @doc """
+  Runs `fun` with the pinned user bound once, and returns its value unchanged.
+
+  Every Repo call `fun` makes reuses one transaction that sets the current
+  user a single time, instead of paying `BEGIN`/`set_config`/`COMMIT` per call.
+  With no user pinned `fun` runs plainly and sees no rows (fail closed); inside
+  a transaction already bound to the pinned user it runs in that transaction.
+
+  Each Repo call made directly by `fun` keeps savepoint mode, as it has on its
+  own, so a constraint error comes back as a changeset and the transaction
+  stays usable. An exception in `fun` rolls the transaction back and is
+  re-raised.
+
+  Writes made by `fun` commit together. A nested transaction (`transact/2`,
+  `transaction/2`, a `Multi`) that rolls back marks the whole transaction for
+  rollback: `fun`'s earlier writes are undone too, `fun`'s value is still
+  returned, and any further query `fun` issues raises
+  `DBConnection.ConnectionError`.
+
+  Never wrap code that calls an external service, starts a task or reads files:
+  the transaction would stay open (and hold a pooled connection) meanwhile.
+  """
+  def scoped(fun) when is_function(fun, 0) do
+    case binding_user() do
+      nil ->
+        fun.()
+
+      _user_id ->
+        # A nested transaction that rolls back makes the outer one end in
+        # `{:error, :rollback}`, dropping `fun`'s value: keep it aside.
+        key = {@scoped_key, :result, make_ref()}
+        previous = Process.put(@scoped_key, :top)
+
+        run = fn ->
+          result = fun.()
+          Process.put(key, result)
+          {:ok, result}
+        end
+
+        try do
+          case transact(run, []) do
+            {:ok, result} -> result
+            {:error, :rollback} -> Process.get(key)
+          end
+        after
+          Process.delete(key)
+          restore(@scoped_key, previous)
+        end
+    end
+  end
+
+  @doc """
   Raw SQL as the pinned user: `query/3` itself is not wrapped, this runs it in a
   transaction that binds the current user. Returns what `query/3` returns.
   """
@@ -142,7 +206,7 @@ defmodule CashLens.Repo do
   def transact(fun_or_multi, opts) do
     case binding_user() do
       nil ->
-        super(fun_or_multi, opts)
+        nested_in_scoped(fn -> super(fun_or_multi, opts) end)
 
       user_id ->
         previous = Process.put(@bound_key, user_id)
@@ -160,7 +224,11 @@ defmodule CashLens.Repo do
   defp bound(opts, fun) do
     case binding_user() do
       nil ->
-        fun.(opts)
+        # Directly inside `scoped/1`, keep the savepoint mode the call would
+        # have had in a transaction of its own (see below).
+        if Process.get(@scoped_key) == :top,
+          do: fun.(Keyword.put_new(opts, :mode, :savepoint)),
+          else: fun.(opts)
 
       _user_id ->
         # Savepoint mode keeps a failed statement (e.g. a unique violation that
@@ -178,8 +246,36 @@ defmodule CashLens.Repo do
     end
   end
 
-  defp restore_bound(nil), do: Process.delete(@bound_key)
-  defp restore_bound(previous), do: Process.put(@bound_key, previous)
+  defp restore_bound(previous), do: restore(@bound_key, previous)
+
+  defp restore(key, nil), do: Process.delete(key)
+  defp restore(key, previous), do: Process.put(key, previous)
+
+  # A transaction opened directly inside `scoped/1` is nested in its
+  # transaction. Its own statements run as they always did (no forced
+  # savepoints), and if it rolls back, the database transaction is doomed:
+  # remember it as `:failed`. Anywhere else `fun` just runs.
+  defp nested_in_scoped(fun) do
+    if Process.get(@scoped_key) == :top, do: track_nested(fun), else: fun.()
+  end
+
+  defp track_nested(fun) do
+    Process.put(@scoped_key, :nested)
+
+    try do
+      result = fun.()
+      Process.put(@scoped_key, if(rolled_back?(result), do: :failed, else: :top))
+      result
+    catch
+      kind, reason ->
+        Process.put(@scoped_key, :failed)
+        :erlang.raise(kind, reason, __STACKTRACE__)
+    end
+  end
+
+  defp rolled_back?({:error, _reason}), do: true
+  defp rolled_back?({:error, _name, _value, _changes}), do: true
+  defp rolled_back?(_result), do: false
 
   defp bind(user_id, fun) when is_function(fun, 0) do
     fn -> with_setting(user_id, fun) end
@@ -209,12 +305,14 @@ defmodule CashLens.Repo do
   defp with_setting(user_id, fun) do
     set_setting(user_id)
     result = fun.()
-    if reset_after?(), do: set_setting("")
+    if reset_after?() and Process.get(@scoped_key) != :failed, do: set_setting("")
     result
   end
 
   # The sandbox keeps one outer transaction per test, so a released savepoint
-  # would leave the setting behind; production transactions end for real.
+  # would leave the setting behind; production transactions end for real. A
+  # transaction doomed by a nested rollback accepts no query, and rolling it
+  # back drops the setting anyway.
   defp reset_after?, do: Application.get_env(:cash_lens, :sql_sandbox, false)
 
   defp set_setting(value) do

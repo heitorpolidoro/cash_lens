@@ -1,5 +1,6 @@
 defmodule CashLensWeb.ForecastLive.Index do
   use CashLensWeb, :live_view
+  use CashLensWeb.RlsScopedLive
 
   alias CashLens.Forecast
   alias CashLensWeb.BankruptcyCard

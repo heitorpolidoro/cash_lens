@@ -35,14 +35,26 @@ defmodule CashLens.QueryCounter do
   """
 
   @event [:cash_lens, :repo, :query]
+  @setting "app.current_user_id"
 
   @typedoc """
   The tally of a counted block: `total` is the number of counted events, and
   `by_table` maps each source table to its own share. The two always agree,
   because `total` is the sum of `by_table` — an event that is not attributed to
   a table is not counted at all.
+
+  `binds_by_pid` counts RLS binds apart from the rest: each
+  `set_config('app.current_user_id', <user>)` that `CashLens.Repo` issues,
+  keyed by the process that issued it. Unlike the table tally it also covers
+  processes whose `:"$callers"` holds the collecting process — the LiveView
+  process under `Phoenix.LiveViewTest` — so a test reads one process's share
+  with `binds/2`.
   """
-  @type counts :: %{total: non_neg_integer(), by_table: %{String.t() => non_neg_integer()}}
+  @type counts :: %{
+          total: non_neg_integer(),
+          by_table: %{String.t() => non_neg_integer()},
+          binds_by_pid: %{pid() => non_neg_integer()}
+        }
 
   @doc """
   Runs `fun`, returning `{fun's result, counts}`.
@@ -79,12 +91,30 @@ defmodule CashLens.QueryCounter do
   @spec for_table(counts(), String.t()) :: non_neg_integer()
   def for_table(%{by_table: by_table}, table), do: Map.get(by_table, table, 0)
 
+  @doc """
+  How many RLS binds `counts` attributes to `pid`, zero when it holds none.
+  """
+  @spec binds(counts(), pid()) :: non_neg_integer()
+  def binds(%{binds_by_pid: binds_by_pid}, pid), do: Map.get(binds_by_pid, pid, 0)
+
   @doc false
   def handle_event(_event, _measurements, metadata, %{owner: owner, tally: tally}) do
     if self() == owner, do: tally(tally, Map.get(metadata, :source))
 
+    if bind?(metadata) and (self() == owner or owner in Process.get(:"$callers", [])) do
+      key = {:bind, self()}
+      :ets.update_counter(tally, key, {2, 1}, {key, 0})
+    end
+
     :ok
   end
+
+  # `CashLens.Repo` binds the user with `SELECT set_config($1, $2, true)`. The
+  # sandbox's reset of the setting to `""` after each bound block is not a bind.
+  defp bind?(%{query: "SELECT set_config($1, $2, true)", params: [@setting, value]}),
+    do: value not in ["", nil]
+
+  defp bind?(_metadata), do: false
 
   defp tally(_tally, nil), do: :ok
 
@@ -95,8 +125,16 @@ defmodule CashLens.QueryCounter do
   end
 
   defp read(tally) do
-    by_table = tally |> :ets.tab2list() |> Map.new()
+    {binds, tables} =
+      tally |> :ets.tab2list() |> Enum.split_with(&match?({{:bind, _pid}, _n}, &1))
 
-    %{total: by_table |> Map.values() |> Enum.sum(), by_table: by_table}
+    by_table = Map.new(tables)
+    binds_by_pid = Map.new(binds, fn {{:bind, pid}, n} -> {pid, n} end)
+
+    %{
+      total: by_table |> Map.values() |> Enum.sum(),
+      by_table: by_table,
+      binds_by_pid: binds_by_pid
+    }
   end
 end

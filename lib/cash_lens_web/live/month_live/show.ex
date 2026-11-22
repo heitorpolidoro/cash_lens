@@ -12,6 +12,7 @@ defmodule CashLensWeb.MonthLive.Show do
   navigation and the rendering.
   """
   use CashLensWeb, :live_view
+  use CashLensWeb.RlsScopedLive
 
   alias CashLens.Transactions
   alias CashLensWeb.MonthLive.MonthData

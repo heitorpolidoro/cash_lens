@@ -122,6 +122,7 @@ What Cash Lens does today, one short line per observable behavior, each with a `
 - Every domain table is owned by a user and queries are filtered through `Ownership.scope/2`. (`lib/cash_lens/ownership.ex`)
 - The runtime repo connects as an unprivileged role so PostgreSQL row-level security applies. (`lib/cash_lens/repo.ex`)
 - RLS isolates each user's rows. (`test/cash_lens/rls_test.exs`)
+- The dashboard and the transactions, month, forecast, statements and reimbursements screens run each data-loading callback in a single RLS-bound transaction. (`lib/cash_lens/repo.ex`) (CL-107)
 - In local development, `CASH_LENS_DEV_LOGIN_AS` signs a visitor in as that user. (`lib/cash_lens_web/plugs/dev_login_as.ex`)
 
 ## Settings and privacy

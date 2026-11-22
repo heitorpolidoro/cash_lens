@@ -1,5 +1,6 @@
 defmodule CashLensWeb.CreditCardStatementLive.Index do
   use CashLensWeb, :live_view
+  use CashLensWeb.RlsScopedLive
 
   alias CashLens.CreditCards
 

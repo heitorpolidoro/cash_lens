@@ -1,5 +1,6 @@
 defmodule CashLensWeb.TransactionLive.Index do
   use CashLensWeb, :live_view
+  use CashLensWeb.RlsScopedLive
 
   alias CashLens.Accounts
   alias CashLens.Categories

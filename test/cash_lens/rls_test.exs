@@ -295,6 +295,109 @@ defmodule CashLens.RlsTest do
     end
   end
 
+  describe "scoped/1" do
+    alias CashLens.QueryCounter
+
+    test "with no user pinned sees no rows and binds nothing", %{a: a} do
+      Repo.put_current_user_id(nil)
+
+      {result, counts} =
+        QueryCounter.count(fn ->
+          Repo.scoped(fn -> {Repo.all(Account), Repo.aggregate(Account, :count)} end)
+        end)
+
+      assert result == {[], 0}
+      assert QueryCounter.binds(counts, self()) == 0
+
+      # Positive control: the rows exist for their owner.
+      assert Repo.with_user(a, fn -> Repo.aggregate(Account, :count) end) == 2
+    end
+
+    test "binds once for several reads, which see only the pinned user's rows",
+         %{a: a, b: b} do
+      theirs_id = Repo.with_user(b, fn -> Repo.one(from x in Account, limit: 1).id end)
+      Repo.put_current_user_id(a)
+
+      {{all, theirs, count}, counts} =
+        QueryCounter.count(fn ->
+          Repo.scoped(fn ->
+            {Repo.all(Account), Repo.get(Account, theirs_id), Repo.aggregate(Account, :count)}
+          end)
+        end)
+
+      assert QueryCounter.binds(counts, self()) == 1
+      assert length(all) == 2 and Enum.all?(all, &(&1.user_id == a))
+      assert theirs == nil
+      assert count == 2
+    end
+
+    test "nested calls add no bind", %{a: a} do
+      Repo.put_current_user_id(a)
+
+      {count, counts} =
+        QueryCounter.count(fn ->
+          Repo.scoped(fn ->
+            Repo.all(Account)
+            Repo.scoped(fn -> Repo.aggregate(Account, :count) end)
+          end)
+        end)
+
+      assert count == 2
+      assert QueryCounter.binds(counts, self()) == 1
+    end
+
+    test "an exception re-raises and leaves no bound flag behind", %{a: a} do
+      Repo.put_current_user_id(a)
+
+      assert_raise RuntimeError, "boom", fn ->
+        Repo.scoped(fn ->
+          Repo.all(Account)
+          raise "boom"
+        end)
+      end
+
+      assert Process.get(:cash_lens_rls_bound) == nil
+
+      # The next read binds again on its own.
+      {count, counts} = QueryCounter.count(fn -> Repo.aggregate(Account, :count) end)
+      assert count == 2
+      assert QueryCounter.binds(counts, self()) == 1
+    end
+
+    test "a constraint error comes back as a changeset and later reads still run", %{a: a} do
+      alias CashLens.Transactions.BulkIgnorePattern
+
+      Repo.put_current_user_id(a)
+
+      insert = fn ->
+        %BulkIgnorePattern{user_id: a} |> BulkIgnorePattern.changeset(%{pattern: "dup"})
+      end
+
+      result =
+        Repo.scoped(fn ->
+          {:ok, _} = Repo.insert(insert.())
+          {:error, changeset} = Repo.insert(insert.())
+          {errors_on(changeset), Repo.aggregate(Account, :count)}
+        end)
+
+      assert result == {%{pattern: ["has already been taken"]}, 2}
+    end
+
+    test "a nested transaction that rolls back still returns the callback's value", %{a: a} do
+      Repo.put_current_user_id(a)
+
+      result =
+        Repo.scoped(fn ->
+          {:error, :nope} = Repo.transaction(fn -> Repo.rollback(:nope) end)
+          :done
+        end)
+
+      assert result == :done
+      assert Process.get(:cash_lens_rls_bound) == nil
+      assert Repo.aggregate(Account, :count) == 2
+    end
+  end
+
   describe "the schema" do
     test "every user-owned table has RLS enabled and forced with one user_id policy" do
       rows =

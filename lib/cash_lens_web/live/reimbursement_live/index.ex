@@ -17,6 +17,7 @@ defmodule CashLensWeb.ReimbursementLive.Index do
   """
 
   use CashLensWeb, :live_view
+  use CashLensWeb.RlsScopedLive
 
   alias CashLens.Transactions
   import CashLensWeb.Formatters
