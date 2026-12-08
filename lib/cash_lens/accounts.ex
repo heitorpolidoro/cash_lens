@@ -233,8 +233,44 @@ defmodule CashLens.Accounts do
       account ->
         account
         |> Account.changeset(attrs)
+        |> validate_zero_balance_on_close(user, account)
         |> Repo.update()
     end
+  end
+
+  @close_nonzero_message "não é possível encerrar uma conta com saldo diferente de zero"
+
+  # Closing a non-zero account makes totals diverge (CL-119): only the move to
+  # closed is checked, so reopening and editing a closed account stay free.
+  defp validate_zero_balance_on_close(changeset, user, %Account{is_closed: false} = account) do
+    if Ecto.Changeset.get_change(changeset, :is_closed) == true and
+         not Decimal.equal?(closing_balance(changeset, user, account), Decimal.new(0)) do
+      Ecto.Changeset.add_error(changeset, :is_closed, @close_nonzero_message)
+    else
+      changeset
+    end
+  end
+
+  defp validate_zero_balance_on_close(changeset, _user, _account), do: changeset
+
+  # The account's current balance: the latest `Balance` row's `final_balance`,
+  # or the initial balance when no row exists yet.
+  defp current_balance(user, account) do
+    case CashLens.Accounting.get_latest_balance_for_account(user, account.id) do
+      nil -> account.balance || Decimal.new(0)
+      latest -> latest.final_balance
+    end
+  end
+
+  # The current balance after this update: an initial balance changed in the
+  # same call shifts every chained balance by the same amount.
+  defp closing_balance(changeset, user, account) do
+    original_initial = account.balance || Decimal.new(0)
+    new_initial = Ecto.Changeset.get_field(changeset, :balance) || original_initial
+
+    user
+    |> current_balance(account)
+    |> Decimal.add(Decimal.sub(new_initial, original_initial))
   end
 
   defp fetch_owned(user, id), do: Account |> Ownership.scope(user) |> Repo.get(id)

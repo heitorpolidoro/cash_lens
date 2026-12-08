@@ -102,6 +102,114 @@ defmodule CashLens.AccountsTest do
       assert account == Accounts.get_account!(user, account.id)
     end
 
+    test "update_account/3 refuses to close an account whose latest final balance is non-zero",
+         %{user: user} do
+      account = account_fixture(%{balance: "0"})
+
+      CashLens.AccountingFixtures.balance_fixture(%{
+        account_id: account.id,
+        year: 2026,
+        month: 1,
+        final_balance: "0"
+      })
+
+      CashLens.AccountingFixtures.balance_fixture(%{
+        account_id: account.id,
+        year: 2026,
+        month: 2,
+        final_balance: "42.10"
+      })
+
+      assert {:error, %Ecto.Changeset{} = changeset} =
+               Accounts.update_account(user, account, %{is_closed: true})
+
+      assert %{is_closed: [_message]} = errors_on(changeset)
+      refute Accounts.get_account!(user, account.id).is_closed
+    end
+
+    test "update_account/3 refuses to close an account with no balance row and a non-zero initial balance",
+         %{user: user} do
+      account = account_fixture(%{balance: "120.50"})
+
+      assert {:error, %Ecto.Changeset{} = changeset} =
+               Accounts.update_account(user, account, %{is_closed: true})
+
+      assert %{is_closed: [_message]} = errors_on(changeset)
+      refute Accounts.get_account!(user, account.id).is_closed
+    end
+
+    test "update_account/3 closes an account whose latest final balance is zero", %{user: user} do
+      account = account_fixture(%{balance: "500.00"})
+
+      CashLens.AccountingFixtures.balance_fixture(%{
+        account_id: account.id,
+        year: 2026,
+        month: 3,
+        final_balance: "0.00"
+      })
+
+      assert {:ok, %Account{is_closed: true}} =
+               Accounts.update_account(user, account, %{is_closed: true})
+    end
+
+    test "update_account/3 closes an account with no balance row and a zero initial balance", %{
+      user: user
+    } do
+      account = account_fixture(%{balance: "0"})
+
+      assert {:ok, %Account{is_closed: true}} =
+               Accounts.update_account(user, account, %{is_closed: true})
+    end
+
+    test "update_account/3 takes an initial balance change in the same call into account", %{
+      user: user
+    } do
+      account = account_fixture(%{balance: "100.00"})
+
+      CashLens.AccountingFixtures.balance_fixture(%{
+        account_id: account.id,
+        final_balance: "30.00"
+      })
+
+      # 30.00 + (70.00 - 100.00) = 0
+      assert {:ok, %Account{is_closed: true}} =
+               Accounts.update_account(user, account, %{balance: "70.00", is_closed: true})
+
+      other = account_fixture(%{balance: "0"})
+
+      assert {:error, %Ecto.Changeset{}} =
+               Accounts.update_account(user, other, %{balance: "5.00", is_closed: true})
+    end
+
+    test "update_account/3 leaves reopening and editing closed accounts unrestricted", %{
+      user: user
+    } do
+      closed = account_fixture(%{balance: "99.00", is_closed: true})
+
+      assert {:ok, %Account{name: "renamed", is_closed: true}} =
+               Accounts.update_account(user, closed, %{name: "renamed"})
+
+      assert {:ok, %Account{is_closed: false}} =
+               Accounts.update_account(user, closed, %{is_closed: false})
+    end
+
+    test "open accounts with a zero balance can be created and updated", %{user: user} do
+      assert {:ok, %Account{is_closed: false} = account} =
+               Accounts.create_account(user, %{
+                 name: "Zerada",
+                 bank: "some bank",
+                 balance: "0",
+                 is_closed: false
+               })
+
+      assert {:ok, %Account{is_closed: false, name: "Zerada 2"}} =
+               Accounts.update_account(user, account, %{
+                 name: "Zerada 2",
+                 balance: "0.00",
+                 is_closed: false
+               })
+    end
+
     test "delete_account/1 deletes the account", %{user: user} do
       account = account_fixture()
       assert {:ok, %Account{}} = Accounts.delete_account(user, account)

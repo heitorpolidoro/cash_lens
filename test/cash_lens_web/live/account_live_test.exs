@@ -243,7 +243,7 @@ defmodule CashLensWeb.AccountLiveTest do
     end
 
     test "archives an active account", %{conn: conn} do
-      account = account_fixture(%{name: "Para Arquivar"})
+      account = account_fixture(%{name: "Para Arquivar", balance: "0"})
 
       {:ok, live, _html} = live(conn, ~p"/accounts")
 
@@ -267,6 +267,100 @@ defmodule CashLensWeb.AccountLiveTest do
 
       refute CashLens.Accounts.get_account!(CashLens.Tenancy.current_user(), account.id).is_closed
       assert has_element?(live, "#account-#{account.id}")
+    end
+
+    test "refuses to archive an account with a non-zero balance", %{conn: conn} do
+      account = account_fixture(%{name: "Com Saldo", balance: "75.00"})
+
+      {:ok, live, _html} = live(conn, ~p"/accounts")
+
+      html =
+        live
+        |> element(~s(#account-#{account.id} button[phx-click="toggle_archive"]))
+        |> render_click()
+
+      assert html =~ "Não é possível encerrar uma conta com saldo diferente de zero."
+      refute html =~ "Conta não encontrada"
+      refute CashLens.Accounts.get_account!(CashLens.Tenancy.current_user(), account.id).is_closed
+      assert has_element?(live, "#account-#{account.id}")
+    end
+
+    test "warns about a closed account that still has a balance, even with closed accounts hidden",
+         %{conn: conn} do
+      closed = account_fixture(%{name: "Encerrada Com Saldo", balance: "33.40", is_closed: true})
+
+      {:ok, live, _html} = live(conn, ~p"/accounts")
+
+      assert has_element?(live, ~s(#closed-nonzero-warning[role="alert"]))
+      warning = live |> element("#closed-nonzero-warning") |> render()
+      assert warning =~ "Encerrada Com Saldo"
+      assert warning =~ "33,40"
+      assert warning =~ ~s(href="/accounts/#{closed.id}/edit")
+
+      live |> form("#show-closed-form") |> render_change(%{"show_closed" => "true"})
+
+      assert has_element?(live, "#account-#{closed.id} [data-role=closed-nonzero-badge]")
+    end
+
+    test "the warning reads the latest calculated balance, not the initial one", %{conn: conn} do
+      closed = account_fixture(%{name: "Zerada Pelo Saldo", balance: "50.00", is_closed: true})
+
+      CashLens.AccountingFixtures.balance_fixture(%{account_id: closed.id, final_balance: "0"})
+
+      {:ok, live, _html} = live(conn, ~p"/accounts")
+
+      refute has_element?(live, "#closed-nonzero-warning")
+    end
+
+    test "no warning for closed accounts with a zero balance", %{conn: conn} do
+      closed = account_fixture(%{name: "Encerrada Zerada", balance: "0", is_closed: true})
+
+      card =
+        account_fixture(%{
+          name: "Cartão Zerado",
+          balance: "0",
+          is_credit_card: true,
+          is_closed: true
+        })
+
+      {:ok, live, _html} = live(conn, ~p"/accounts")
+      refute has_element?(live, "#closed-nonzero-warning")
+
+      live |> form("#show-closed-form") |> render_change(%{"show_closed" => "true"})
+
+      refute has_element?(live, "#closed-nonzero-warning")
+      refute has_element?(live, "#account-#{closed.id} [data-role=closed-nonzero-badge]")
+      refute has_element?(live, "#account-#{card.id} [data-role=closed-nonzero-badge]")
+    end
+
+    test "warns on a closed credit card that still has a balance", %{conn: conn} do
+      card =
+        account_fixture(%{
+          name: "Cartão Com Saldo",
+          balance: "-12.00",
+          is_credit_card: true,
+          is_closed: true
+        })
+
+      {:ok, live, _html} = live(conn, ~p"/accounts")
+      assert live |> element("#closed-nonzero-warning") |> render() =~ "Cartão Com Saldo"
+
+      live |> form("#show-closed-form") |> render_change(%{"show_closed" => "true"})
+
+      assert has_element?(live, "#account-#{card.id} [data-role=closed-nonzero-badge]")
+    end
+
+    test "order-ledger accounts never trigger the warning", %{conn: conn} do
+      account_fixture(%{
+        name: "Mercado Livre",
+        balance: "10.00",
+        is_order_ledger: true,
+        is_closed: true
+      })
+
+      {:ok, live, _html} = live(conn, ~p"/accounts")
+
+      refute has_element?(live, "#closed-nonzero-warning")
     end
   end
 
@@ -463,7 +557,9 @@ defmodule CashLensWeb.AccountLiveTest do
              )
     end
 
-    test "closing the account from the modal archives it", %{conn: conn, account: account} do
+    test "closing the account from the modal archives it", %{conn: conn} do
+      account = account_fixture(%{balance: "0"})
+
       {:ok, live, _html} = live(conn, ~p"/accounts/#{account}/edit")
 
       # The initial balance is submitted unchanged: only `is_closed` moves, so
@@ -484,6 +580,29 @@ defmodule CashLensWeb.AccountLiveTest do
       assert CashLens.Accounts.get_account!(CashLens.Tenancy.current_user(), account.id).is_closed
 
       refute has_element?(live, "#account-#{account.id}")
+    end
+
+    test "closing a non-zero account from the modal keeps it open and shows the error", %{
+      conn: conn,
+      account: account
+    } do
+      {:ok, live, _html} = live(conn, ~p"/accounts/#{account}/edit")
+
+      html =
+        live
+        |> form("#account-form",
+          account: %{
+            name: account.name,
+            bank: account.bank,
+            balance: account.balance,
+            is_closed: true
+          }
+        )
+        |> render_submit()
+
+      assert html =~ "não é possível encerrar uma conta com saldo diferente de zero"
+      assert has_element?(live, "#account-form")
+      refute CashLens.Accounts.get_account!(CashLens.Tenancy.current_user(), account.id).is_closed
     end
 
     test "shows an error when submitting invalid data", %{conn: conn, account: account} do

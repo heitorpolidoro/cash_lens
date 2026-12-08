@@ -295,12 +295,9 @@ defmodule CashLens.AccountingTest do
     end
 
     test "a closed account missing its balance is not rebuilt" do
-      acc = account_fixture(balance: "100")
-
-      {:ok, _} =
-        CashLens.Accounts.update_account(CashLens.Tenancy.current_user(), acc, %{
-          is_closed: true
-        })
+      # Closing requires a zero balance (CL-119), so the non-zero closed
+      # account is created closed.
+      acc = account_fixture(balance: "100", is_closed: true)
 
       Repo.delete_all(from b in Balance, where: b.account_id == ^acc.id)
 
@@ -356,17 +353,12 @@ defmodule CashLens.AccountingTest do
     end
 
     test "stops generating balance records at the last transaction month if the account is closed" do
-      acc = account_fixture(balance: "1000")
+      # Created closed: closing a non-zero account is refused (CL-119).
+      acc = account_fixture(balance: "1000", is_closed: true)
       transaction_fixture(%{account_id: acc.id, date: ~D[2026-01-10], amount: "-100"})
       transaction_fixture(%{account_id: acc.id, date: ~D[2026-02-10], amount: "-200"})
 
-      # Mark account as closed
-      {:ok, closed_acc} =
-        CashLens.Accounts.update_account(CashLens.Tenancy.current_user(), acc, %{
-          is_closed: true
-        })
-
-      assert :ok = Accounting.rebuild_account_balances(user(), closed_acc.id)
+      assert :ok = Accounting.rebuild_account_balances(user(), acc.id)
 
       # Should have balances for Jan (1) and Feb (2) only
       balances =

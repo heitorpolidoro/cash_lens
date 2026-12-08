@@ -62,7 +62,8 @@ defmodule CashLensWeb.AccountLinksLiveTest do
 
     test "a group with one visible account renders as a normal row", %{conn: conn} do
       {main, member} = linked_pair(%{})
-      {:ok, _} = Accounts.update_account(user(), member, %{is_closed: true})
+      # Closing requires a zero balance (CL-119): zero it in the same update.
+      {:ok, _} = Accounts.update_account(user(), member, %{balance: "0", is_closed: true})
 
       doc = conn |> get(~p"/") |> html_response(200) |> LazyHTML.from_document()
       assert [] = find(doc, "#account-group-#{main.id}")

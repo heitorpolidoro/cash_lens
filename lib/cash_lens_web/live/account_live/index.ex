@@ -50,6 +50,42 @@ defmodule CashLensWeb.AccountLive.Index do
         </div>
       </div>
 
+      <div
+        :if={@closed_nonzero_accounts != []}
+        id="closed-nonzero-warning"
+        role="alert"
+        class="alert alert-warning alert-soft items-start rounded-2xl"
+      >
+        <.icon name="hero-exclamation-triangle" class="size-5 shrink-0 mt-0.5" />
+        <div class="flex-1 space-y-2">
+          <p class="text-sm font-bold">Existem contas encerradas com saldo diferente de zero</p>
+          <p class="text-xs">
+            Contas encerradas devem ter saldo atual igual a R$ 0,00 para evitar divergência nos totais. Ajuste o saldo ou reative a conta:
+          </p>
+          <ul class="space-y-1.5 text-xs">
+            <li
+              :for={account <- @closed_nonzero_accounts}
+              id={"closed-nonzero-#{account.id}"}
+              class="flex items-center justify-between gap-3"
+            >
+              <span>
+                <strong>{account.name}</strong>
+                ({account.bank}) — Saldo atual:
+                <span class="font-mono font-bold">
+                  {format_currency(current_balance(@current_balances, account))}
+                </span>
+              </span>
+              <.link
+                patch={~p"/accounts/#{account.id}/edit"}
+                class="font-bold underline hover:no-underline whitespace-nowrap"
+              >
+                Editar conta
+              </.link>
+            </li>
+          </ul>
+        </div>
+      </div>
+
       <section id="bank-accounts" class="space-y-4">
         <div class="flex items-center justify-between">
           <h2 class="text-xs font-black uppercase tracking-wider">
@@ -143,6 +179,10 @@ defmodule CashLensWeb.AccountLive.Index do
                   >
                     Encerrada
                   </span>
+                  <.closed_nonzero_badge
+                    :if={closed_nonzero?(account, @current_balances)}
+                    class="text-base-content"
+                  />
                 </h3>
               </div>
               <.card_actions account={account} />
@@ -283,6 +323,23 @@ defmodule CashLensWeb.AccountLive.Index do
     """
   end
 
+  attr :class, :string, default: nil
+
+  defp closed_nonzero_badge(assigns) do
+    ~H"""
+    <span
+      data-role="closed-nonzero-badge"
+      title="Conta encerrada com saldo diferente de zero"
+      class={[
+        "badge badge-warning badge-xs text-[9px] uppercase font-black tracking-wider",
+        @class
+      ]}
+    >
+      Saldo ≠ 0
+    </span>
+    """
+  end
+
   defp filled?(value), do: is_binary(value) and value != ""
 
   defp initials(account) do
@@ -338,6 +395,7 @@ defmodule CashLensWeb.AccountLive.Index do
                 >
                   Encerrada
                 </span>
+                <.closed_nonzero_badge :if={closed_nonzero?(@account, @current_balances)} />
               </h3>
               <span class="text-xs text-base-content/50">{@account.bank}</span>
             </div>
@@ -475,20 +533,42 @@ defmodule CashLensWeb.AccountLive.Index do
 
   defp load_accounts(socket) do
     user = socket.assigns.current_user
-    opts = [include_closed: socket.assigns.show_closed]
     current_balances = current_balances_map(user)
 
+    # One read of every account, in display order; the sections are cut from it
+    # so the closed-account warning needs no query of its own.
+    accounts = Accounts.list_accounts(user)
+    visible = Enum.filter(accounts, &(socket.assigns.show_closed or not &1.is_closed))
+
     {investment_accounts, bank_accounts} =
-      user |> Accounts.list_bank_accounts(opts) |> Enum.split_with(& &1.is_investment)
+      visible
+      |> Enum.reject(&(&1.is_credit_card or &1.is_order_ledger))
+      |> Enum.split_with(& &1.is_investment)
 
     socket
     |> assign(:current_balances, current_balances)
+    |> assign(:closed_nonzero_accounts, closed_nonzero_accounts(accounts, current_balances))
     |> assign(:bank_accounts, bank_accounts)
     |> assign(:investment_accounts, investment_accounts)
-    |> assign(:credit_cards, Accounts.list_credit_cards(user, opts))
+    |> assign(:credit_cards, Enum.filter(visible, & &1.is_credit_card))
     |> assign(:bank_total, bank_total(bank_accounts, current_balances))
     |> assign(:investment_total, bank_total(investment_accounts, current_balances))
   end
+
+  # Closed accounts still holding money, which closing now refuses (CL-119):
+  # listed whether or not closed accounts are shown, so they can be fixed.
+  defp closed_nonzero_accounts(accounts, current_balances) do
+    accounts
+    |> Enum.reject(& &1.is_order_ledger)
+    |> Enum.filter(&closed_nonzero?(&1, current_balances))
+  end
+
+  defp closed_nonzero?(%Account{is_closed: true} = account, current_balances) do
+    balance = current_balance(current_balances, account) || Decimal.new(0)
+    not Decimal.equal?(balance, Decimal.new(0))
+  end
+
+  defp closed_nonzero?(_account, _current_balances), do: false
 
   defp bank_total(bank_accounts, current_balances) do
     bank_accounts
@@ -542,7 +622,16 @@ defmodule CashLensWeb.AccountLive.Index do
        |> put_flash(:success, archive_flash(updated))
        |> load_accounts()}
     else
-      _ -> {:noreply, account_not_found(socket)}
+      {:error, %Ecto.Changeset{}} ->
+        {:noreply,
+         put_flash(
+           socket,
+           :error,
+           "Não é possível encerrar uma conta com saldo diferente de zero."
+         )}
+
+      _ ->
+        {:noreply, account_not_found(socket)}
     end
   end
 

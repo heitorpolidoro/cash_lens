@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CL-119 Mock — Zero Balance to Close Account &amp; Closed Non-Zero Warning</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+</head>
+<body class="bg-slate-50 text-slate-900 min-h-screen font-sans antialiased">
+  <div class="max-w-6xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+    <!-- Scenario / Demo Controls -->
+    <div class="bg-white border border-slate-200 rounded-xl p-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+      <div class="flex items-center gap-2 text-slate-600">
+        <span class="font-bold uppercase tracking-wider text-[10px] bg-slate-100 px-2 py-1 rounded">CL-119 Mock</span>
+        <span>Teste arquivar conta com saldo ≠ 0, editar modal com "Conta encerrada?", e o alerta de contas encerradas com saldo ≠ 0.</span>
+      </div>
+      <button id="btn-reset-demo" type="button" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 font-semibold text-slate-700">
+        Resetar estado
+      </button>
+    </div>
+
+    <!-- Flash container -->
+    <div id="flash-container" class="hidden"></div>
+
+    <!-- Header -->
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200">
+      <div>
+        <h1 class="text-2xl font-black tracking-tight">Minhas Contas e Cartões</h1>
+        <p class="text-xs text-slate-500 mt-0.5">
+          Gerencie suas contas bancárias, configurações de extrato e cartões de crédito.
+        </p>
+      </div>
+      <div class="flex items-center gap-4">
+        <label class="flex items-center gap-2 text-xs font-bold cursor-pointer select-none">
+          <input id="show-closed-toggle" type="checkbox" class="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500" />
+          <span>Mostrar contas encerradas</span>
+        </label>
+        <button type="button" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold shadow-sm hover:bg-indigo-700">
+          <i data-lucide="plus" class="w-4 h-4"></i>
+          Nova Conta
+        </button>
+      </div>
+    </div>
+
+    <!-- Closed Non-Zero Warning Banner (always visible when any closed account has balance != 0) -->
+    <div id="closed-nonzero-warning" role="alert" class="hidden rounded-2xl border border-amber-300 bg-amber-50 p-4 text-amber-950 shadow-sm">
+      <div class="flex items-start gap-3">
+        <i data-lucide="alert-triangle" class="w-5 h-5 text-amber-600 shrink-0 mt-0.5"></i>
+        <div class="flex-1 space-y-2">
+          <div class="text-sm font-bold">
+            Existem contas encerradas com saldo diferente de zero
+          </div>
+          <p class="text-xs text-amber-800">
+            Contas encerradas devem ter saldo atual igual a R$ 0,00 para evitar divergência nos totais. Ajuste o saldo ou reative a conta:
+          </p>
+          <ul id="closed-nonzero-list" class="space-y-1.5 text-xs"></ul>
+        </div>
+      </div>
+    </div>
+
+    <!-- Bank Accounts Section -->
+    <section class="space-y-4">
+      <div class="flex items-center justify-between">
+        <h2 id="bank-accounts-heading" class="text-xs font-black uppercase tracking-wider text-slate-700">
+          Contas Bancárias e Carteiras (0)
+        </h2>
+        <span class="text-xs font-bold text-slate-500">
+          Saldo Total:
+          <strong id="bank-total" class="text-indigo-600 font-black text-sm font-mono">R$ 0,00</strong>
+        </span>
+      </div>
+      <div id="bank-accounts-grid" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5"></div>
+    </section>
+  </div>
+
+  <!-- Edit Account Modal -->
+  <div id="edit-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
+    <div class="bg-white border border-slate-200 rounded-3xl shadow-2xl max-w-lg w-full overflow-hidden">
+      <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50">
+        <div>
+          <h3 class="text-sm font-black uppercase tracking-tight">Editar Conta</h3>
+          <p class="text-xs text-slate-500">Dados da conta, identidade visual e regras de importação.</p>
+        </div>
+        <button id="modal-close-btn" type="button" class="p-1.5 rounded-full hover:bg-slate-200 text-slate-500" aria-label="Fechar">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <form id="edit-account-form" class="px-6 py-5 space-y-4">
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1" for="field-name">Nome da Conta</label>
+          <input id="field-name" type="text" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+        </div>
+
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1" for="field-current-balance">Saldo Atual (Ajustar)</label>
+          <input id="field-current-balance" type="number" step="any" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono" />
+          <p class="text-[11px] text-slate-400 mt-1">
+            Ajustar este valor irá alterar automaticamente o Saldo Inicial para corresponder.
+          </p>
+        </div>
+
+        <div class="pt-1">
+          <label class="flex items-center gap-3 cursor-pointer">
+            <input id="field-is-closed" type="checkbox" class="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500" />
+            <span class="text-sm font-bold text-indigo-700">Conta encerrada?</span>
+          </label>
+          <p id="field-is-closed-error" class="hidden mt-1.5 text-xs text-rose-600 font-medium flex items-center gap-1">
+            <i data-lucide="alert-circle" class="w-3.5 h-3.5 shrink-0"></i>
+            <span>não é possível encerrar uma conta com saldo diferente de zero</span>
+          </p>
+        </div>
+
+        <div class="flex gap-3 pt-4 border-t border-slate-100">
+          <button type="submit" class="flex-1 py-2.5 px-4 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold">
+            Salvar Conta
+          </button>
+          <button id="modal-cancel-btn" type="button" class="flex-1 py-2.5 px-4 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-bold">
+            Cancelar
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script>
+    const INITIAL_ACCOUNTS = [
+      { id: "1", name: "Nubank Principal", bank: "Nubank", color: "#820ad1", balance: 2450.00, is_closed: false },
+      { id: "2", name: "Carteira Zerada", bank: "Carteira", color: "#64748b", balance: 0.00, is_closed: false },
+      { id: "3", name: "Itaú Antigo (Legado)", bank: "Itaú", color: "#ec7000", balance: 318.40, is_closed: true },
+      { id: "4", name: "Inter Encerrada", bank: "Inter", color: "#ff7a00", balance: 0.00, is_closed: true }
+    ];
+
+    let accounts = JSON.parse(JSON.stringify(INITIAL_ACCOUNTS));
+    let showClosed = false;
+    let editingAccountId = null;
+
+    function formatBRL(val) {
+      const num = Number(val || 0);
+      return num.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+    }
+
+    function showFlash(type, message) {
+      const container = document.getElementById("flash-container");
+      const styles = type === "error"
+        ? "bg-rose-50 border-rose-300 text-rose-800"
+        : "bg-emerald-50 border-emerald-300 text-emerald-800";
+      container.className = `rounded-xl border px-4 py-3 text-xs font-semibold flex items-center justify-between ${styles}`;
+      container.innerHTML = `<span>${message}</span><button type="button" id="flash-dismiss" class="opacity-60 hover:opacity-100 font-bold">✕</button>`;
+      container.classList.remove("hidden");
+      document.getElementById("flash-dismiss").addEventListener("click", () => {
+        container.classList.add("hidden");
+      });
+    }
+
+    function render() {
+      const closedNonZero = accounts.filter(a => a.is_closed && Math.abs(a.balance) > 0.0001);
+      const warningEl = document.getElementById("closed-nonzero-warning");
+      const warningList = document.getElementById("closed-nonzero-list");
+
+      if (closedNonZero.length > 0) {
+        warningEl.classList.remove("hidden");
+        warningList.innerHTML = closedNonZero.map(a => `
+          <li class="flex items-center justify-between gap-3 bg-white/70 border border-amber-200 rounded-lg px-3 py-1.5">
+            <span>
+              <strong>${a.name}</strong> (${a.bank}) — Saldo atual:
+              <span class="font-mono font-bold">${formatBRL(a.balance)}</span>
+            </span>
+            <button type="button" data-edit-id="${a.id}" class="btn-edit-from-warning font-bold text-amber-900 underline hover:no-underline">
+              Editar conta
+            </button>
+          </li>
+        `).join("");
+      } else {
+        warningEl.classList.add("hidden");
+        warningList.innerHTML = "";
+      }
+
+      const visible = showClosed ? accounts : accounts.filter(a => !a.is_closed);
+      const total = accounts.filter(a => !a.is_closed).reduce((sum, a) => sum + a.balance, 0);
+
+      document.getElementById("bank-accounts-heading").textContent = `Contas Bancárias e Carteiras (${visible.length})`;
+      document.getElementById("bank-total").textContent = formatBRL(total);
+
+      const grid = document.getElementById("bank-accounts-grid");
+      grid.innerHTML = visible.map(a => {
+        const hasClosedWarning = a.is_closed && Math.abs(a.balance) > 0.0001;
+        return `
+          <div class="bg-white rounded-2xl border ${hasClosedWarning ? "border-amber-400 ring-1 ring-amber-300" : "border-slate-200"} p-5 shadow-sm flex flex-col justify-between ${a.is_closed ? "opacity-75" : ""}">
+            <div class="space-y-4">
+              <div class="flex items-start justify-between gap-2">
+                <div class="flex items-center gap-3">
+                  <div class="w-11 h-11 rounded-xl text-white flex items-center justify-center font-bold text-sm" style="background-color: ${a.color}">
+                    ${a.bank.slice(0, 2).toUpperCase()}
+                  </div>
+                  <div>
+                    <h3 class="font-bold text-sm flex items-center gap-2 flex-wrap">
+                      <span>${a.name}</span>
+                      ${a.is_closed ? '<span class="text-[9px] uppercase font-black tracking-wider bg-slate-200 text-slate-700 px-1.5 py-0.5 rounded">Encerrada</span>' : ""}
+                      ${hasClosedWarning ? '<span class="text-[9px] uppercase font-black tracking-wider bg-amber-100 text-amber-800 border border-amber-300 px-1.5 py-0.5 rounded">Saldo ≠ 0</span>' : ""}
+                    </h3>
+                    <span class="text-xs text-slate-500">${a.bank}</span>
+                  </div>
+                </div>
+                <div class="flex items-center gap-1">
+                  <button type="button" data-edit-id="${a.id}" class="btn-edit p-1.5 rounded-lg hover:bg-slate-100 text-slate-600" title="Editar configurações">
+                    <i data-lucide="pencil" class="w-3.5 h-3.5"></i>
+                  </button>
+                  <button type="button" data-archive-id="${a.id}" class="btn-archive p-1.5 rounded-lg hover:bg-slate-100 text-slate-600" title="${a.is_closed ? "Reativar conta" : "Arquivar conta"}">
+                    <i data-lucide="${a.is_closed ? "refresh-cw" : "archive"}" class="w-3.5 h-3.5"></i>
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <span class="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block">Saldo Atual</span>
+                <div class="text-2xl font-black font-mono">${formatBRL(a.balance)}</div>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join("");
+
+      document.querySelectorAll(".btn-edit, .btn-edit-from-warning").forEach(btn => {
+        btn.addEventListener("click", () => openEditModal(btn.getAttribute("data-edit-id")));
+      });
+
+      document.querySelectorAll(".btn-archive").forEach(btn => {
+        btn.addEventListener("click", () => toggleArchive(btn.getAttribute("data-archive-id")));
+      });
+
+      lucide.createIcons();
+    }
+
+    function toggleArchive(id) {
+      const acc = accounts.find(a => a.id === id);
+      if (!acc) return;
+      if (!acc.is_closed && Math.abs(acc.balance) > 0.0001) {
+        showFlash("error", "Não é possível encerrar uma conta com saldo diferente de zero.");
+        return;
+      }
+      acc.is_closed = !acc.is_closed;
+      showFlash("success", acc.is_closed ? "Conta arquivada" : "Conta reativada");
+      render();
+    }
+
+    function openEditModal(id) {
+      const acc = accounts.find(a => a.id === id);
+      if (!acc) return;
+      editingAccountId = id;
+      document.getElementById("field-name").value = acc.name;
+      document.getElementById("field-current-balance").value = acc.balance.toFixed(2);
+      document.getElementById("field-is-closed").checked = acc.is_closed;
+      document.getElementById("field-is-closed-error").classList.add("hidden");
+      document.getElementById("edit-modal").classList.remove("hidden");
+      lucide.createIcons();
+    }
+
+    function closeEditModal() {
+      editingAccountId = null;
+      document.getElementById("edit-modal").classList.add("hidden");
+    }
+
+    document.getElementById("show-closed-toggle").addEventListener("change", (e) => {
+      showClosed = e.target.checked;
+      render();
+    });
+
+    document.getElementById("modal-close-btn").addEventListener("click", closeEditModal);
+    document.getElementById("modal-cancel-btn").addEventListener("click", closeEditModal);
+
+    document.getElementById("edit-account-form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const acc = accounts.find(a => a.id === editingAccountId);
+      if (!acc) return;
+      const newBalance = parseFloat(document.getElementById("field-current-balance").value || "0");
+      const wantClosed = document.getElementById("field-is-closed").checked;
+
+      if (!acc.is_closed && wantClosed && Math.abs(newBalance) > 0.0001) {
+        document.getElementById("field-is-closed-error").classList.remove("hidden");
+        return;
+      }
+
+      acc.name = document.getElementById("field-name").value.trim() || acc.name;
+      acc.balance = newBalance;
+      acc.is_closed = wantClosed;
+      closeEditModal();
+      showFlash("success", "Conta atualizada com sucesso");
+      render();
+    });
+
+    document.getElementById("btn-reset-demo").addEventListener("click", () => {
+      accounts = JSON.parse(JSON.stringify(INITIAL_ACCOUNTS));
+      showClosed = false;
+      document.getElementById("show-closed-toggle").checked = false;
+      document.getElementById("flash-container").classList.add("hidden");
+      closeEditModal();
+      render();
+    });
+
+    render();
+  </script>
+</body>
+</html>

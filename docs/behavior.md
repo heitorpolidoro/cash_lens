@@ -8,6 +8,7 @@ What Cash Lens does today, one short line per observable behavior, each with a `
 - Accounts can be linked to each other (for example a card to the account that pays it). (`test/cash_lens/account_links_test.exs`)
 - An account detail page shows one account at `/accounts/:id`. (`lib/cash_lens_web/live/account_live/show.ex`)
 - Another user's account is never read or changed. (`test/cash_lens/accounts_tenancy_test.exs`)
+- Closing an account requires a zero current balance, and already-closed accounts with a non-zero balance show a warning on /accounts. (`lib/cash_lens/accounts.ex`) (CL-119)
 
 ## Transactions
 - The statement is a filterable, infinite-scroll list whose filters live in the URL query string (reloading or sharing the URL keeps them); new, detail and edit open as modals over it. (`lib/cash_lens_web/live/transaction_live/index.ex`) (CL-79)
