@@ -175,6 +175,58 @@ defmodule CashLensWeb.PageControllerTest do
       assert current =~ "R$ 245,50"
     end
 
+    test "the Balanço card is income minus expenses, not counting a transfer from a closed account",
+         %{conn: conn} do
+      import CashLens.CategoriesFixtures
+
+      transfer = category_fixture(%{name: "Transferência", slug: "transfer", type: "variable"})
+      active = account_fixture(%{name: "Ativa"})
+      closed = account_fixture(%{name: "Encerrada", is_closed: true})
+      today = Date.utc_today()
+
+      transaction_fixture(%{account_id: active.id, amount: "1000.00", date: today})
+      transaction_fixture(%{account_id: active.id, amount: "-300.00", date: today})
+
+      # A redemption from the closed account into the active one: it raises the
+      # active accounts' balance, but it is not the month's result.
+      for {account, amount} <- [{closed, "-500.00"}, {active, "500.00"}] do
+        transaction_fixture(%{
+          account_id: account.id,
+          amount: amount,
+          date: today,
+          category_id: transfer.id
+        })
+      end
+
+      conn = get(conn, ~p"/")
+      %{monthly_income: income, monthly_expenses: expenses} = conn.assigns
+
+      assert Decimal.equal?(income, Decimal.new("1000.00"))
+      assert Decimal.equal?(expenses, Decimal.new("300.00"))
+      assert Decimal.equal?(conn.assigns.monthly_balance, Decimal.sub(income, expenses))
+
+      doc = conn |> html_response(200) |> LazyHTML.from_fragment()
+
+      card =
+        doc
+        |> LazyHTML.query("div")
+        |> Enum.map(&(&1 |> LazyHTML.text() |> String.replace(~r/\s+/, " ") |> String.trim()))
+        |> Enum.filter(&(&1 =~ "Balanço (" and &1 =~ "Resultado líquido do mês"))
+        |> Enum.min_by(&String.length/1)
+
+      assert card =~ "R$ 700,00"
+      refute card =~ "R$ 1.200,00"
+
+      current =
+        doc
+        |> LazyHTML.query("#monthly-balance-table tbody tr")
+        |> Enum.at(0)
+        |> LazyHTML.text()
+        |> String.replace(~r/\s+/, " ")
+
+      assert current =~ "R$ 700,00"
+    end
+
     test "chart data holds the last 12 real months ending in the current one, with no projections",
          %{conn: conn} do
       conn = get(conn, ~p"/")

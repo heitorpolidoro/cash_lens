@@ -80,12 +80,6 @@ defmodule CashLensWeb.DashboardSummary do
       end)
 
     summary = Transactions.get_monthly_summary(user, nil, %{}, summary_opts)
-    balance_account_ids = MapSet.new(accounts_with_data, & &1.id)
-
-    initial_balance_total =
-      latest_balances
-      |> Enum.filter(&MapSet.member?(balance_account_ids, &1.account_id))
-      |> Enum.reduce(Decimal.new("0"), fn b, acc -> Decimal.add(acc, b.initial_balance) end)
 
     %{
       total_balance: total_balance,
@@ -93,7 +87,11 @@ defmodule CashLensWeb.DashboardSummary do
       monthly_expenses: summary.expenses,
       spend_rate:
         Transactions.spend_rate(user, summary.month, summary.expenses, today, summary_opts),
-      monthly_balance: Decimal.sub(total_balance, initial_balance_total),
+      # The month's result: income minus expenses, the same figures as the
+      # Receitas/Despesas cards and the month-by-month table. The active
+      # accounts' balance change would count transfers crossing into them
+      # (e.g. a redemption from a closed account) as result.
+      monthly_balance: Decimal.sub(summary.income, summary.expenses),
       accounts: accounts_with_data,
       account_entries: account_entries(accounts_with_data),
       summary_month: Formatters.month_name(summary.month.month),
