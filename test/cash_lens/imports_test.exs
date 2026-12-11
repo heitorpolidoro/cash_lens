@@ -453,6 +453,85 @@ defmodule CashLens.ImportsTest do
     end
   end
 
+  describe "candidate_accounts/2 and closed accounts (CL-122)" do
+    @csv_verdict %{format: :csv, parser_type: "bb_csv"}
+
+    defp candidate_ids(verdict),
+      do: Enum.map(Imports.candidate_accounts(user(), verdict), & &1.id)
+
+    test "includes a closed account that accepts imports and matches the extension", %{
+      account: account
+    } do
+      closed =
+        account_fixture(
+          bank: "Banco Antigo",
+          name: "Conta Encerrada",
+          parser_type: "bb_csv",
+          is_closed: true
+        )
+
+      ids = candidate_ids(@csv_verdict)
+
+      assert closed.id in ids
+      assert account.id in ids
+    end
+
+    test "still excludes a closed account that does not accept imports" do
+      closed =
+        account_fixture(
+          bank: "Banco Antigo",
+          name: "Sem Importação",
+          parser_type: "bb_csv",
+          accepts_import: false,
+          is_closed: true
+        )
+
+      refute closed.id in candidate_ids(@csv_verdict)
+    end
+
+    test "still excludes a closed account whose parser reads another extension" do
+      closed =
+        account_fixture(
+          bank: "Banco Antigo",
+          name: "Conta OFX Encerrada",
+          parser_type: "standard_ofx",
+          is_closed: true
+        )
+
+      refute closed.id in candidate_ids(@csv_verdict)
+    end
+
+    test "ranks an exact parser match ahead of the extension family, closed or open", %{
+      account: account
+    } do
+      {:ok, _} = CashLens.Accounts.update_account(user(), account, %{accepts_import: false})
+
+      family = account_fixture(bank: "AAA", name: "Família", parser_type: "bradesco_csv")
+
+      exact =
+        account_fixture(bank: "ZZZ", name: "Exata", parser_type: "bb_csv", is_closed: true)
+
+      assert candidate_ids(@csv_verdict) == [exact.id, family.id]
+    end
+
+    test "a closed unique candidate is pre-selected" do
+      closed_only =
+        account_fixture(
+          bank: "Banco Antigo",
+          name: "Única",
+          parser_type: "standard_ofx",
+          is_closed: true
+        )
+
+      candidates =
+        Imports.candidate_accounts(user(), %{format: :ofx, parser_type: "standard_ofx"})
+
+      assert [%{id: id}] = candidates
+      assert id == closed_only.id
+      assert {%{id: ^id}, :unique} = Imports.preselect_account(candidates, %{})
+    end
+  end
+
   describe "put_import_root/1 normalisation" do
     setup do
       previous = CashLens.Settings.get("last_batch_import_path", "")

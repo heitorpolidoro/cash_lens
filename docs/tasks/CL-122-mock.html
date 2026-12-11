@@ -1,0 +1,508 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CL-122 Mockup — Reativar conta encerrada na importação</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+</head>
+<body class="bg-slate-50 text-slate-900 min-h-screen antialiased">
+  <div class="max-w-5xl mx-auto px-4 py-8 space-y-6">
+    <!-- Scenario switcher bar (mockup controls) -->
+    <div class="rounded-2xl bg-indigo-50 border border-indigo-200 p-4 flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <p class="text-[11px] font-black uppercase tracking-wider text-indigo-700">Mockup interativo · CL-122</p>
+        <p class="text-xs text-indigo-900/80 mt-0.5">
+          Teste o fluxo de importação para conta encerrada (arquivo solto ou pasta monitorada) e para conta aberta.
+        </p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <button id="btn-scenario-drop-closed" type="button" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-indigo-600 text-white hover:bg-indigo-700 transition">
+          1. Soltar extrato (conta encerrada)
+        </button>
+        <button id="btn-scenario-folder-closed" type="button" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-white text-indigo-700 border border-indigo-200 hover:bg-indigo-100 transition">
+          2. Pasta monitorada (conta encerrada)
+        </button>
+        <button id="btn-scenario-open" type="button" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-white text-slate-700 border border-slate-200 hover:bg-slate-100 transition">
+          3. Conta aberta (sem modal)
+        </button>
+        <button id="btn-reset-demo" type="button" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-white text-slate-500 border border-slate-200 hover:bg-slate-100 transition">
+          Resetar estado
+        </button>
+      </div>
+    </div>
+
+    <!-- Flash message -->
+    <div id="flash-banner" class="hidden rounded-2xl border px-4 py-3 text-xs font-bold flex items-center justify-between gap-3">
+      <div class="flex items-center gap-2">
+        <i id="flash-icon" data-lucide="check-circle-2" class="w-4 h-4 shrink-0"></i>
+        <span id="flash-text"></span>
+      </div>
+      <button id="flash-close" type="button" class="text-xs opacity-60 hover:opacity-100">Fechar</button>
+    </div>
+
+    <!-- Page header -->
+    <header>
+      <h1 class="text-2xl font-black tracking-tight">Central de Importação</h1>
+      <p class="text-sm text-slate-500 mt-1">
+        Acompanhe a pasta de extratos sincronizada e veja o que ainda não foi ingerido.
+      </p>
+    </header>
+
+    <!-- Account status summary (for demo visibility) -->
+    <section class="rounded-2xl bg-white border border-slate-200 shadow-sm p-4">
+      <p class="text-[10px] font-black uppercase tracking-wider text-slate-400 mb-3">Estado atual das contas (para verificação no mockup)</p>
+      <div id="accounts-status-list" class="grid grid-cols-1 sm:grid-cols-2 gap-3"></div>
+    </section>
+
+    <!-- Dropzone -->
+    <section class="rounded-2xl bg-white border-2 border-dashed border-slate-300 p-8 text-center hover:border-indigo-500 transition">
+      <i data-lucide="upload" class="w-8 h-8 mx-auto text-slate-300"></i>
+      <p class="mt-3 text-sm font-bold">Arraste um extrato aqui (OFX, CSV, PDF ou TXT) ou clique para escolher</p>
+      <p class="mt-1 text-[11px] text-slate-400">Um arquivo por vez · até 10 MB · o formato é identificado pelo conteúdo, não pela extensão</p>
+      <button id="btn-drop-trigger" type="button" class="mt-4 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800 transition">
+        Simular envio de bb_cashback_nov2026.csv
+      </button>
+    </section>
+
+    <!-- Monitored folder file list -->
+    <section class="rounded-2xl bg-white border border-slate-200 shadow-sm overflow-hidden">
+      <div class="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+        <h2 class="text-sm font-black uppercase text-slate-400">Arquivos</h2>
+        <span class="text-[11px] font-bold text-slate-500">2 novos · 0 atualizados · 0 sincronizados</span>
+      </div>
+      <table class="w-full text-xs text-left">
+        <thead class="bg-slate-50 border-b border-slate-200 text-slate-500">
+          <tr>
+            <th class="px-4 py-3 font-bold">Arquivo</th>
+            <th class="px-4 py-3 font-bold">Conta</th>
+            <th class="px-4 py-3 font-bold">Situação</th>
+            <th class="px-4 py-3 font-bold text-right">Ação</th>
+          </tr>
+        </thead>
+        <tbody id="folder-files-body" class="divide-y divide-slate-100"></tbody>
+      </table>
+    </section>
+
+    <!-- Recent import history -->
+    <section class="rounded-2xl bg-white border border-slate-200 shadow-sm overflow-hidden">
+      <div class="px-5 py-4 border-b border-slate-200">
+        <h2 class="text-sm font-black uppercase text-slate-400">Importações recentes</h2>
+        <p class="text-[11px] font-bold text-slate-400 mt-0.5">Últimas 20 execuções</p>
+      </div>
+      <div id="history-container"></div>
+    </section>
+  </div>
+
+  <!-- Modal 1: Inspection Drawer (#inspect-drawer) -->
+  <div id="inspect-drawer" class="hidden fixed inset-0 z-40 flex items-center justify-center p-4">
+    <div id="inspect-backdrop" class="fixed inset-0 bg-black/40 backdrop-blur-sm"></div>
+    <div class="relative z-10 w-full max-w-3xl bg-white border border-slate-200 rounded-3xl shadow-2xl p-8 max-h-[90vh] overflow-y-auto space-y-4">
+      <button id="inspect-x-close" type="button" class="absolute right-4 top-4 w-8 h-8 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-500" aria-label="Fechar">
+        <i data-lucide="x" class="w-4 h-4"></i>
+      </button>
+
+      <div>
+        <p id="inspect-kicker" class="text-[10px] font-black uppercase tracking-wider text-indigo-600">Inspeção pré-gravação</p>
+        <p id="inspect-path" class="mt-1 font-mono text-sm font-bold break-all"></p>
+        <div id="inspect-folder-account-row" class="hidden mt-1 flex items-center gap-2 text-xs text-slate-500">
+          <span id="inspect-folder-account-label"></span>
+          <span id="inspect-closed-badge" class="hidden px-2 py-0.5 rounded-md border border-amber-300 bg-amber-50 text-amber-800 text-[10px] font-black uppercase">
+            Encerrada
+          </span>
+        </div>
+      </div>
+
+      <!-- Drop detection & account selector -->
+      <div id="drop-controls" class="hidden space-y-3">
+        <div class="flex flex-wrap items-center gap-2 text-[11px] font-bold">
+          <span class="px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-700">Formato: CSV</span>
+          <span class="px-2.5 py-1 rounded-full bg-slate-100 font-mono">bb_csv</span>
+          <span class="px-2.5 py-1 rounded-full bg-slate-100 text-slate-500">bb_cashback_nov2026.csv — classificado pelo conteúdo</span>
+        </div>
+        <div>
+          <label for="drop-account-select" class="text-[10px] font-black uppercase text-slate-400">Conta desta importação</label>
+          <select id="drop-account-select" class="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500"></select>
+          <p id="drop-account-hint" class="mt-1.5 text-[11px] text-slate-500"></p>
+        </div>
+      </div>
+
+      <!-- Closed account notice in preview -->
+      <div id="inspect-closed-notice" class="hidden rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-800 flex items-start gap-2.5">
+        <i data-lucide="alert-triangle" class="w-4 h-4 shrink-0 mt-0.5 text-amber-600"></i>
+        <span>Esta conta está marcada como <strong>encerrada</strong>. Ao confirmar a importação, será solicitada confirmação para reativá-la.</span>
+      </div>
+
+      <div class="rounded-2xl bg-sky-50 border border-sky-200 px-4 py-3 text-[11px] font-bold text-sky-800 flex items-start gap-2">
+        <i data-lucide="info" class="w-4 h-4 shrink-0 text-sky-600"></i>
+        <span>Simulação — nenhuma transação, arquivo importado ou execução foi gravada até aqui.</span>
+      </div>
+
+      <div class="grid grid-cols-2 gap-4">
+        <div class="rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3">
+          <p class="text-[10px] font-black uppercase tracking-wider text-emerald-600">Novas transações</p>
+          <p id="preview-new-count" class="text-3xl font-black text-emerald-700 mt-0.5">2</p>
+        </div>
+        <div class="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3">
+          <p class="text-[10px] font-black uppercase tracking-wider text-slate-400">Duplicadas ignoradas</p>
+          <p class="text-3xl font-black text-slate-500 mt-0.5">0</p>
+        </div>
+      </div>
+
+      <div class="border border-slate-200 rounded-2xl overflow-hidden">
+        <table class="w-full text-xs">
+          <thead class="bg-slate-50 border-b border-slate-200 text-slate-500">
+            <tr>
+              <th class="px-3 py-2 text-left">Data</th>
+              <th class="px-3 py-2 text-left">Descrição</th>
+              <th class="px-3 py-2 text-right">Valor</th>
+              <th class="px-3 py-2 text-right">Situação</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100">
+            <tr>
+              <td class="px-3 py-2 font-mono">12/11/2026</td>
+              <td class="px-3 py-2 font-semibold">RESGATE BB RF SIMPLES</td>
+              <td class="px-3 py-2 text-right font-mono">-R$ 116,23</td>
+              <td class="px-3 py-2 text-right">
+                <span class="px-2 py-0.5 rounded-md border border-emerald-200 bg-emerald-50 text-emerald-700 text-[10px] font-black">Nova</span>
+              </td>
+            </tr>
+            <tr>
+              <td class="px-3 py-2 font-mono">12/11/2026</td>
+              <td class="px-3 py-2 font-semibold">RENDIMENTO MENSAL</td>
+              <td class="px-3 py-2 text-right font-mono">R$ 0,84</td>
+              <td class="px-3 py-2 text-right">
+                <span class="px-2 py-0.5 rounded-md border border-emerald-200 bg-emerald-50 text-emerald-700 text-[10px] font-black">Nova</span>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="flex items-center justify-between gap-3 border-t border-slate-200 pt-4">
+        <p class="text-[11px] text-slate-400">Confirmar grava as transações novas e registra a execução no histórico.</p>
+        <div class="flex items-center gap-2">
+          <button id="inspect-cancel" type="button" class="px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-700 hover:bg-slate-200 transition">
+            Cancelar
+          </button>
+          <button id="confirm-import" type="button" class="px-4 py-2 rounded-xl text-xs font-bold bg-indigo-600 text-white hover:bg-indigo-700 transition inline-flex items-center gap-1.5">
+            <i data-lucide="check" class="w-4 h-4"></i> Confirmar importação
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 2: Reactivate Closed Account Confirmation (#reactivate-account-modal) -->
+  <div id="reactivate-account-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div id="reactivate-backdrop" class="fixed inset-0 bg-black/40 backdrop-blur-sm"></div>
+    <div class="relative z-10 w-full max-w-lg bg-white border border-slate-200 rounded-3xl shadow-2xl p-8 text-center">
+      <button id="reactivate-x-close" type="button" class="absolute right-4 top-4 w-8 h-8 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-500" aria-label="Fechar">
+        <i data-lucide="x" class="w-4 h-4"></i>
+      </button>
+
+      <div class="w-16 h-16 bg-amber-100 text-amber-600 rounded-full flex items-center justify-center mx-auto mb-5">
+        <i data-lucide="alert-triangle" class="w-8 h-8"></i>
+      </div>
+
+      <h2 class="text-2xl font-black text-slate-900 mb-2">Reativar conta encerrada?</h2>
+      <p id="reactivate-modal-body" class="text-sm text-slate-600 mb-8"></p>
+
+      <div class="flex flex-col sm:flex-row gap-3">
+        <button id="confirm-reactivate-import" type="button" class="flex-1 px-5 py-3 rounded-2xl text-sm font-bold bg-indigo-600 text-white hover:bg-indigo-700 transition">
+          Sim, reativar e importar
+        </button>
+        <button id="cancel-reactivate-import" type="button" class="flex-1 px-5 py-3 rounded-2xl text-sm font-bold bg-slate-100 text-slate-700 hover:bg-slate-200 transition">
+          Cancelar
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const initialAccounts = () => [
+      { id: "acc-closed", bank: "Banco do Brasil", name: "BB RF Simples Cashback", parser_type: "bb_csv", is_closed: true },
+      { id: "acc-open", bank: "Banco do Brasil", name: "Conta Corrente", parser_type: "bb_csv", is_closed: false }
+    ];
+
+    const folderFiles = [
+      { path: "bb_cashback/extrato_nov2026.csv", accountId: "acc-closed", status: "Novo" },
+      { path: "bb_cc/extrato_nov2026.csv", accountId: "acc-open", status: "Novo" }
+    ];
+
+    let state = {
+      accounts: initialAccounts(),
+      history: [],
+      inspect: null, // { source: 'drop' | 'folder', path, accountId }
+      reactivatePrompt: null
+    };
+
+    function getAccount(id) {
+      return state.accounts.find((a) => a.id === id);
+    }
+
+    function showFlash(kind, text) {
+      const banner = document.getElementById("flash-banner");
+      const flashText = document.getElementById("flash-text");
+      banner.classList.remove("hidden", "bg-emerald-50", "border-emerald-200", "text-emerald-800", "bg-amber-50", "border-amber-200", "text-amber-800");
+      if (kind === "info") {
+        banner.classList.add("bg-emerald-50", "border-emerald-200", "text-emerald-800");
+      } else {
+        banner.classList.add("bg-amber-50", "border-amber-200", "text-amber-800");
+      }
+      flashText.textContent = text;
+    }
+
+    function hideFlash() {
+      document.getElementById("flash-banner").classList.add("hidden");
+    }
+
+    function renderAccountsStatus() {
+      const container = document.getElementById("accounts-status-list");
+      container.innerHTML = "";
+      state.accounts.forEach((acc) => {
+        const card = document.createElement("div");
+        card.className = "rounded-xl border border-slate-200 px-3.5 py-2.5 flex items-center justify-between";
+        card.innerHTML = `
+          <div>
+            <p class="text-xs font-bold text-slate-800">${acc.bank} · ${acc.name}</p>
+            <p class="text-[11px] font-mono text-slate-400">parser: ${acc.parser_type}</p>
+          </div>
+          <span class="px-2.5 py-1 rounded-lg border text-[10px] font-black uppercase ${
+            acc.is_closed
+              ? "bg-amber-50 text-amber-800 border-amber-200"
+              : "bg-emerald-50 text-emerald-700 border-emerald-200"
+          }">
+            ${acc.is_closed ? "Encerrada (is_closed: true)" : "Ativa (is_closed: false)"}
+          </span>
+        `;
+        container.appendChild(card);
+      });
+    }
+
+    function renderFolderFiles() {
+      const tbody = document.getElementById("folder-files-body");
+      tbody.innerHTML = "";
+      folderFiles.forEach((f) => {
+        const acc = getAccount(f.accountId);
+        const tr = document.createElement("tr");
+        tr.className = "hover:bg-slate-50";
+        tr.innerHTML = `
+          <td class="px-4 py-3 font-mono font-bold">${f.path}</td>
+          <td class="px-4 py-3 text-slate-600">
+            ${acc.bank} · ${acc.name}
+            ${acc.is_closed ? '<span class="ml-1.5 px-1.5 py-0.5 rounded border border-amber-200 bg-amber-50 text-amber-800 text-[10px] font-black uppercase">Encerrada</span>' : ""}
+          </td>
+          <td class="px-4 py-3">
+            <span class="inline-flex px-2.5 py-0.5 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-700 text-[11px] font-black">${f.status}</span>
+          </td>
+          <td class="px-4 py-3 text-right">
+            <button type="button" data-inspect-path="${f.path}" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-[11px]">
+              Inspecionar
+            </button>
+          </td>
+        `;
+        tr.querySelector("button").addEventListener("click", () => {
+          openInspect({ source: "folder", path: f.path, accountId: f.accountId });
+        });
+        tbody.appendChild(tr);
+      });
+    }
+
+    function renderHistory() {
+      const container = document.getElementById("history-container");
+      if (state.history.length === 0) {
+        container.innerHTML = `
+          <div class="px-5 py-10 text-center">
+            <p class="text-sm font-bold text-slate-500">Nenhuma importação registrada ainda.</p>
+            <p class="text-[11px] text-slate-400 mt-1">O histórico registra apenas importações executadas — uma inspeção pré-gravação não escreve nada.</p>
+          </div>
+        `;
+        return;
+      }
+      const rows = state.history.map((run) => `
+        <tr class="border-t border-slate-100">
+          <td class="px-4 py-3 font-semibold">${run.when}</td>
+          <td class="px-4 py-3 font-semibold">${run.accountLabel}</td>
+          <td class="px-4 py-3 font-mono text-[11px] font-bold">${run.path}</td>
+          <td class="px-4 py-3"><span class="px-2 py-0.5 rounded-full border border-emerald-200 bg-emerald-50 text-emerald-700 text-[10px] font-black uppercase">Sucesso</span></td>
+          <td class="px-4 py-3 text-right font-bold">2</td>
+        </tr>
+      `).join("");
+      container.innerHTML = `
+        <table class="w-full text-xs text-left">
+          <thead class="bg-slate-50 border-b border-slate-200 text-slate-500">
+            <tr>
+              <th class="px-4 py-2.5">Data</th>
+              <th class="px-4 py-2.5">Conta</th>
+              <th class="px-4 py-2.5">Arquivo</th>
+              <th class="px-4 py-2.5">Situação</th>
+              <th class="px-4 py-2.5 text-right">Importadas</th>
+            </tr>
+          </thead>
+          <tbody>${rows}</tbody>
+        </table>
+      `;
+    }
+
+    function renderModals() {
+      const inspectDrawer = document.getElementById("inspect-drawer");
+      const reactivateModal = document.getElementById("reactivate-account-modal");
+
+      if (state.inspect && !state.reactivatePrompt) {
+        inspectDrawer.classList.remove("hidden");
+        const acc = getAccount(state.inspect.accountId);
+        document.getElementById("inspect-kicker").textContent =
+          state.inspect.source === "drop" ? "Inspeção pré-gravação · arquivo solto" : "Inspeção pré-gravação";
+        document.getElementById("inspect-path").textContent = state.inspect.path;
+
+        const folderRow = document.getElementById("inspect-folder-account-row");
+        const dropControls = document.getElementById("drop-controls");
+        const closedBadge = document.getElementById("inspect-closed-badge");
+        const closedNotice = document.getElementById("inspect-closed-notice");
+
+        if (state.inspect.source === "drop") {
+          folderRow.classList.add("hidden");
+          dropControls.classList.remove("hidden");
+          const select = document.getElementById("drop-account-select");
+          select.innerHTML = "";
+          state.accounts.forEach((cand) => {
+            const opt = document.createElement("option");
+            opt.value = cand.id;
+            opt.selected = cand.id === state.inspect.accountId;
+            opt.textContent = `${cand.bank} · ${cand.name} (${cand.parser_type})${cand.is_closed ? " — encerrada" : ""}`;
+            select.appendChild(opt);
+          });
+          document.getElementById("drop-account-hint").textContent =
+            "Pré-selecionada pelo extrator detectado no conteúdo.";
+        } else {
+          dropControls.classList.add("hidden");
+          folderRow.classList.remove("hidden");
+          document.getElementById("inspect-folder-account-label").textContent = `${acc.bank} · ${acc.name}`;
+          closedBadge.classList.toggle("hidden", !acc.is_closed);
+        }
+
+        closedNotice.classList.toggle("hidden", !acc.is_closed);
+      } else {
+        inspectDrawer.classList.add("hidden");
+      }
+
+      if (state.inspect && state.reactivatePrompt) {
+        reactivateModal.classList.remove("hidden");
+        const acc = getAccount(state.reactivatePrompt.accountId);
+        document.getElementById("reactivate-modal-body").textContent =
+          `A conta ${acc.bank} · ${acc.name} está encerrada. Deseja reativá-la para importar o extrato?`;
+      } else {
+        reactivateModal.classList.add("hidden");
+      }
+
+      lucide.createIcons();
+    }
+
+    function renderAll() {
+      renderAccountsStatus();
+      renderFolderFiles();
+      renderHistory();
+      renderModals();
+    }
+
+    function openInspect(inspectState) {
+      hideFlash();
+      state.inspect = inspectState;
+      state.reactivatePrompt = null;
+      renderModals();
+    }
+
+    function executeImport(account, path) {
+      state.history.unshift({
+        when: "03/12/2026 15:05",
+        accountLabel: `${account.bank} · ${account.name}`,
+        path
+      });
+      state.inspect = null;
+      state.reactivatePrompt = null;
+      renderAll();
+      showFlash("info", `2 transações importadas em ${account.bank} · ${account.name}, 0 duplicadas ignoradas.`);
+    }
+
+    document.getElementById("drop-account-select").addEventListener("change", (e) => {
+      if (state.inspect) {
+        state.inspect.accountId = e.target.value;
+        renderModals();
+      }
+    });
+
+    document.getElementById("confirm-import").addEventListener("click", () => {
+      if (!state.inspect) return;
+      const acc = getAccount(state.inspect.accountId);
+      if (acc.is_closed) {
+        state.reactivatePrompt = { accountId: acc.id };
+        renderModals();
+      } else {
+        executeImport(acc, state.inspect.path);
+      }
+    });
+
+    document.getElementById("confirm-reactivate-import").addEventListener("click", () => {
+      if (!state.inspect || !state.reactivatePrompt) return;
+      const acc = getAccount(state.reactivatePrompt.accountId);
+      acc.is_closed = false;
+      executeImport(acc, state.inspect.path);
+    });
+
+    function cancelReactivate() {
+      state.reactivatePrompt = null;
+      state.inspect = null;
+      renderAll();
+      showFlash("warn", "Importação cancelada. A conta permanece encerrada e nenhuma transação foi importada.");
+    }
+
+    document.getElementById("cancel-reactivate-import").addEventListener("click", cancelReactivate);
+    document.getElementById("reactivate-x-close").addEventListener("click", cancelReactivate);
+    document.getElementById("reactivate-backdrop").addEventListener("click", cancelReactivate);
+
+    function closeInspect() {
+      state.inspect = null;
+      state.reactivatePrompt = null;
+      renderModals();
+    }
+
+    document.getElementById("inspect-cancel").addEventListener("click", closeInspect);
+    document.getElementById("inspect-x-close").addEventListener("click", closeInspect);
+    document.getElementById("inspect-backdrop").addEventListener("click", closeInspect);
+    document.getElementById("flash-close").addEventListener("click", hideFlash);
+
+    document.getElementById("btn-drop-trigger").addEventListener("click", () => {
+      openInspect({ source: "drop", path: "bb_cashback_nov2026.csv", accountId: "acc-closed" });
+    });
+    document.getElementById("btn-scenario-drop-closed").addEventListener("click", () => {
+      openInspect({ source: "drop", path: "bb_cashback_nov2026.csv", accountId: "acc-closed" });
+    });
+    document.getElementById("btn-scenario-folder-closed").addEventListener("click", () => {
+      openInspect({ source: "folder", path: "bb_cashback/extrato_nov2026.csv", accountId: "acc-closed" });
+    });
+    document.getElementById("btn-scenario-open").addEventListener("click", () => {
+      openInspect({ source: "drop", path: "bb_cc_nov2026.csv", accountId: "acc-open" });
+    });
+    document.getElementById("btn-reset-demo").addEventListener("click", () => {
+      hideFlash();
+      state = { accounts: initialAccounts(), history: [], inspect: null, reactivatePrompt: null };
+      renderAll();
+    });
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        if (state.reactivatePrompt) {
+          cancelReactivate();
+        } else if (state.inspect) {
+          closeInspect();
+        }
+      }
+    });
+
+    renderAll();
+  </script>
+</body>
+</html>

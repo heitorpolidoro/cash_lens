@@ -394,6 +394,10 @@ defmodule CashLens.Imports do
   runs with the *account's* own `parser_type`.
 
   Exact `parser_type` matches are listed first, the rest of the family after.
+
+  Closed accounts (`is_closed: true`) that accept imports are included: the
+  import screen asks the operator to reactivate one before importing into it
+  (CL-122), instead of hiding it silently.
   """
   def candidate_accounts(%User{} = user, %{format: format} = verdict) do
     extension = extension_of(format)
@@ -499,8 +503,7 @@ defmodule CashLens.Imports do
   end
 
   defp importable_for?(account, extension) do
-    account.accepts_import and not account.is_closed and
-      extension in Ingestor.expected_extensions(account.parser_type)
+    account.accepts_import and extension in Ingestor.expected_extensions(account.parser_type)
   end
 
   defp exact_parser?(_account, nil), do: false

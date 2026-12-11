@@ -11,6 +11,7 @@ defmodule CashLensWeb.ImportLive.Index do
   """
   use CashLensWeb, :live_view
 
+  alias CashLens.Accounts
   alias CashLens.Imports
   alias CashLens.Installments
   alias CashLens.MercadoLivre.Runner
@@ -454,12 +455,27 @@ defmodule CashLensWeb.ImportLive.Index do
         </div>
       </section>
 
-      <.modal :if={@inspect} id="inspect-drawer" show on_cancel={JS.push("close_inspect")}>
+      <.modal
+        :if={@inspect && is_nil(@reactivate_prompt)}
+        id="inspect-drawer"
+        show
+        on_cancel={JS.push("close_inspect")}
+      >
         <div class="space-y-4">
           <div class="min-w-0">
             <p class="text-[10px] font-black uppercase tracking-wider text-primary">
               Inspeção pré-gravação{if drop?(@inspect), do: " · arquivo solto"}
             </p>
+            <span
+              :if={closed_account?(@inspect.account)}
+              id="inspect-closed-badge"
+              class={[
+                "inline-block mt-1 px-2 py-0.5 rounded-full border",
+                "bg-amber-50 text-amber-700 border-amber-200 text-[10px] font-black uppercase"
+              ]}
+            >
+              Encerrada
+            </span>
             <p id="inspect-path" class="mt-1 font-mono text-sm font-bold break-all">
               {@inspect.entry.path}
             </p>
@@ -676,6 +692,41 @@ defmodule CashLensWeb.ImportLive.Index do
           </div>
         </div>
       </.modal>
+
+      <.modal
+        :if={@inspect && @reactivate_prompt}
+        id="reactivate-account-modal"
+        show
+        on_cancel={JS.push("cancel_reactivate_import")}
+      >
+        <div class="space-y-4">
+          <h2 class="text-lg font-black">Reativar conta encerrada?</h2>
+          <p id="reactivate-account-body" class="text-sm">
+            A conta {@reactivate_prompt.bank} · {@reactivate_prompt.name} está encerrada. Deseja
+            reativá-la para importar o extrato?
+          </p>
+          <div class="flex items-center justify-end gap-2 border-t border-base-300 pt-4">
+            <button
+              id="cancel-reactivate-import"
+              type="button"
+              phx-click="cancel_reactivate_import"
+              class="btn btn-sm rounded-xl"
+            >
+              Cancelar
+            </button>
+            <button
+              id="confirm-reactivate-import"
+              type="button"
+              data-modal-default
+              phx-click="confirm_reactivate_import"
+              phx-disable-with="Importando..."
+              class="btn btn-sm btn-primary rounded-xl gap-1.5"
+            >
+              <.icon name="hero-check" class="size-4" /> Sim, reativar e importar
+            </button>
+          </div>
+        </div>
+      </.modal>
     </div>
     """
   end
@@ -696,6 +747,7 @@ defmodule CashLensWeb.ImportLive.Index do
       |> assign(:using_default?, is_nil(stored_root))
       |> assign(:preview_limit, @preview_limit)
       |> assign(:inspect, nil)
+      |> assign(:reactivate_prompt, nil)
       |> assign(:history_limit, @history_limit)
       |> assign(:session_id, session_id)
       |> assign(:drop, nil)
@@ -795,7 +847,7 @@ defmodule CashLensWeb.ImportLive.Index do
   """
   def handle_progress(:drop, %{done?: true} = entry, socket) do
     session_id = socket.assigns.session_id
-    socket = socket |> discard_drop() |> assign(:inspect, nil)
+    socket = socket |> discard_drop() |> assign(:inspect, nil) |> assign(:reactivate_prompt, nil)
 
     staged =
       consume_uploaded_entries(socket, :drop, fn %{path: tmp_path}, upload_entry ->
@@ -849,6 +901,7 @@ defmodule CashLensWeb.ImportLive.Index do
         {:noreply,
          socket
          |> discard_drop()
+         |> assign(:reactivate_prompt, nil)
          |> assign(:inspect, build_inspection(socket.assigns.current_user, entry))}
     end
   end
@@ -856,7 +909,7 @@ defmodule CashLensWeb.ImportLive.Index do
   @impl true
   def handle_event("close_inspect", _params, socket) do
     socket = if drop?(socket.assigns.inspect), do: discard_drop(socket), else: socket
-    {:noreply, assign(socket, :inspect, nil)}
+    {:noreply, socket |> assign(:inspect, nil) |> assign(:reactivate_prompt, nil)}
   end
 
   # The dropzone form exists only because `live_file_input` requires one: the
@@ -866,7 +919,12 @@ defmodule CashLensWeb.ImportLive.Index do
 
   @impl true
   def handle_event("clear_drop", _params, socket) do
-    {:noreply, socket |> discard_drop() |> cancel_pending_drops() |> assign(:inspect, nil)}
+    {:noreply,
+     socket
+     |> discard_drop()
+     |> cancel_pending_drops()
+     |> assign(:inspect, nil)
+     |> assign(:reactivate_prompt, nil)}
   end
 
   @impl true
@@ -897,15 +955,53 @@ defmodule CashLensWeb.ImportLive.Index do
     {:noreply, socket}
   end
 
+  # A closed target account is never imported into silently: the confirm
+  # re-reads the account (it may have been closed since the preview opened)
+  # and, when it is closed, swaps the drawer for the reactivation modal
+  # without running anything (CL-122).
   @impl true
   def handle_event("confirm_import", _params, socket) do
-    inspection = socket.assigns.inspect
-
-    if inspection.summary do
-      confirm_import(socket, inspection)
-    else
-      {:noreply, socket}
+    case socket.assigns.inspect do
+      %{summary: nil} -> {:noreply, socket}
+      inspection -> confirm_or_prompt(socket, inspection)
     end
+  end
+
+  @impl true
+  def handle_event(
+        "confirm_reactivate_import",
+        _params,
+        %{assigns: %{inspect: %{} = inspection, reactivate_prompt: %{} = account}} = socket
+      ) do
+    socket = assign(socket, :reactivate_prompt, nil)
+
+    # The bytes are checked before the account is touched: a stale or missing
+    # file must leave the account exactly as closed as it was.
+    with :ok <- check_file(inspection),
+         {:ok, reopened} <-
+           Accounts.update_account(socket.assigns.current_user, account, %{is_closed: false}) do
+      run_import(socket, inspection, reopened)
+    else
+      {:error, _reason} ->
+        {:noreply, put_flash(socket, :error, "Não foi possível reativar a conta.")}
+
+      problem ->
+        file_problem(socket, inspection, problem)
+    end
+  end
+
+  @impl true
+  def handle_event("confirm_reactivate_import", _params, socket) do
+    {:noreply, assign(socket, :reactivate_prompt, nil)}
+  end
+
+  @impl true
+  def handle_event("cancel_reactivate_import", _params, socket) do
+    {:noreply,
+     socket
+     |> discard_drop()
+     |> assign(:inspect, nil)
+     |> assign(:reactivate_prompt, nil)}
   end
 
   @impl true
@@ -1026,21 +1122,57 @@ defmodule CashLensWeb.ImportLive.Index do
   # the operator inspected. The check narrows the window but is not atomic —
   # `Ingestor.import_file/3` performs its own `File.read/1` — which is accepted
   # for a local single-operator folder and documented in the CL-24 spec.
-  defp confirm_import(socket, %{source: :drop} = inspection), do: confirm_drop(socket, inspection)
-
-  defp confirm_import(socket, %{entry: entry, account: account} = inspection) do
-    case File.read(entry.absolute_path) do
-      {:ok, raw} ->
-        if Imports.content_hash(raw) == inspection.hash do
-          run_real_import(socket, entry, account)
-        else
-          refresh_stale_preview(socket, entry)
-        end
-
-      {:error, reason} ->
-        {:noreply, put_flash(socket, :error, "Não foi possível ler o arquivo: #{reason}")}
+  #
+  # The check and its failure handling are split so the reactivation confirm
+  # (CL-122) runs the very same check before it reopens the account.
+  defp confirm_import(socket, inspection) do
+    case check_file(inspection) do
+      :ok -> run_import(socket, inspection, inspection.account)
+      problem -> file_problem(socket, inspection, problem)
     end
   end
+
+  defp confirm_or_prompt(socket, inspection) do
+    account = current_account(socket, inspection.account)
+
+    if account.is_closed do
+      {:noreply, assign(socket, :reactivate_prompt, account)}
+    else
+      confirm_import(socket, %{inspection | account: account})
+    end
+  end
+
+  # The account as it is now, not as it was when the preview opened.
+  defp current_account(socket, account),
+    do: Accounts.get_account!(socket.assigns.current_user, account.id)
+
+  defp check_file(%{entry: entry, hash: hash}) do
+    case File.read(entry.absolute_path) do
+      {:ok, raw} -> if Imports.content_hash(raw) == hash, do: :ok, else: :changed
+      {:error, reason} -> {:unreadable, reason}
+    end
+  end
+
+  defp run_import(socket, %{source: :drop, entry: entry}, account),
+    do: run_drop_import(socket, entry, account)
+
+  defp run_import(socket, %{entry: entry}, account), do: run_real_import(socket, entry, account)
+
+  # A *missing* staged file is not a mismatch — it means the staging was
+  # reaped, so the drop is refused before any Ingestor call and writes no
+  # `import_runs` row at all.
+  defp file_problem(socket, %{source: :drop}, :changed),
+    do: {:noreply, refuse_drop(socket, "O arquivo solto mudou no disco. Solte-o novamente.")}
+
+  defp file_problem(socket, %{source: :drop}, {:unreadable, _reason}),
+    do:
+      {:noreply,
+       refuse_drop(socket, "O arquivo solto não está mais disponível. Solte-o novamente.")}
+
+  defp file_problem(socket, %{entry: entry}, :changed), do: refresh_stale_preview(socket, entry)
+
+  defp file_problem(socket, _inspection, {:unreadable, reason}),
+    do: {:noreply, put_flash(socket, :error, "Não foi possível ler o arquivo: #{reason}")}
 
   defp run_real_import(socket, entry, account) do
     root = socket.assigns.root
@@ -1201,27 +1333,11 @@ defmodule CashLensWeb.ImportLive.Index do
     }
   end
 
-  # The hash check of CL-24 is kept for a drop even though the staging
-  # directory is private: it is the one guarantee that the confirmed bytes are
-  # the previewed bytes. A *missing* staged file is not a mismatch — it means
-  # the staging was reaped, so the drop is refused before any Ingestor call and
-  # writes no `import_runs` row at all (CL-24 records one for a folder entry,
-  # where a vanished file is a real, reportable import attempt).
-  defp confirm_drop(socket, %{entry: entry, account: account} = inspection) do
-    case File.read(entry.absolute_path) do
-      {:ok, raw} ->
-        if Imports.content_hash(raw) == inspection.hash do
-          run_drop_import(socket, entry, account)
-        else
-          {:noreply, refuse_drop(socket, "O arquivo solto mudou no disco. Solte-o novamente.")}
-        end
-
-      {:error, _reason} ->
-        {:noreply,
-         refuse_drop(socket, "O arquivo solto não está mais disponível. Solte-o novamente.")}
-    end
-  end
-
+  # The hash check of CL-24 (`check_file/1`) is kept for a drop even though the
+  # staging directory is private: it is the one guarantee that the confirmed
+  # bytes are the previewed bytes. A missing staged file writes no
+  # `import_runs` row (CL-24 records one for a folder entry, where a vanished
+  # file is a real, reportable import attempt).
   defp refuse_drop(socket, message) do
     socket
     |> discard_drop()
@@ -1293,7 +1409,12 @@ defmodule CashLensWeb.ImportLive.Index do
   defp confirm_button?(inspection), do: not is_nil(inspection.summary)
 
   defp account_option_label(account),
-    do: "#{account.bank} · #{account.name} (#{account.parser_type})"
+    do:
+      "#{account.bank} · #{account.name} (#{account.parser_type})" <>
+        if(account.is_closed, do: " — encerrada", else: "")
+
+  defp closed_account?(%{is_closed: true}), do: true
+  defp closed_account?(_account), do: false
 
   defp format_label(:ofx), do: "OFX"
   defp format_label(:csv), do: "CSV"

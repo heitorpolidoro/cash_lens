@@ -24,7 +24,9 @@ defmodule CashLensWeb.ModalDefaultActionTest do
     "lib/cash_lens_web/components/reactivate_account_modal.ex" => 1,
     "lib/cash_lens_web/live/transaction_live/index.html.heex" => 2,
     "lib/cash_lens_web/live/reimbursement_live/index.ex" => 1,
-    "lib/cash_lens_web/live/import_live/index.ex" => 1,
+    # Confirm import, and the reactivation modal's "Sim, reativar e importar"
+    # (CL-122): reopening an account is reversible and the import only adds rows.
+    "lib/cash_lens_web/live/import_live/index.ex" => 2,
     "lib/cash_lens_web/live/credit_card_statement_live/index.ex" => 1
   }
 

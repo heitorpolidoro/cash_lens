@@ -1186,6 +1186,301 @@ defmodule CashLensWeb.ImportLiveTest do
     end
   end
 
+  describe "reactivating a closed account before importing (CL-122)" do
+    alias CashLens.Accounts
+    alias CashLens.Imports.ImportedFile
+    alias CashLens.Imports.ImportRun
+    alias CashLens.Repo
+    alias CashLens.Transactions.Transaction
+
+    setup %{account: account} do
+      before = session_names()
+      on_exit(fn -> Enum.each(new_sessions(before), &File.rm_rf!/1) end)
+
+      {:ok, sessions_before: before, account: close_account!(account)}
+    end
+
+    # Closes the account directly: the fixture holds a non-zero balance, which
+    # `Accounts.update_account/3` refuses to close (CL-119). A closed account
+    # with a balance is still a state the import flow must handle.
+    defp close_account!(account) do
+      {1, _} =
+        Repo.update_all(from(a in CashLens.Accounts.Account, where: a.id == ^account.id),
+          set: [is_closed: true]
+        )
+
+      %{account | is_closed: true}
+    end
+
+    defp closed?(account), do: Accounts.get_account!(user(), account.id).is_closed
+
+    defp account_transactions(account),
+      do: Repo.aggregate(from(t in Transaction, where: t.account_id == ^account.id), :count)
+
+    defp inspect_folder_file(view) do
+      view
+      |> element(~s(tr[data-path="bb/extrato.csv"] [data-role="inspect"]))
+      |> render_click()
+    end
+
+    test "a closed account is listed for a drop, marked as closed", %{
+      conn: conn,
+      account: account
+    } do
+      {:ok, view, _html} = live(conn, ~p"/imports")
+
+      drop_file(view, "bb_sample.csv", @bb_sample)
+
+      assert [option] = Enum.filter(account_options(view), &(&1 =~ account.name))
+      assert option =~ "encerrada"
+      assert has_element?(view, "#inspect-closed-badge", "Encerrada")
+      assert view |> element("#preview-new-count") |> render() |> extract_count() > 0
+    end
+
+    test "an open account's option carries no closed marker", %{conn: conn, account: account} do
+      {:ok, _} = Accounts.update_account(user(), account, %{is_closed: false})
+      {:ok, view, _html} = live(conn, ~p"/imports")
+
+      drop_file(view, "bb_sample.csv", @bb_sample)
+
+      assert [option] = Enum.filter(account_options(view), &(&1 =~ account.name))
+      refute option =~ "encerrada"
+      refute has_element?(view, "#inspect-closed-badge")
+    end
+
+    test "confirming a drop for a closed account opens the reactivation modal", %{
+      conn: conn,
+      account: account
+    } do
+      {:ok, view, _html} = live(conn, ~p"/imports")
+      counts_before = counts()
+
+      drop_file(view, "bb_sample.csv", @bb_sample)
+      view |> element("#confirm-import") |> render_click()
+
+      refute has_element?(view, "#inspect-drawer")
+      assert has_element?(view, "#reactivate-account-modal", "Reativar conta encerrada?")
+
+      assert has_element?(
+               view,
+               "#reactivate-account-modal",
+               "A conta Banco do Brasil · Conta Corrente está encerrada."
+             )
+
+      assert has_element?(view, "#confirm-reactivate-import[data-modal-default]")
+      assert closed?(account)
+      assert counts() == counts_before
+    end
+
+    test "confirming a folder file for a closed account opens the reactivation modal", %{
+      conn: conn,
+      root: root,
+      account: account
+    } do
+      dir = account_folder(root, "bb")
+      write_file(dir, "extrato.csv", @bb_sample)
+
+      {:ok, view, _html} = live(conn, ~p"/imports")
+      counts_before = counts()
+
+      inspect_folder_file(view)
+      assert has_element?(view, "#inspect-closed-badge", "Encerrada")
+
+      view |> element("#confirm-import") |> render_click()
+
+      refute has_element?(view, "#inspect-drawer")
+      assert has_element?(view, "#reactivate-account-modal", "Banco do Brasil · Conta Corrente")
+      assert closed?(account)
+      assert counts() == counts_before
+    end
+
+    test "confirming the reactivation reopens the account and imports the drop", %{
+      conn: conn,
+      account: account,
+      sessions_before: before
+    } do
+      {:ok, view, _html} = live(conn, ~p"/imports")
+
+      drop_file(view, "bb_sample.csv", @bb_sample)
+      expected = view |> element("#preview-new-count") |> render() |> extract_count()
+
+      view |> element("#confirm-import") |> render_click()
+      html = view |> element("#confirm-reactivate-import") |> render_click()
+
+      refute closed?(account)
+      assert account_transactions(account) == expected
+      assert [run] = Repo.all(ImportRun)
+      assert run.imported_count == expected
+      assert [_imported_file] = Repo.all(ImportedFile)
+
+      refute has_element?(view, "#reactivate-account-modal")
+      refute has_element?(view, "#inspect-drawer")
+      assert html =~ "#{expected} transações importadas"
+      assert staged_dirs(before) == []
+    end
+
+    test "confirming the reactivation reopens the account and imports the folder file", %{
+      conn: conn,
+      root: root,
+      account: account
+    } do
+      dir = account_folder(root, "bb")
+      write_file(dir, "extrato.csv", @bb_sample)
+
+      {:ok, view, _html} = live(conn, ~p"/imports")
+
+      inspect_folder_file(view)
+      expected = view |> element("#preview-new-count") |> render() |> extract_count()
+
+      view |> element("#confirm-import") |> render_click()
+      html = view |> element("#confirm-reactivate-import") |> render_click()
+
+      refute closed?(account)
+      assert account_transactions(account) == expected
+      assert [_run] = Repo.all(ImportRun)
+      assert Imports.get_imported_file_by_path(user(), "bb/extrato.csv")
+      refute has_element?(view, "#reactivate-account-modal")
+      assert has_element?(view, ~s(tr[data-path="bb/extrato.csv"][data-status="synced"]))
+      assert html =~ "#{expected} transações importadas"
+    end
+
+    test "cancelling the reactivation aborts the import and discards the drop", %{
+      conn: conn,
+      account: account,
+      sessions_before: before
+    } do
+      {:ok, view, _html} = live(conn, ~p"/imports")
+      counts_before = counts()
+
+      drop_file(view, "bb_sample.csv", @bb_sample)
+      view |> element("#confirm-import") |> render_click()
+      view |> element("#cancel-reactivate-import") |> render_click()
+
+      refute has_element?(view, "#reactivate-account-modal")
+      refute has_element?(view, "#inspect-drawer")
+      assert closed?(account)
+      assert counts() == counts_before
+      assert staged_dirs(before) == []
+    end
+
+    test "cancelling the reactivation of a folder file writes nothing", %{
+      conn: conn,
+      root: root,
+      account: account
+    } do
+      dir = account_folder(root, "bb")
+      write_file(dir, "extrato.csv", @bb_sample)
+
+      {:ok, view, _html} = live(conn, ~p"/imports")
+      counts_before = counts()
+
+      inspect_folder_file(view)
+      view |> element("#confirm-import") |> render_click()
+      view |> render_hook("cancel_reactivate_import", %{})
+
+      refute has_element?(view, "#reactivate-account-modal")
+      refute has_element?(view, "#inspect-drawer")
+      assert closed?(account)
+      assert counts() == counts_before
+    end
+
+    test "a folder file changed before the reactivation keeps the account closed", %{
+      conn: conn,
+      root: root,
+      account: account
+    } do
+      dir = account_folder(root, "bb")
+      file = write_file(dir, "extrato.csv", @bb_sample)
+
+      {:ok, view, _html} = live(conn, ~p"/imports")
+      counts_before = counts()
+
+      inspect_folder_file(view)
+      view |> element("#confirm-import") |> render_click()
+
+      File.write!(file, @other_sample)
+
+      html = view |> element("#confirm-reactivate-import") |> render_click()
+
+      assert html =~ "O arquivo mudou no disco."
+      assert closed?(account)
+      assert counts() == counts_before
+      refute has_element?(view, "#reactivate-account-modal")
+      assert has_element?(view, "#inspect-drawer")
+    end
+
+    test "a staged drop gone before the reactivation keeps the account closed", %{
+      conn: conn,
+      account: account,
+      sessions_before: before
+    } do
+      {:ok, view, _html} = live(conn, ~p"/imports")
+      counts_before = counts()
+
+      drop_file(view, "bb_sample.csv", @bb_sample)
+      view |> element("#confirm-import") |> render_click()
+
+      assert [dir] = staged_dirs(before)
+      File.rm_rf!(dir)
+
+      html = view |> element("#confirm-reactivate-import") |> render_click()
+
+      assert html =~ "O arquivo solto não está mais disponível. Solte-o novamente."
+      assert closed?(account)
+      assert counts() == counts_before
+      refute has_element?(view, "#reactivate-account-modal")
+    end
+
+    test "an account closed after the preview is caught at confirm time", %{
+      conn: conn,
+      account: account
+    } do
+      {:ok, _} = Accounts.update_account(user(), account, %{is_closed: false})
+      {:ok, view, _html} = live(conn, ~p"/imports")
+
+      drop_file(view, "bb_sample.csv", @bb_sample)
+      close_account!(account)
+
+      view |> element("#confirm-import") |> render_click()
+
+      assert has_element?(view, "#reactivate-account-modal")
+      assert account_transactions(account) == 0
+    end
+
+    test "an open account imports at once without the reactivation modal", %{
+      conn: conn,
+      root: root,
+      account: account
+    } do
+      {:ok, _} = Accounts.update_account(user(), account, %{is_closed: false})
+      dir = account_folder(root, "bb")
+      write_file(dir, "extrato.csv", @bb_sample)
+
+      {:ok, view, _html} = live(conn, ~p"/imports")
+
+      inspect_folder_file(view)
+      expected = view |> element("#preview-new-count") |> render() |> extract_count()
+
+      html = view |> element("#confirm-import") |> render_click()
+
+      refute html =~ ~s(id="reactivate-account-modal")
+      refute has_element?(view, "#reactivate-account-modal")
+      refute closed?(account)
+      assert account_transactions(account) == expected
+      assert html =~ "#{expected} transações importadas"
+    end
+
+    test "a stray reactivation event without a prompt does nothing", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/imports")
+      counts_before = counts()
+
+      render_hook(view, "confirm_reactivate_import", %{})
+
+      refute has_element?(view, "#reactivate-account-modal")
+      assert counts() == counts_before
+    end
+  end
+
   describe "installment regrouping after a confirmed import" do
     alias CashLens.Imports.ImportRun
     alias CashLens.Installments.InstallmentGroup
