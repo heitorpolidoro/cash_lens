@@ -727,14 +727,14 @@ defmodule CashLens.ForecastTest do
       %{account: account, cc_account: cc_account}
     end
 
-    test "starting_balance excludes credit card and closed accounts", %{
+    test "starting_balance includes closed non-card accounts and excludes credit cards", %{
       account: _account,
       cc_account: cc_account
     } do
       closed = account_fixture(%{balance: "2000.00", is_closed: true})
       projection = Forecast.project(CashLens.Tenancy.current_user())
 
-      assert Decimal.equal?(projection.starting_balance, "1000.00")
+      assert Decimal.equal?(projection.starting_balance, "3000.00")
       refute cc_account.is_credit_card == false
       assert closed.is_closed
     end

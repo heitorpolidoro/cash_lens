@@ -533,26 +533,34 @@ defmodule CashLensWeb.AccountLive.Index do
 
   defp load_accounts(socket) do
     user = socket.assigns.current_user
+    show_closed = socket.assigns.show_closed
     current_balances = current_balances_map(user)
 
     # One read of every account, in display order; the sections are cut from it
-    # so the closed-account warning needs no query of its own.
+    # so the closed-account warning and totals need no extra queries.
     accounts = Accounts.list_accounts(user)
-    visible = Enum.filter(accounts, &(socket.assigns.show_closed or not &1.is_closed))
 
-    {investment_accounts, bank_accounts} =
-      visible
+    {all_investment_accounts, all_bank_accounts} =
+      accounts
       |> Enum.reject(&(&1.is_credit_card or &1.is_order_ledger))
       |> Enum.split_with(& &1.is_investment)
+
+    investment_accounts = visible_accounts(all_investment_accounts, show_closed)
+    bank_accounts = visible_accounts(all_bank_accounts, show_closed)
+
+    credit_cards =
+      accounts
+      |> Enum.filter(& &1.is_credit_card)
+      |> visible_accounts(show_closed)
 
     socket
     |> assign(:current_balances, current_balances)
     |> assign(:closed_nonzero_accounts, closed_nonzero_accounts(accounts, current_balances))
     |> assign(:bank_accounts, bank_accounts)
     |> assign(:investment_accounts, investment_accounts)
-    |> assign(:credit_cards, Enum.filter(visible, & &1.is_credit_card))
-    |> assign(:bank_total, bank_total(bank_accounts, current_balances))
-    |> assign(:investment_total, bank_total(investment_accounts, current_balances))
+    |> assign(:credit_cards, credit_cards)
+    |> assign(:bank_total, bank_total(all_bank_accounts, current_balances))
+    |> assign(:investment_total, bank_total(all_investment_accounts, current_balances))
   end
 
   # Closed accounts still holding money, which closing now refuses (CL-119):
@@ -570,10 +578,11 @@ defmodule CashLensWeb.AccountLive.Index do
 
   defp closed_nonzero?(_account, _current_balances), do: false
 
+  defp visible_accounts(accounts, true), do: accounts
+  defp visible_accounts(accounts, false), do: Enum.reject(accounts, & &1.is_closed)
+
   defp bank_total(bank_accounts, current_balances) do
-    bank_accounts
-    |> Enum.reject(& &1.is_closed)
-    |> Enum.reduce(Decimal.new("0"), fn account, total ->
+    Enum.reduce(bank_accounts, Decimal.new("0"), fn account, total ->
       Decimal.add(total, current_balance(current_balances, account) || Decimal.new("0"))
     end)
   end

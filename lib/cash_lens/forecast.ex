@@ -976,7 +976,7 @@ defmodule CashLens.Forecast do
     balances_by_account = Map.new(latest_balances, &{&1.account_id, &1.final_balance})
 
     accounts
-    |> Enum.reject(&(&1.is_closed or &1.is_credit_card or &1.is_order_ledger))
+    |> Enum.reject(&(&1.is_credit_card or &1.is_order_ledger))
     |> Enum.reduce(Decimal.new("0"), fn account, acc ->
       balance = Map.get(balances_by_account, account.id, account.balance)
       Decimal.add(acc, balance)

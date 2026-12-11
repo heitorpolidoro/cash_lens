@@ -107,6 +107,7 @@ What Cash Lens does today, one short line per observable behavior, each with a `
 - The month screen at `/months/:year/:month` shows one month's panel. (`lib/cash_lens_web/live/month_live/show.ex`)
 - The month screen's Despesas show card-bill payments opened into their purchase categories (counted in the month of the payment), with the part the purchases do not explain in a "Cartão de Crédito (não detalhado)" row; a Pix line or card charge with linked Mercado Livre orders is opened again into its orders' categories, with what they do not explain in a "Mercado Livre (não detalhado)" row. (`lib/cash_lens/transactions.ex`) (CL-89)
 - In the month screen's comparison, a category row with an amount expands, in both panels at once, into each compared month's transactions behind it, and changing the compared months collapses every row. (`lib/cash_lens_web/live/month_live/show.ex`) (CL-95)
+- Closing an account only hides it from active lists; dashboard totals, forecast starting balance, account totals, balance rebuilds, and balance healing include closed non-card, non-order-ledger accounts identically to open ones. (`test/cash_lens/closed_account_neutrality_test.exs`) (CL-120)
 
 ## Automation Center
 - The Automation Center at `/automation` has a transfers tab (default) and an exclusions tab, chosen by the `tab` query param. (`lib/cash_lens_web/live/automation_live/index.ex`)

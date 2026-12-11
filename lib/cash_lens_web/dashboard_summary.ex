@@ -54,10 +54,11 @@ defmodule CashLensWeb.DashboardSummary do
     historical =
       generate_historical_series(start_y, start_m, historical_balances, historical_summary)
 
-    # Credit card, order-ledger and closed accounts are excluded from the dashboard listing.
-    accounts_with_data =
+    # Credit card and order-ledger accounts never count as cash; closed accounts
+    # still count in totals and are only hidden from the visible "Minhas Contas" list.
+    cash_accounts =
       all_accounts
-      |> Enum.reject(&(&1.is_credit_card or &1.is_order_ledger or &1.is_closed))
+      |> Enum.reject(&(&1.is_credit_card or &1.is_order_ledger))
       |> Enum.map(fn account ->
         balance = Enum.find(latest_balances, &(&1.account_id == account.id))
 
@@ -73,9 +74,11 @@ defmodule CashLensWeb.DashboardSummary do
         }
       end)
 
-    # "Saldo Atual" excludes credit cards and closed accounts (already filtered out)
+    accounts_with_data = Enum.reject(cash_accounts, & &1.account.is_closed)
+
+    # "Saldo Atual" includes all non-credit-card, non-order-ledger accounts (open and closed).
     total_balance =
-      Enum.reduce(accounts_with_data, Decimal.new("0"), fn a, acc ->
+      Enum.reduce(cash_accounts, Decimal.new("0"), fn a, acc ->
         Decimal.add(acc, a.display_balance)
       end)
 

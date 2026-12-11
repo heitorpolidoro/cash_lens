@@ -326,7 +326,7 @@ defmodule CashLens.Accounting do
       )
 
     {start_year, start_month} = rebuild_start_period(account, oldest_tx)
-    {end_year, end_month} = rebuild_end_period(user, account, {start_year, start_month})
+    {end_year, end_month} = rebuild_end_period({start_year, start_month})
 
     # Calculate the first month's balance
     case calculate_monthly_balance(user, account_id, start_year, start_month) do
@@ -351,29 +351,10 @@ defmodule CashLens.Accounting do
 
   defp rebuild_start_period(_account, tx), do: {tx.date.year, tx.date.month}
 
-  # The last month to rebuild: the current month, or the newest transaction's when
-  # the account is closed. Never earlier than the start.
-  defp rebuild_end_period(user, account, start_period) do
-    end_period =
-      if account.is_closed do
-        newest_tx =
-          Repo.one(
-            from t in Ownership.scope(Transaction, user),
-              where: t.account_id == ^account.id,
-              order_by: [desc: t.date],
-              limit: 1
-          )
-
-        case newest_tx do
-          nil -> start_period
-          tx -> {tx.date.year, tx.date.month}
-        end
-      else
-        today = Date.utc_today()
-        {today.year, today.month}
-      end
-
-    max(end_period, start_period)
+  # The last month to rebuild: the current month, never earlier than the start.
+  defp rebuild_end_period(start_period) do
+    today = Date.utc_today()
+    max({today.year, today.month}, start_period)
   end
 
   @doc """
@@ -526,9 +507,9 @@ defmodule CashLens.Accounting do
   end
 
   @doc """
-  Rebuilds the balance chain of every open account that has no balance row for
-  the current month. One set-based query finds them, so the cost does not grow
-  with the number of accounts; closed accounts are ignored.
+  Rebuilds the balance chain of every non-order-ledger account (open or closed)
+  that has no balance row for the current month. One set-based query finds them,
+  so the cost does not grow with the number of accounts.
 
   `list_latest_balances/1` and `get_historical_balances/1` run this themselves;
   a caller that already ran it passes `heal: false` to skip the repeat.
@@ -540,7 +521,7 @@ defmodule CashLens.Accounting do
       Repo.all(
         from a in Ownership.scope(Account, user),
           as: :account,
-          where: a.is_closed == false and a.is_order_ledger == false,
+          where: a.is_order_ledger == false,
           where:
             not exists(
               from b in Ownership.scope(Balance, user),

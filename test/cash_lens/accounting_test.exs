@@ -294,7 +294,7 @@ defmodule CashLens.AccountingTest do
       refute current_month_balance(acc.id)
     end
 
-    test "a closed account missing its balance is not rebuilt" do
+    test "a closed non-order-ledger account missing its balance is rebuilt" do
       # Closing requires a zero balance (CL-119), so the non-zero closed
       # account is created closed.
       acc = account_fixture(balance: "100", is_closed: true)
@@ -303,7 +303,7 @@ defmodule CashLens.AccountingTest do
 
       Accounting.list_latest_balances(user())
 
-      refute current_month_balance(acc.id)
+      assert current_month_balance(acc.id)
     end
 
     test "accounts passed in are attached without reading accounts again" do
@@ -352,7 +352,8 @@ defmodule CashLens.AccountingTest do
       assert Decimal.equal?(latest.final_balance, "500")
     end
 
-    test "stops generating balance records at the last transaction month if the account is closed" do
+    test "generates balance records through the current month even if the account is closed" do
+      today = Date.utc_today()
       # Created closed: closing a non-zero account is refused (CL-119).
       acc = account_fixture(balance: "1000", is_closed: true)
       transaction_fixture(%{account_id: acc.id, date: ~D[2026-01-10], amount: "-100"})
@@ -360,14 +361,15 @@ defmodule CashLens.AccountingTest do
 
       assert :ok = Accounting.rebuild_account_balances(user(), acc.id)
 
-      # Should have balances for Jan (1) and Feb (2) only
       balances =
         Repo.all(
           from b in Balance, where: b.account_id == ^acc.id, order_by: [asc: b.year, asc: b.month]
         )
 
       months = Enum.map(balances, &{&1.year, &1.month})
-      assert months == [{2026, 1}, {2026, 2}]
+      assert List.first(months) == {2026, 1}
+      assert List.last(months) == {today.year, today.month}
+      assert Decimal.equal?(List.last(balances).final_balance, "700")
     end
 
     test "deletes existing balances and rebuilds them with the new initial balance" do

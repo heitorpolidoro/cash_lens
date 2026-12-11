@@ -4,7 +4,10 @@ defmodule CashLensWeb.DashboardLimitTest do
   defp user, do: CashLens.Repo.get!(CashLens.Users.User, CashLens.Repo.current_user_id())
 
   alias CashLens.Accounting
+  alias CashLens.Accounting.Balance
+  alias CashLens.Repo
   alias CashLens.Transactions
+  import Ecto.Query, only: [from: 2]
   import CashLens.AccountsFixtures
   import CashLens.AccountingFixtures
   import CashLens.TransactionsFixtures
@@ -13,22 +16,32 @@ defmodule CashLensWeb.DashboardLimitTest do
     setup do
       account = account_fixture(is_closed: true)
 
-      # Create 15 months of data: 2025-01 to 2026-03
-      for year <- 2025..2026, month <- 1..12 do
-        if year == 2025 or (year == 2026 and month <= 3) do
-          balance_fixture(%{
-            account_id: account.id,
-            year: year,
-            month: month,
-            final_balance: "100.00"
-          })
+      periods =
+        for year <- 2025..2026,
+            month <- 1..12,
+            year == 2025 or (year == 2026 and month <= 3),
+            do: {year, month}
 
-          transaction_fixture(%{
-            account_id: account.id,
-            amount: "50.00",
-            date: Date.new!(year, month, 1)
-          })
-        end
+      # Create 15 months of transactions: 2025-01 to 2026-03
+      for {year, month} <- periods do
+        transaction_fixture(%{
+          account_id: account.id,
+          amount: "50.00",
+          date: Date.new!(year, month, 1)
+        })
+      end
+
+      # Replace auto-rebuilt balances (which extend through today) with the exact
+      # 15-month fixture window so the limit test asserts 2025-04..2026-03.
+      Repo.delete_all(from b in Balance, where: b.account_id == ^account.id)
+
+      for {year, month} <- periods do
+        balance_fixture(%{
+          account_id: account.id,
+          year: year,
+          month: month,
+          final_balance: "100.00"
+        })
       end
 
       %{account: account}
@@ -38,7 +51,8 @@ defmodule CashLensWeb.DashboardLimitTest do
       results =
         Accounting.get_historical_balances(
           CashLens.Repo.get!(CashLens.Users.User, CashLens.Repo.current_user_id()),
-          limit: 12
+          limit: 12,
+          heal: false
         )
 
       assert length(results) == 12

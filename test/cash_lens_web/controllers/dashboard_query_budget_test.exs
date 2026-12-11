@@ -27,6 +27,7 @@ defmodule CashLensWeb.DashboardQueryBudgetTest do
   import CashLens.TransactionsFixtures
   import Ecto.Query, only: [from: 2]
 
+  alias CashLens.Accounting
   alias CashLens.Accounting.Balance
   alias CashLens.Installments
   alias CashLens.QueryCounter
@@ -121,15 +122,16 @@ defmodule CashLensWeb.DashboardQueryBudgetTest do
     build_statements(accounts, this_month)
     build_installment_groups(accounts, today, this_month)
     build_recurring_items(categories, today)
+    Accounting.rebuild_account_balances(user(), accounts.closed.id)
 
     # The balances are not written by hand: `Transactions.create_transaction/1`
     # recalculates the account's chain up to the current month, which is how
     # they appear in the real database too. What matters to the budget is that
-    # every open account ends up with a balance for the current month, because
-    # `Accounting.ensure_active_balances_healed/0` rebuilds the whole chain of
-    # any open account missing one — self-healing work the dashboard does not
-    # normally do, and which would drown the cost this budget measures. So it
-    # is checked rather than assumed.
+    # every non-order-ledger account (open or closed) ends up with a balance
+    # for the current month, because `Accounting.heal_active_balances/1`
+    # rebuilds the whole chain of any account missing one — self-healing work
+    # the dashboard does not normally do, and which would drown the cost this
+    # budget measures. So it is checked rather than assumed.
     assert_current_month_balances(accounts, this_month)
 
     %{today: today}
@@ -211,15 +213,21 @@ defmodule CashLensWeb.DashboardQueryBudgetTest do
         }),
       cash_a: account_fixture(%{name: "Conta Corrente", balance: "2500.00"}),
       cash_b: account_fixture(%{name: "Investimentos", balance: "900.00", is_investment: true}),
-      # A closed account, because the dashboard has to skip one: it is left out
-      # of "Minhas Contas" and out of the self-healing probe's active-account
-      # list. Its presence is what proves those exclusions are being taken.
+      # A closed account: left out of "Minhas Contas" while keeping a
+      # current-month balance row so totals stay aligned without triggering
+      # self-healing on steady-state renders.
       closed: account_fixture(%{name: "Conta Encerrada", is_closed: true})
     }
   end
 
   defp assert_current_month_balances(accounts, this_month) do
-    for account <- [accounts.card_a, accounts.card_b, accounts.cash_a, accounts.cash_b] do
+    for account <- [
+          accounts.card_a,
+          accounts.card_b,
+          accounts.cash_a,
+          accounts.cash_b,
+          accounts.closed
+        ] do
       assert Repo.exists?(
                from(b in Balance,
                  where:

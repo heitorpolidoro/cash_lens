@@ -303,9 +303,15 @@ defmodule CashLensWeb.AccountLiveTest do
     end
 
     test "the warning reads the latest calculated balance, not the initial one", %{conn: conn} do
+      today = Date.utc_today()
       closed = account_fixture(%{name: "Zerada Pelo Saldo", balance: "50.00", is_closed: true})
 
-      CashLens.AccountingFixtures.balance_fixture(%{account_id: closed.id, final_balance: "0"})
+      CashLens.AccountingFixtures.balance_fixture(%{
+        account_id: closed.id,
+        year: today.year,
+        month: today.month,
+        final_balance: "0"
+      })
 
       {:ok, live, _html} = live(conn, ~p"/accounts")
 
@@ -361,6 +367,71 @@ defmodule CashLensWeb.AccountLiveTest do
       {:ok, live, _html} = live(conn, ~p"/accounts")
 
       refute has_element?(live, "#closed-nonzero-warning")
+    end
+
+    test "includes closed bank and investment accounts in section totals regardless of show_closed",
+         %{conn: conn} do
+      user = CashLens.Tenancy.current_user()
+      today = Date.utc_today()
+
+      _open_bank = account_fixture(%{name: "Open Bank", balance: "1000.00"})
+      closed_bank = account_fixture(%{name: "Closed Bank", balance: "300.00", is_closed: true})
+
+      _open_inv = account_fixture(%{name: "Open Invest", balance: "2000.00", is_investment: true})
+
+      closed_inv =
+        account_fixture(%{
+          name: "Closed Invest",
+          balance: "500.00",
+          is_investment: true,
+          is_closed: true
+        })
+
+      {:ok, live, _html} = live(conn, ~p"/accounts")
+
+      refute has_element?(live, "#account-#{closed_bank.id}")
+      refute has_element?(live, "#account-#{closed_inv.id}")
+      assert live |> element("#bank-accounts-total") |> render() =~ "1.300,00"
+      assert live |> element("#investment-accounts-total") |> render() =~ "2.500,00"
+
+      # Agrees with DashboardSummary and Accounting.get_historical_balances/2
+      summary = CashLensWeb.DashboardSummary.build(user, today)
+      latest_historical = user |> CashLens.Accounting.get_historical_balances() |> List.last()
+
+      assert Decimal.equal?(summary.total_balance, Decimal.new("3800.00"))
+      assert Decimal.equal?(latest_historical.final_balance, Decimal.new("3800.00"))
+
+      # Toggling show_closed reveals the cards without changing the totals
+      live |> form("#show-closed-form") |> render_change(%{"show_closed" => "true"})
+
+      assert has_element?(live, "#account-#{closed_bank.id}")
+      assert has_element?(live, "#account-#{closed_inv.id}")
+      assert live |> element("#bank-accounts-total") |> render() =~ "1.300,00"
+      assert live |> element("#investment-accounts-total") |> render() =~ "2.500,00"
+    end
+
+    test "toggling archive on a zero-balance account leaves #bank-accounts-total unchanged", %{
+      conn: conn
+    } do
+      _open = account_fixture(%{name: "Main Bank", balance: "1000.00"})
+      zero = account_fixture(%{name: "Zero Bank", balance: "0.00"})
+
+      {:ok, live, _html} = live(conn, ~p"/accounts")
+      assert live |> element("#bank-accounts-total") |> render() =~ "1.000,00"
+
+      live
+      |> element(~s(#account-#{zero.id} button[phx-click="toggle_archive"]))
+      |> render_click()
+
+      assert live |> element("#bank-accounts-total") |> render() =~ "1.000,00"
+
+      live |> form("#show-closed-form") |> render_change(%{"show_closed" => "true"})
+
+      live
+      |> element(~s(#account-#{zero.id} button[phx-click="toggle_archive"]))
+      |> render_click()
+
+      assert live |> element("#bank-accounts-total") |> render() =~ "1.000,00"
     end
   end
 
