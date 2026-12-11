@@ -16,6 +16,7 @@ defmodule CashLensWeb.AccountLive.Index do
   alias CashLens.Categories
   alias CashLens.Transactions
   alias CashLensWeb.AccountLive.FormComponent
+  alias CashLensWeb.ReactivateAccountModal
 
   @impl true
   def render(assigns) do
@@ -281,6 +282,14 @@ defmodule CashLensWeb.AccountLive.Index do
         </.form>
       </div>
     </.modal>
+
+    <.live_component
+      :if={@reactivate_accounts != []}
+      module={ReactivateAccountModal}
+      id="reactivate-account-modal-component"
+      current_user={@current_user}
+      entries={@reactivate_accounts}
+    />
     """
   end
 
@@ -480,6 +489,7 @@ defmodule CashLensWeb.AccountLive.Index do
      |> assign(:page_title, "Contas")
      |> assign(:confirm_modal, nil)
      |> assign(:update_balance_modal, nil)
+     |> assign(:reactivate_accounts, [])
      |> assign(:show_closed, false)
      |> assign(:return_to, nil)
      |> assign(:form_action, nil)
@@ -704,11 +714,51 @@ defmodule CashLensWeb.AccountLive.Index do
 
   @impl true
   def handle_info({:account_saved, account, action}, socket) do
+    handle_info({:account_saved, account, action, false}, socket)
+  end
+
+  @impl true
+  def handle_info({:account_saved, account, action, balance_changed?}, socket) do
+    socket =
+      socket
+      |> put_flash(:success, saved_flash(action))
+      |> load_accounts()
+
+    socket =
+      if balance_changed?,
+        do: ReactivateAccountModal.queue(socket, [account.id]),
+        else: socket
+
+    socket =
+      if socket.assigns.reactivate_accounts != [] do
+        push_patch(socket, to: ~p"/accounts")
+      else
+        return_from_form(socket, account)
+      end
+
+    {:noreply, socket}
+  end
+
+  @impl true
+  def handle_info({:account_reactivated, account}, socket) do
     {:noreply,
      socket
-     |> put_flash(:success, saved_flash(action))
+     |> ReactivateAccountModal.pop(account.id)
      |> load_accounts()
-     |> return_from_form(account)}
+     |> put_flash(:success, "Conta #{account.name} reativada e saldos recalculados.")}
+  end
+
+  @impl true
+  def handle_info({:account_reactivation_dismissed, account_id}, socket) do
+    {:noreply, ReactivateAccountModal.pop(socket, account_id)}
+  end
+
+  @impl true
+  def handle_info({:account_reactivation_error, message}, socket) do
+    {:noreply,
+     socket
+     |> ReactivateAccountModal.pop_head()
+     |> put_flash(:error, message)}
   end
 
   defp saved_flash(:new), do: "Conta criada com sucesso"
@@ -765,11 +815,12 @@ defmodule CashLensWeb.AccountLive.Index do
     |> put_flash(:error, "Já existe uma transação idêntica registrada.")
   end
 
-  defp apply_transaction_result(socket, {:ok, _transaction}) do
+  defp apply_transaction_result(socket, {:ok, transaction}) do
     socket
     |> assign(:update_balance_modal, nil)
     |> load_accounts()
     |> put_flash(:success, "Rendimento registrado com sucesso.")
+    |> ReactivateAccountModal.queue([transaction.account_id])
   end
 
   defp apply_transaction_result(socket, {:error, :category_not_found}) do

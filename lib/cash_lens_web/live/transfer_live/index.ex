@@ -10,6 +10,7 @@ defmodule CashLensWeb.TransferLive.Index do
 
   alias CashLens.Accounts
   alias CashLens.Transactions
+  alias CashLensWeb.ReactivateAccountModal
 
   @tabs ~w(pending history)
 
@@ -23,6 +24,7 @@ defmodule CashLensWeb.TransferLive.Index do
      |> assign(:link_candidates, [])
      |> assign(:mirror_origin, nil)
      |> assign(:mirror_form, to_form(%{}))
+     |> assign(:reactivate_accounts, [])
      |> assign(:accounts, Accounts.list_active_accounts(socket.assigns.current_user))
      |> load_data()}
   end
@@ -37,9 +39,17 @@ defmodule CashLensWeb.TransferLive.Index do
 
   @impl true
   def handle_event("confirm_pair", %{"a" => id_a, "b" => id_b}, socket) do
-    case Transactions.link_transfer_pair(socket.assigns.current_user, id_a, id_b) do
+    user = socket.assigns.current_user
+
+    case Transactions.link_transfer_pair(user, id_a, id_b) do
       {:ok, _} ->
-        {:noreply, socket |> put_flash(:success, "Transferência vinculada!") |> load_data()}
+        account_ids = transaction_account_ids(user, [id_a, id_b])
+
+        {:noreply,
+         socket
+         |> put_flash(:success, "Transferência vinculada!")
+         |> load_data()
+         |> ReactivateAccountModal.queue(account_ids)}
 
       {:error, :not_found} ->
         {:noreply, put_flash(socket, :error, "Transação não encontrada.")}
@@ -48,6 +58,11 @@ defmodule CashLensWeb.TransferLive.Index do
 
   @impl true
   def handle_event("confirm_all", _params, socket) do
+    account_ids =
+      Enum.flat_map(socket.assigns.suggestions, fn {out, inc} ->
+        [out.account_id, inc.account_id]
+      end)
+
     Enum.each(socket.assigns.suggestions, fn {out, inc} ->
       Transactions.link_transfer_pair(socket.assigns.current_user, out.id, inc.id)
     end)
@@ -55,7 +70,10 @@ defmodule CashLensWeb.TransferLive.Index do
     count = length(socket.assigns.suggestions)
 
     {:noreply,
-     socket |> put_flash(:success, "#{count} transferências vinculadas!") |> load_data()}
+     socket
+     |> put_flash(:success, "#{count} transferências vinculadas!")
+     |> load_data()
+     |> ReactivateAccountModal.queue(account_ids)}
   end
 
   @impl true
@@ -76,17 +94,19 @@ defmodule CashLensWeb.TransferLive.Index do
 
   @impl true
   def handle_event("link_candidate", %{"id" => candidate_id}, socket) do
-    case Transactions.link_transfer_pair(
-           socket.assigns.current_user,
-           socket.assigns.link_origin.id,
-           candidate_id
-         ) do
+    user = socket.assigns.current_user
+    origin = socket.assigns.link_origin
+
+    case Transactions.link_transfer_pair(user, origin.id, candidate_id) do
       {:ok, _} ->
+        account_ids = [origin.account_id | transaction_account_ids(user, [candidate_id])]
+
         {:noreply,
          socket
          |> close_modals()
          |> put_flash(:success, "Transferência vinculada!")
-         |> load_data()}
+         |> load_data()
+         |> ReactivateAccountModal.queue(account_ids)}
 
       {:error, :not_found} ->
         {:noreply, socket |> close_modals() |> put_flash(:error, "Transação não encontrada.")}
@@ -109,17 +129,20 @@ defmodule CashLensWeb.TransferLive.Index do
 
   @impl true
   def handle_event("create_mirror", %{"account_id" => account_id}, socket) do
+    origin = socket.assigns.mirror_origin
+
     case Transactions.create_mirror_transaction(
            socket.assigns.current_user,
-           socket.assigns.mirror_origin.id,
+           origin.id,
            account_id
          ) do
-      {:ok, _mirror} ->
+      {:ok, mirror} ->
         {:noreply,
          socket
          |> close_modals()
          |> put_flash(:success, "Transação espelho criada e vinculada!")
-         |> load_data()}
+         |> load_data()
+         |> ReactivateAccountModal.queue([origin.account_id, mirror.account_id])}
 
       {:error, reason} ->
         {:noreply, socket |> close_modals() |> put_flash(:error, mirror_error_message(reason))}
@@ -140,6 +163,38 @@ defmodule CashLensWeb.TransferLive.Index do
       {:error, :not_found} ->
         {:noreply, put_flash(socket, :error, "Transferência não encontrada.")}
     end
+  end
+
+  @impl true
+  def handle_info({:account_reactivated, account}, socket) do
+    {:noreply,
+     socket
+     |> ReactivateAccountModal.pop(account.id)
+     |> assign(:accounts, Accounts.list_active_accounts(socket.assigns.current_user))
+     |> load_data()
+     |> put_flash(:success, "Conta #{account.name} reativada e saldos recalculados.")}
+  end
+
+  @impl true
+  def handle_info({:account_reactivation_dismissed, account_id}, socket) do
+    {:noreply, ReactivateAccountModal.pop(socket, account_id)}
+  end
+
+  @impl true
+  def handle_info({:account_reactivation_error, message}, socket) do
+    {:noreply,
+     socket
+     |> ReactivateAccountModal.pop_head()
+     |> put_flash(:error, message)}
+  end
+
+  defp transaction_account_ids(user, ids) do
+    Enum.map(ids, fn id ->
+      case Transactions.get_transaction(user, id) do
+        %{account_id: account_id} -> account_id
+        _ -> nil
+      end
+    end)
   end
 
   defp mirror_error_message(:same_account),
@@ -473,6 +528,14 @@ defmodule CashLensWeb.TransferLive.Index do
           </.form>
         </div>
       </.modal>
+
+      <.live_component
+        :if={@reactivate_accounts != []}
+        module={ReactivateAccountModal}
+        id="reactivate-account-modal-component"
+        current_user={@current_user}
+        entries={@reactivate_accounts}
+      />
     </div>
     """
   end

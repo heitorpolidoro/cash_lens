@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CL-121 — Modal de Reativação de Conta Encerrada</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+</head>
+<body class="bg-slate-50 text-slate-900 min-h-screen antialiased">
+  <div class="max-w-5xl mx-auto px-4 py-8 space-y-6">
+    <!-- Header -->
+    <header class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200">
+      <div>
+        <span class="text-[11px] font-black uppercase tracking-widest text-indigo-600">CL-121 · Mockup Interativo</span>
+        <h1 class="text-2xl font-black tracking-tight mt-0.5">Reativação de Conta Encerrada</h1>
+        <p class="text-xs text-slate-500 mt-1">
+          Modal reutilizável exibido após mutações manuais que deixam uma conta encerrada com saldo diferente de zero.
+        </p>
+      </div>
+      <button
+        id="btn-reset"
+        type="button"
+        class="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold rounded-xl border border-slate-300 bg-white hover:bg-slate-100 transition cursor-pointer"
+      >
+        <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i>
+        Reiniciar Cenários
+      </button>
+    </header>
+
+    <!-- Scenario Triggers -->
+    <section class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
+      <div>
+        <h2 class="text-xs font-black uppercase tracking-wider text-slate-500">Testar Gatilhos por Tela</h2>
+        <p class="text-xs text-slate-500 mt-0.5">Clique em qualquer cenário abaixo para simular a mutação e observar o comportamento do modal.</p>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <button
+          id="trigger-tx"
+          type="button"
+          class="text-left p-3.5 rounded-2xl border border-slate-200 hover:border-indigo-500 hover:bg-indigo-50/40 transition cursor-pointer space-y-1"
+        >
+          <div class="flex items-center gap-2 text-indigo-600 font-black text-xs">
+            <i data-lucide="receipt" class="w-4 h-4"></i>
+            TransactionLive
+          </div>
+          <p class="text-[11px] text-slate-600 leading-snug">
+            Criar transação manual de <strong>+R$ 150,00</strong> na conta encerrada <em>BB RF Simples</em>.
+          </p>
+        </button>
+
+        <button
+          id="trigger-transfer"
+          type="button"
+          class="text-left p-3.5 rounded-2xl border border-slate-200 hover:border-indigo-500 hover:bg-indigo-50/40 transition cursor-pointer space-y-1"
+        >
+          <div class="flex items-center gap-2 text-indigo-600 font-black text-xs">
+            <i data-lucide="arrow-left-right" class="w-4 h-4"></i>
+            TransferLive (Fila 2 contas)
+          </div>
+          <p class="text-[11px] text-slate-600 leading-snug">
+            Vincular transferência entre duas contas encerradas (<em>BB RF Simples</em> e <em>Poupança Itaú</em>).
+          </p>
+        </button>
+
+        <button
+          id="trigger-balance"
+          type="button"
+          class="text-left p-3.5 rounded-2xl border border-slate-200 hover:border-indigo-500 hover:bg-indigo-50/40 transition cursor-pointer space-y-1"
+        >
+          <div class="flex items-center gap-2 text-indigo-600 font-black text-xs">
+            <i data-lucide="sliders-horizontal" class="w-4 h-4"></i>
+            BalanceLive / Accounts
+          </div>
+          <p class="text-[11px] text-slate-600 leading-snug">
+            Ajustar saldo de <em>Poupança Itaú</em> (encerrada) para <strong>R$ 42,50</strong>.
+          </p>
+        </button>
+
+        <button
+          id="trigger-zero"
+          type="button"
+          class="text-left p-3.5 rounded-2xl border border-slate-200 hover:border-emerald-500 hover:bg-emerald-50/40 transition cursor-pointer space-y-1"
+        >
+          <div class="flex items-center gap-2 text-emerald-700 font-black text-xs">
+            <i data-lucide="check-circle-2" class="w-4 h-4"></i>
+            Saldo Zero (Sem Modal)
+          </div>
+          <p class="text-[11px] text-slate-600 leading-snug">
+            Excluir lançamento que zera a conta encerrada <em>Carteira Antiga</em> (não abre modal).
+          </p>
+        </button>
+      </div>
+    </section>
+
+    <!-- Accounts State Preview -->
+    <section class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+      <div class="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
+        <h2 class="text-xs font-black uppercase tracking-wider text-slate-500">Estado Atual das Contas</h2>
+        <span class="text-[11px] text-slate-400">Atualiza em tempo real ao confirmar ou cancelar o modal</span>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="w-full text-xs">
+          <thead class="bg-slate-50 text-slate-500 uppercase text-[10px] tracking-wider">
+            <tr>
+              <th class="text-left px-5 py-3">Conta</th>
+              <th class="text-left px-5 py-3">Banco</th>
+              <th class="text-left px-5 py-3">Status</th>
+              <th class="text-right px-5 py-3">Saldo Atual</th>
+              <th class="text-right px-5 py-3">Cadeia de Saldos</th>
+            </tr>
+          </thead>
+          <tbody id="accounts-tbody" class="divide-y divide-slate-100"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <!-- Flash Toast -->
+  <div id="flash-toast" class="hidden fixed bottom-5 right-5 z-50 max-w-sm">
+    <div id="flash-box" class="flex items-center gap-3 px-4 py-3 rounded-2xl shadow-lg text-xs font-bold">
+      <span id="flash-text"></span>
+    </div>
+  </div>
+
+  <!-- Reusable Reactivation Confirmation Modal (#reactivate-account-modal) -->
+  <div
+    id="reactivate-account-modal"
+    class="hidden fixed inset-0 z-40 flex items-center justify-center p-4"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="modal-title"
+  >
+    <!-- Backdrop -->
+    <div id="modal-backdrop" class="fixed inset-0 bg-black/40 backdrop-blur-sm"></div>
+
+    <!-- Modal Box -->
+    <div class="relative z-10 w-full max-w-lg bg-white border border-slate-200 rounded-3xl shadow-2xl p-8">
+      <button
+        id="modal-close-x"
+        type="button"
+        aria-label="Fechar"
+        class="absolute right-4 top-4 w-8 h-8 rounded-full flex items-center justify-center text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition cursor-pointer"
+      >
+        <i data-lucide="x" class="w-4 h-4"></i>
+      </button>
+
+      <div class="text-center">
+        <div class="w-16 h-16 bg-amber-100 text-amber-600 rounded-full flex items-center justify-center mx-auto mb-5">
+          <i data-lucide="refresh-cw" class="w-8 h-8"></i>
+        </div>
+
+        <span
+          id="modal-queue-badge"
+          class="hidden inline-block mb-2 px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[10px] font-black uppercase tracking-wider"
+        ></span>
+
+        <h2 id="modal-title" class="text-2xl font-black text-slate-900 mb-2">
+          Reativar conta encerrada?
+        </h2>
+
+        <p class="text-sm text-slate-600 mb-5 leading-relaxed">
+          A conta <strong id="modal-account-name" class="text-slate-900"></strong>
+          (<span id="modal-account-bank"></span>) está encerrada, mas ficou com saldo de
+          <strong id="modal-account-balance" class="font-mono text-slate-900"></strong>.
+        </p>
+
+        <div class="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 text-xs text-slate-500 mb-7 text-left flex items-start gap-2.5">
+          <i data-lucide="info" class="w-4 h-4 text-indigo-500 shrink-0 mt-0.5"></i>
+          <span>
+            Ao reativar, a conta voltará a ficar ativa (<code>is_closed: false</code>) e seus saldos mensais serão recalculados até o mês atual.
+          </span>
+        </div>
+
+        <div class="flex flex-col sm:flex-row gap-3">
+          <button
+            id="modal-confirm-btn"
+            type="button"
+            class="flex-1 py-3 px-4 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm shadow-md shadow-indigo-200 transition cursor-pointer"
+          >
+            Sim, Reativar Conta
+          </button>
+          <button
+            id="modal-dismiss-btn"
+            type="button"
+            class="flex-1 py-3 px-4 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-sm transition cursor-pointer"
+          >
+            Manter Encerrada
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const initialAccounts = [
+      { id: "acc-1", name: "BB RF Simples Cashback", bank: "Banco do Brasil", is_closed: true, balance: 0.0, rebuilt: "Até último lançamento" },
+      { id: "acc-2", name: "Poupança Itaú", bank: "Itaú", is_closed: true, balance: 0.0, rebuilt: "Até último lançamento" },
+      { id: "acc-3", name: "Carteira Antiga", bank: "Dinheiro", is_closed: true, balance: 50.0, rebuilt: "Até último lançamento" },
+      { id: "acc-4", name: "Conta Corrente", bank: "Banco do Brasil", is_closed: false, balance: 2450.0, rebuilt: "Até mês atual" }
+    ];
+
+    let accounts = [];
+    let queue = [];
+    let queueTotal = 0;
+    let queueIndex = 0;
+    let flashTimer = null;
+
+    function formatBRL(val) {
+      return val.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+    }
+
+    function showFlash(message, kind) {
+      const toast = document.getElementById("flash-toast");
+      const box = document.getElementById("flash-box");
+      const text = document.getElementById("flash-text");
+      text.textContent = message;
+      box.className = "flex items-center gap-3 px-4 py-3 rounded-2xl shadow-lg text-xs font-bold " + (
+        kind === "success" ? "bg-emerald-600 text-white" : "bg-slate-800 text-white"
+      );
+      toast.classList.remove("hidden");
+      clearTimeout(flashTimer);
+      flashTimer = setTimeout(() => toast.classList.add("hidden"), 3500);
+    }
+
+    function renderAccounts() {
+      const tbody = document.getElementById("accounts-tbody");
+      tbody.innerHTML = accounts.map(acc => {
+        const statusBadge = acc.is_closed
+          ? '<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-slate-200 text-slate-600">Encerrada</span>'
+          : '<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-emerald-100 text-emerald-700">Ativa</span>';
+        const balanceColor = acc.balance !== 0 && acc.is_closed ? "text-amber-600 font-black" : "text-slate-900 font-bold";
+        return `
+          <tr class="${acc.is_closed ? "bg-slate-50/60" : ""}">
+            <td class="px-5 py-3 font-bold text-slate-900">${acc.name}</td>
+            <td class="px-5 py-3 text-slate-500">${acc.bank}</td>
+            <td class="px-5 py-3">${statusBadge}</td>
+            <td class="px-5 py-3 text-right font-mono ${balanceColor}">${formatBRL(acc.balance)}</td>
+            <td class="px-5 py-3 text-right text-slate-500">${acc.rebuilt}</td>
+          </tr>
+        `;
+      }).join("");
+    }
+
+    function renderModal() {
+      const modal = document.getElementById("reactivate-account-modal");
+      if (queue.length === 0) {
+        modal.classList.add("hidden");
+        return;
+      }
+      const entry = queue[0];
+      document.getElementById("modal-account-name").textContent = entry.name;
+      document.getElementById("modal-account-bank").textContent = entry.bank;
+      document.getElementById("modal-account-balance").textContent = formatBRL(entry.balance);
+
+      const badge = document.getElementById("modal-queue-badge");
+      if (queueTotal > 1) {
+        badge.textContent = `Conta ${queueIndex} de ${queueTotal}`;
+        badge.classList.remove("hidden");
+      } else {
+        badge.classList.add("hidden");
+      }
+
+      modal.classList.remove("hidden");
+      lucide.createIcons();
+    }
+
+    function openQueueFor(accountIds) {
+      const affected = accountIds
+        .map(id => accounts.find(a => a.id === id))
+        .filter(a => a && a.is_closed && a.balance !== 0);
+
+      if (affected.length === 0) {
+        return false;
+      }
+      queue = affected.slice();
+      queueTotal = queue.length;
+      queueIndex = 1;
+      renderModal();
+      return true;
+    }
+
+    function advanceQueue() {
+      queue.shift();
+      queueIndex += 1;
+      renderModal();
+    }
+
+    function resetState() {
+      accounts = initialAccounts.map(a => ({ ...a }));
+      queue = [];
+      queueTotal = 0;
+      queueIndex = 0;
+      renderAccounts();
+      renderModal();
+    }
+
+    document.getElementById("trigger-tx").addEventListener("click", () => {
+      const acc = accounts.find(a => a.id === "acc-1");
+      acc.balance = 150.0;
+      renderAccounts();
+      showFlash("Transação criada com sucesso.", "info");
+      openQueueFor(["acc-1"]);
+    });
+
+    document.getElementById("trigger-transfer").addEventListener("click", () => {
+      const acc1 = accounts.find(a => a.id === "acc-1");
+      const acc2 = accounts.find(a => a.id === "acc-2");
+      acc1.balance = -200.0;
+      acc2.balance = 200.0;
+      renderAccounts();
+      showFlash("Transferência vinculada!", "info");
+      openQueueFor(["acc-1", "acc-2"]);
+    });
+
+    document.getElementById("trigger-balance").addEventListener("click", () => {
+      const acc = accounts.find(a => a.id === "acc-2");
+      acc.balance = 42.5;
+      renderAccounts();
+      showFlash("Rendimento registrado com sucesso.", "info");
+      openQueueFor(["acc-2"]);
+    });
+
+    document.getElementById("trigger-zero").addEventListener("click", () => {
+      const acc = accounts.find(a => a.id === "acc-3");
+      acc.balance = 0.0;
+      renderAccounts();
+      const opened = openQueueFor(["acc-3"]);
+      if (!opened) {
+        showFlash("Transação excluída. Saldo da conta ficou R$ 0,00 — modal não exibido.", "success");
+      }
+    });
+
+    document.getElementById("modal-confirm-btn").addEventListener("click", () => {
+      if (queue.length === 0) return;
+      const entry = queue[0];
+      entry.is_closed = false;
+      entry.rebuilt = "Recalculado até mês atual";
+      renderAccounts();
+      showFlash(`Conta ${entry.name} reativada e saldos recalculados.`, "success");
+      advanceQueue();
+    });
+
+    function dismissCurrent() {
+      if (queue.length === 0) return;
+      const entry = queue[0];
+      showFlash(`Conta ${entry.name} mantida encerrada.`, "info");
+      advanceQueue();
+    }
+
+    document.getElementById("modal-dismiss-btn").addEventListener("click", dismissCurrent);
+    document.getElementById("modal-close-x").addEventListener("click", dismissCurrent);
+    document.getElementById("modal-backdrop").addEventListener("click", dismissCurrent);
+    document.getElementById("btn-reset").addEventListener("click", () => {
+      resetState();
+      showFlash("Cenários reiniciados.", "info");
+    });
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && queue.length > 0) {
+        dismissCurrent();
+      }
+    });
+
+    resetState();
+    lucide.createIcons();
+  </script>
+</body>
+</html>

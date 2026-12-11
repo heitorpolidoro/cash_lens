@@ -1365,4 +1365,12 @@
       </div>
     </div>
   </.modal>
+
+  <.live_component
+    :if={@reactivate_accounts != []}
+    module={CashLensWeb.ReactivateAccountModal}
+    id="reactivate-account-modal-component"
+    current_user={@current_user}
+    entries={@reactivate_accounts}
+  />
 </div>

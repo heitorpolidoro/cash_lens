@@ -7,6 +7,7 @@ What Cash Lens does today, one short line per observable behavior, each with a `
 - An account has an `is_credit_card` flag; "cash accounts only" queries exclude credit-card accounts and order-ledger accounts (`is_order_ledger`), whose rows never count as cash, income, expenses or balance and which are not listed on `/accounts`. (`lib/cash_lens/accounts/scopes.ex`) (CL-84)
 - Accounts can be linked to each other (for example a card to the account that pays it). (`test/cash_lens/account_links_test.exs`)
 - An account detail page shows one account at `/accounts/:id`. (`lib/cash_lens_web/live/account_live/show.ex`)
+- Manual mutations (transaction create/edit/delete, transfer linking, or balance adjustment) that leave a closed account with a non-zero balance open a confirmation modal to reactivate the account (`is_closed: false`) and rebuild its balances; dismissing leaves it closed. (`lib/cash_lens_web/components/reactivate_account_modal.ex`) (CL-121)
 - Another user's account is never read or changed. (`test/cash_lens/accounts_tenancy_test.exs`)
 - Closing an account requires a zero current balance, and already-closed accounts with a non-zero balance show a warning on /accounts. (`lib/cash_lens/accounts.ex`) (CL-119)
 

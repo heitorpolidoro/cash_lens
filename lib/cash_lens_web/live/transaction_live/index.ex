@@ -9,6 +9,7 @@ defmodule CashLensWeb.TransactionLive.Index do
   alias CashLens.Transactions
   alias CashLens.Transactions.CategorySuggester
   alias CashLens.Transactions.Transaction
+  alias CashLensWeb.ReactivateAccountModal
   alias CashLensWeb.TransactionLive.Filters
 
   @impl true
@@ -58,6 +59,7 @@ defmodule CashLensWeb.TransactionLive.Index do
      |> assign(:reimbursement_pairs, %{})
      |> assign(:reimbursement_pair_view, nil)
      |> assign(:confirm_modal, nil)
+     |> assign(:reactivate_accounts, [])
      |> assign(:accounts, accounts)
      |> assign(:categories, Categories.list_categories(socket.assigns.current_user))
      |> assign(:filters, Filters.defaults())
@@ -823,7 +825,8 @@ defmodule CashLensWeb.TransactionLive.Index do
        |> assign(:confirm_modal, nil)
        |> stream_delete(:transactions, transaction)
        |> calculate_summary()
-       |> assign(:pending_count, count_pending(socket))}
+       |> assign(:pending_count, count_pending(socket))
+       |> ReactivateAccountModal.queue([transaction.account_id])}
     end)
   end
 
@@ -866,6 +869,11 @@ defmodule CashLensWeb.TransactionLive.Index do
 
   @impl true
   def handle_info({:transaction_saved, transaction, action}, socket) do
+    handle_info({:transaction_saved, transaction, action, [transaction.account_id]}, socket)
+  end
+
+  @impl true
+  def handle_info({:transaction_saved, transaction, action, account_ids}, socket) do
     message =
       if action == :new,
         do: "Transação criada com sucesso",
@@ -877,6 +885,7 @@ defmodule CashLensWeb.TransactionLive.Index do
      |> insert_saved_transaction(transaction, action)
      |> assign(:pending_count, count_pending(socket))
      |> calculate_summary()
+     |> ReactivateAccountModal.queue(account_ids)
      |> push_patch(to: list_path(socket))}
   end
 
@@ -952,12 +961,40 @@ defmodule CashLensWeb.TransactionLive.Index do
 
   @impl true
   def handle_info({:transfer_linked, message}, socket) do
+    handle_info({:transfer_linked, message, []}, socket)
+  end
+
+  @impl true
+  def handle_info({:transfer_linked, message, account_ids}, socket) do
     {:noreply,
      socket
      |> assign(:show_transfer_modal, false)
      |> assign(:show_quick_transfer_modal, false)
      |> put_flash(:success, message)
-     |> refresh_transactions_page1(socket.assigns.filters)}
+     |> refresh_transactions_page1(socket.assigns.filters)
+     |> ReactivateAccountModal.queue(account_ids)}
+  end
+
+  @impl true
+  def handle_info({:account_reactivated, account}, socket) do
+    {:noreply,
+     socket
+     |> ReactivateAccountModal.pop(account.id)
+     |> assign(:accounts, Accounts.list_accounts(socket.assigns.current_user))
+     |> put_flash(:success, "Conta #{account.name} reativada e saldos recalculados.")}
+  end
+
+  @impl true
+  def handle_info({:account_reactivation_dismissed, account_id}, socket) do
+    {:noreply, ReactivateAccountModal.pop(socket, account_id)}
+  end
+
+  @impl true
+  def handle_info({:account_reactivation_error, message}, socket) do
+    {:noreply,
+     socket
+     |> ReactivateAccountModal.pop_head()
+     |> put_flash(:error, message)}
   end
 
   @impl true

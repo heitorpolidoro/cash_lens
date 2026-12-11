@@ -171,7 +171,11 @@ defmodule CashLensWeb.TransactionLive.TransferLinkComponent do
         {:ok, _} = Transactions.update_transaction(user, origin_tx, %{transfer_key: transfer_key})
         {:ok, _} = Transactions.update_transaction(user, pair_tx, %{transfer_key: transfer_key})
 
-        send(self(), {:transfer_linked, "Transferência vinculada com sucesso!"})
+        send(
+          self(),
+          {:transfer_linked, "Transferência vinculada com sucesso!",
+           [origin_tx.account_id, pair_tx.account_id]}
+        )
     end
 
     {:noreply, socket}
@@ -229,7 +233,11 @@ defmodule CashLensWeb.TransactionLive.TransferLinkComponent do
         CashLens.Accounting.rebuild_account_balances(user, origin_tx.account_id)
         CashLens.Accounting.rebuild_account_balances(user, pair_tx.account_id)
 
-        send(self(), {:transfer_linked, "Par de transferência criado e vinculado!"})
+        send(
+          self(),
+          {:transfer_linked, "Par de transferência criado e vinculado!",
+           [origin_tx.account_id, pair_tx.account_id]}
+        )
 
       _error ->
         send(self(), {:component_error, "Não foi possível criar o par de transferência."})

@@ -42,7 +42,7 @@ defmodule CashLensWeb.TransactionLive.FormComponent do
            allow_duplicate: true
          ) do
       {:ok, %{} = transaction} ->
-        send(self(), {:transaction_saved, transaction, :new})
+        send(self(), {:transaction_saved, transaction, :new, [transaction.account_id]})
         {:noreply, socket}
 
       {:ok, :duplicate} ->
@@ -107,7 +107,7 @@ defmodule CashLensWeb.TransactionLive.FormComponent do
          |> assign(:pending_params, params)}
 
       {:ok, transaction} ->
-        send(self(), {:transaction_saved, transaction, :new})
+        send(self(), {:transaction_saved, transaction, :new, [transaction.account_id]})
         {:noreply, socket}
 
       {:error, changeset} ->
@@ -116,13 +116,19 @@ defmodule CashLensWeb.TransactionLive.FormComponent do
   end
 
   defp persist(socket, :edit, params) do
+    previous_account_id = socket.assigns.transaction.account_id
+
     case Transactions.update_transaction(
            socket.assigns.current_user,
            socket.assigns.transaction,
            params
          ) do
       {:ok, transaction} ->
-        send(self(), {:transaction_saved, transaction, :edit})
+        send(
+          self(),
+          {:transaction_saved, transaction, :edit, [previous_account_id, transaction.account_id]}
+        )
+
         {:noreply, socket}
 
       {:error, :not_found} ->

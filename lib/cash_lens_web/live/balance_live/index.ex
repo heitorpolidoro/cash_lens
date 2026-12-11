@@ -4,6 +4,7 @@ defmodule CashLensWeb.BalanceLive.Index do
   alias CashLens.Accounting.BalanceAdjuster
   alias CashLens.Accounts
   alias CashLensWeb.BalanceLive.BalanceData
+  alias CashLensWeb.ReactivateAccountModal
 
   @impl true
   def render(assigns) do
@@ -202,6 +203,14 @@ defmodule CashLensWeb.BalanceLive.Index do
         </.form>
       </div>
     </.modal>
+
+    <.live_component
+      :if={@reactivate_accounts != []}
+      module={ReactivateAccountModal}
+      id="reactivate-account-modal-component"
+      current_user={@current_user}
+      entries={@reactivate_accounts}
+    />
     """
   end
 
@@ -367,6 +376,7 @@ defmodule CashLensWeb.BalanceLive.Index do
     {:ok,
      socket
      |> assign(:page_title, "Saldos")
+     |> assign(:reactivate_accounts, [])
      |> assign(:accounts, Accounts.list_accounts(socket.assigns.current_user))
      |> close_adjust_modal()}
   end
@@ -440,57 +450,84 @@ defmodule CashLensWeb.BalanceLive.Index do
         {:noreply, assign(socket, :adjust_error, "Informe o saldo real do extrato.")}
 
       {:ok, real_balance} ->
+        account_id = modal.account_id
+
         result =
           BalanceAdjuster.adjust_final_balance(
             socket.assigns.current_user,
-            modal.account_id,
+            account_id,
             modal.year,
             modal.month,
             real_balance,
             parse_adjust_type(params["adjust_type"])
           )
 
-        {:noreply, handle_adjust_result(socket, result)}
+        {:noreply, handle_adjust_result(socket, result, account_id)}
     end
   end
 
-  defp handle_adjust_result(socket, {:ok, :rendimento}) do
+  @impl true
+  def handle_info({:account_reactivated, account}, socket) do
+    {:noreply,
+     socket
+     |> ReactivateAccountModal.pop(account.id)
+     |> assign(:accounts, Accounts.list_accounts(socket.assigns.current_user))
+     |> load_balances(socket.assigns.filters)
+     |> put_flash(:success, "Conta #{account.name} reativada e saldos recalculados.")}
+  end
+
+  @impl true
+  def handle_info({:account_reactivation_dismissed, account_id}, socket) do
+    {:noreply, ReactivateAccountModal.pop(socket, account_id)}
+  end
+
+  @impl true
+  def handle_info({:account_reactivation_error, message}, socket) do
+    {:noreply,
+     socket
+     |> ReactivateAccountModal.pop_head()
+     |> put_flash(:error, message)}
+  end
+
+  defp handle_adjust_result(socket, {:ok, :rendimento}, account_id) do
     socket
     |> reload_after_adjust()
     |> put_flash(:success, "Rendimento registrado com sucesso.")
+    |> ReactivateAccountModal.queue([account_id])
   end
 
-  defp handle_adjust_result(socket, {:ok, :correcao}) do
+  defp handle_adjust_result(socket, {:ok, :correcao}, account_id) do
     socket
     |> reload_after_adjust()
     |> put_flash(:success, "Saldo inicial corrigido e histórico recalculado.")
+    |> ReactivateAccountModal.queue([account_id])
   end
 
-  defp handle_adjust_result(socket, {:error, :no_difference}) do
+  defp handle_adjust_result(socket, {:error, :no_difference}, _account_id) do
     socket
     |> reload_after_adjust()
     |> put_flash(:info, "Nenhuma diferença a registrar.")
   end
 
-  defp handle_adjust_result(socket, {:error, :category_not_found}) do
+  defp handle_adjust_result(socket, {:error, :category_not_found}, _account_id) do
     socket
     |> reload_after_adjust()
     |> put_flash(:error, "Categoria Rendimento não encontrada.")
   end
 
-  defp handle_adjust_result(socket, {:error, :duplicate}) do
+  defp handle_adjust_result(socket, {:error, :duplicate}, _account_id) do
     socket
     |> reload_after_adjust()
     |> put_flash(:error, "Já existe uma transação idêntica registrada.")
   end
 
-  defp handle_adjust_result(socket, {:error, :balance_not_found}) do
+  defp handle_adjust_result(socket, {:error, :balance_not_found}, _account_id) do
     socket
     |> reload_after_adjust()
     |> put_flash(:error, "Saldo não encontrado para o período.")
   end
 
-  defp handle_adjust_result(socket, {:error, _reason}) do
+  defp handle_adjust_result(socket, {:error, _reason}, _account_id) do
     socket
     |> reload_after_adjust()
     |> put_flash(:error, "Não foi possível aplicar o ajuste.")

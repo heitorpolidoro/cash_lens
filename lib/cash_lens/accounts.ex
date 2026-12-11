@@ -4,6 +4,7 @@ defmodule CashLens.Accounts do
   """
 
   import Ecto.Query, warn: false
+  alias CashLens.Accounting
   alias CashLens.Ownership
   alias CashLens.Repo
 
@@ -256,9 +257,9 @@ defmodule CashLens.Accounts do
   # The account's current balance: the latest `Balance` row's `final_balance`,
   # or the initial balance when no row exists yet.
   defp current_balance(user, account) do
-    case CashLens.Accounting.get_latest_balance_for_account(user, account.id) do
-      nil -> account.balance || Decimal.new(0)
-      latest -> latest.final_balance
+    case Accounting.get_latest_balance_for_account(user, account.id) do
+      %{final_balance: final_balance} when not is_nil(final_balance) -> final_balance
+      _ -> account.balance || Decimal.new("0")
     end
   end
 
@@ -273,7 +274,77 @@ defmodule CashLens.Accounts do
     |> Decimal.add(Decimal.sub(new_initial, original_initial))
   end
 
-  defp fetch_owned(user, id), do: Account |> Ownership.scope(user) |> Repo.get(id)
+  defp fetch_owned(user, id) do
+    case Ecto.UUID.cast(id) do
+      {:ok, uuid} -> Account |> Ownership.scope(user) |> Repo.get(uuid)
+      :error -> nil
+    end
+  end
+
+  @doc """
+  Returns `%{account: %Account{}, balance: Decimal.t()}` entries for the subset
+  of `account_ids` belonging to `user` that are closed (`is_closed: true`),
+  non-order-ledger (`is_order_ledger: false`), and currently hold a non-zero
+  balance.
+
+  Reads each account's latest monthly balance (`final_balance`), falling back
+  to `account.balance || 0` when no balance row exists.
+  """
+  def closed_with_nonzero_balance(%User{} = user, account_ids) when is_list(account_ids) do
+    case valid_account_ids(account_ids) do
+      [] ->
+        []
+
+      ids ->
+        from(a in Account,
+          where: a.id in ^ids and a.is_closed == true and a.is_order_ledger == false
+        )
+        |> Ownership.scope(user)
+        |> in_display_order()
+        |> Repo.all()
+        |> Enum.flat_map(&nonzero_balance_entry(user, &1))
+    end
+  end
+
+  defp valid_account_ids(account_ids) do
+    account_ids
+    |> Enum.flat_map(fn id ->
+      case Ecto.UUID.cast(id) do
+        {:ok, uuid} -> [uuid]
+        :error -> []
+      end
+    end)
+    |> Enum.uniq()
+  end
+
+  defp nonzero_balance_entry(user, account) do
+    balance = current_balance(user, account)
+
+    if Decimal.equal?(balance, Decimal.new("0")) do
+      []
+    else
+      [%{account: account, balance: balance}]
+    end
+  end
+
+  @doc """
+  Reactivates a closed account owned by `user` (`is_closed: false`) and rebuilds
+  its monthly balance chain through the current month.
+
+  Returns `{:ok, updated_account}`, `{:error, :not_found}`, or `{:error, changeset}`.
+  """
+  def reactivate_account(%User{} = user, account_id) do
+    case fetch_owned(user, account_id) do
+      nil ->
+        {:error, :not_found}
+
+      account ->
+        with {:ok, updated} <- update_account(user, account, %{is_closed: false}) do
+          Accounting.rebuild_account_balances(user, updated.id)
+          {:ok, updated}
+        end
+    end
+  end
 
   @doc """
   Deletes one of the user's accounts; `{:error, :not_found}` for anyone else's.

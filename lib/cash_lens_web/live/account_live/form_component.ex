@@ -342,7 +342,8 @@ defmodule CashLensWeb.AccountLive.FormComponent do
     case Accounts.update_account(socket.assigns.current_user, account, adjusted_params) do
       {:ok, updated} ->
         maybe_rebuild_balances(socket.assigns.current_user, account, updated)
-        send(self(), {:account_saved, updated, :edit})
+        balance_changed? = not Decimal.equal?(account.balance, updated.balance)
+        send(self(), {:account_saved, updated, :edit, balance_changed?})
         {:noreply, socket}
 
       {:error, :not_found} ->
@@ -358,7 +359,7 @@ defmodule CashLensWeb.AccountLive.FormComponent do
       {:ok, account} ->
         # Initialize the monthly balance record for the new account.
         Accounting.rebuild_account_balances(socket.assigns.current_user, account.id)
-        send(self(), {:account_saved, account, :new})
+        send(self(), {:account_saved, account, :new, false})
         {:noreply, socket}
 
       {:error, %Ecto.Changeset{} = changeset} ->
