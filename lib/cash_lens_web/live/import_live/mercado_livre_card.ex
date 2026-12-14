@@ -165,12 +165,26 @@ defmodule CashLensWeb.ImportLive.MercadoLivreCard do
             <span>Progresso do scraper</span>
             <span id="ml-line-count">{@line_count} linhas</span>
           </div>
-          <div
-            id="ml-progress-log"
-            phx-update="stream"
-            class="bg-slate-900 text-slate-100 rounded-xl p-4 text-xs font-mono max-h-56 overflow-y-auto whitespace-pre-wrap"
-          >
-            <div :for={{dom_id, line} <- @lines} id={dom_id}>{line.text}</div>
+          <div class="relative">
+            <div
+              id="ml-progress-log"
+              phx-update="stream"
+              phx-hook="StickToBottom"
+              data-scroll-button="ml-scroll-to-end"
+              class="bg-slate-900 text-slate-100 rounded-xl p-4 text-xs font-mono max-h-56 overflow-y-auto whitespace-pre-wrap"
+            >
+              <div :for={{dom_id, line} <- @lines} id={dom_id}>{line.text}</div>
+            </div>
+            <button
+              id="ml-scroll-to-end"
+              type="button"
+              hidden
+              phx-mounted={JS.ignore_attributes(["hidden"])}
+              aria-label="Ir para a última linha"
+              class="absolute bottom-3 right-4 flex items-center gap-1 rounded-full bg-slate-700/90 hover:bg-slate-600 text-slate-100 text-[11px] font-bold px-3 py-1 shadow"
+            >
+              <.icon name="hero-arrow-down" class="size-3" /> Ir para a última linha
+            </button>
           </div>
         </div>
       </div>

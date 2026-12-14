@@ -6,6 +6,7 @@ import Chart from 'chart.js/auto';
 import DOMPurify from 'dompurify';
 import flatpickr from 'flatpickr';
 import {MoneyMask} from "./money_mask.js"
+import {StickToBottom} from "./stick_to_bottom.js"
 
 const csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute("content")
 const liveSocket = new LiveSocket("/live", Socket, {
@@ -15,6 +16,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
   hooks: {
     ...colocatedHooks,
     MoneyMask,
+    StickToBottom,
     // The collapsed sidebar is a class on <html>, written by the root layout
     // before the body paints and never touched by a patch. This hook owns the
     // two things that DO live inside the patched DOM: the click, and the

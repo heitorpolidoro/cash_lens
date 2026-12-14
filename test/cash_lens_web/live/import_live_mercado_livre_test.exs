@@ -149,6 +149,7 @@ defmodule CashLensWeb.ImportLiveMercadoLivreTest do
     assert has_element?(view, "#mercado-livre-card", "máquina do servidor")
     assert has_element?(view, "#ml-start-button", "Atualizar pedidos do Mercado Livre")
     refute has_element?(view, "#ml-progress-log")
+    refute has_element?(view, "#ml-scroll-to-end")
     refute has_element?(view, "#ml-login-prompt")
   end
 
@@ -170,6 +171,18 @@ defmodule CashLensWeb.ImportLiveMercadoLivreTest do
 
     await(view, "#ml-progress-log", "Iniciando navegador Chromium visível...")
     await(view, "#ml-progress-log", "Navegando para o Mercado Livre...")
+
+    assert has_element?(
+             view,
+             ~s(#ml-progress-log[phx-hook="StickToBottom"][data-scroll-button="ml-scroll-to-end"])
+           )
+
+    assert has_element?(
+             view,
+             ~s(button#ml-scroll-to-end[hidden][aria-label="Ir para a última linha"]),
+             "Ir para a última linha"
+           )
+
     assert Runner.running?(user)
     assert has_element?(view, "#ml-status-badge")
 

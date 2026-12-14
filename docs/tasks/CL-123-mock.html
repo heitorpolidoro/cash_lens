@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <title>CL-123 — Terminal do Mercado Livre com auto-scroll</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+</head>
+<body class="bg-slate-100 min-h-screen p-8 text-slate-800">
+  <div class="max-w-3xl mx-auto space-y-4">
+    <div class="text-xs text-slate-500">
+      Mock CL-123 — use "Simular execução" e role o terminal para cima para ver o comportamento
+      (acompanha o fim; ao rolar para cima, mantém a posição e mostra "Ir para a última linha").
+    </div>
+
+    <section class="bg-white rounded-2xl shadow-sm border border-slate-300">
+      <div class="p-5 space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <div class="flex items-center gap-2">
+              <h2 class="text-sm font-black uppercase tracking-wider opacity-70">Pedidos do Mercado Livre</h2>
+              <span id="badge" class="px-2 py-0.5 rounded-full border text-[10px] font-black uppercase bg-blue-100 text-blue-800 border-blue-300">Extraindo...</span>
+            </div>
+            <p class="text-xs opacity-60 mt-1">
+              Executa o scraper Playwright na máquina do servidor (abre uma janela visível do
+              Chromium) e importa os pedidos na conta <span class="font-semibold">Mercado Livre</span> do usuário logado.
+            </p>
+          </div>
+          <div class="flex gap-2 shrink-0">
+            <button id="sim" type="button" class="bg-blue-600 text-white text-sm font-semibold rounded-xl px-3 py-1.5 flex items-center gap-2">
+              <i data-lucide="play" class="w-4 h-4"></i> Simular execução
+            </button>
+            <button id="reload" type="button" class="border border-slate-300 text-sm rounded-xl px-3 py-1.5" title="Simula abrir a tela no meio da execução">
+              Reabrir no meio
+            </button>
+          </div>
+        </div>
+
+        <div class="space-y-1.5">
+          <div class="flex items-center justify-between text-[11px] font-bold opacity-50">
+            <span>Progresso do scraper</span>
+            <span id="ml-line-count">0 linhas</span>
+          </div>
+          <div class="relative">
+            <div id="ml-progress-log" class="bg-slate-900 text-slate-100 rounded-xl p-4 text-xs font-mono max-h-56 overflow-y-auto whitespace-pre-wrap"></div>
+            <button id="ml-scroll-to-end" type="button" hidden aria-label="Ir para a última linha"
+              class="absolute bottom-3 right-4 flex items-center gap-1 rounded-full bg-slate-700/90 hover:bg-slate-600 text-slate-100 text-[11px] font-bold px-3 py-1 shadow">
+              <i data-lucide="arrow-down" class="w-3 h-3"></i> Ir para a última linha
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+<script>
+  const TOLERANCE = 24;
+  const log = document.getElementById("ml-progress-log");
+  const jump = document.getElementById("ml-scroll-to-end");
+  const count = document.getElementById("ml-line-count");
+  let following = true;
+  let n = 0;
+  let timer = null;
+
+  const atEnd = el => el.scrollHeight - el.scrollTop - el.clientHeight <= TOLERANCE;
+  const toEnd = () => { log.scrollTop = log.scrollHeight; following = true; jump.hidden = true; };
+
+  log.addEventListener("scroll", () => {
+    following = atEnd(log);
+    jump.hidden = following;
+  });
+  jump.addEventListener("click", toEnd);
+
+  const samples = [
+    "Navegando para o Mercado Livre...",
+    "Aguardando a lista de compras carregar...",
+    "Extraindo dados da página {p}...",
+    "  pedido 2000{r} — R$ {v}",
+    "  pedido 2000{r} — R$ {v}",
+    "  pedido 2000{r} — R$ {v}"
+  ];
+
+  function lineText(i) {
+    const s = samples[i % samples.length];
+    return s.replace("{p}", Math.floor(i / 6) + 1)
+            .replace("{r}", String(10000 + i * 37).slice(-5))
+            .replace("{v}", (Math.random() * 300 + 10).toFixed(2).replace(".", ","));
+  }
+
+  function addLine(text) {
+    n += 1;
+    const div = document.createElement("div");
+    div.textContent = text;
+    log.appendChild(div);
+    count.textContent = n + " linhas";
+    if (following) log.scrollTop = log.scrollHeight;
+    else jump.hidden = false;
+  }
+
+  function reset() {
+    clearInterval(timer);
+    log.innerHTML = "";
+    n = 0;
+    following = true;
+    jump.hidden = true;
+  }
+
+  document.getElementById("sim").addEventListener("click", () => {
+    reset();
+    addLine("Iniciando navegador Chromium visível...");
+    let i = 0;
+    timer = setInterval(() => {
+      addLine(lineText(i++));
+      if (i > 120) clearInterval(timer);
+    }, 350);
+  });
+
+  // Opening the screen mid-run: the snapshot lines arrive at once, the log opens at the end.
+  document.getElementById("reload").addEventListener("click", () => {
+    reset();
+    for (let i = 0; i < 40; i++) addLine(lineText(i));
+    log.scrollTop = log.scrollHeight;
+    let i = 40;
+    timer = setInterval(() => {
+      addLine(lineText(i++));
+      if (i > 160) clearInterval(timer);
+    }, 350);
+  });
+
+  lucide.createIcons();
+</script>
+</body>
+</html>
