@@ -122,8 +122,13 @@ defmodule CashLensWeb.TransactionLive.QuickCategoryComponent do
               placeholder="Ex: UBER, 99APP, TAXI..."
               rows="3"
             />
-            <p class="text-[10px] opacity-50 italic">
-              Sempre que uma transação contiver uma dessas palavras, será automaticamente categorizada aqui.
+            <p id="quick-category-keywords-hint" class="text-[10px] opacity-60 leading-relaxed">
+              Use <code class="font-mono font-semibold bg-base-200 px-1 rounded">^termo</code>
+              (começa com),
+              <code class="font-mono font-semibold bg-base-200 px-1 rounded">termo$</code>
+              (termina com) ou
+              <code class="font-mono font-semibold bg-base-200 px-1 rounded">^termo$</code>
+              (exato); sem símbolo, busca em qualquer parte. Demais caracteres são literais.
             </p>
 
             <div class="pt-2">

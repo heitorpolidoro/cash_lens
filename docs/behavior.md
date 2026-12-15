@@ -16,7 +16,7 @@ What Cash Lens does today, one short line per observable behavior, each with a `
 - A manual transaction is created from a signed amount input, where typed digits are read as cents (12345 shows as 123,45) and a `-` marks an expense. (`lib/cash_lens/transactions/amount_input.ex`) (CL-94)
 - Changing a transaction's category inline saves immediately. (`lib/cash_lens_web/live/transaction_live/quick_category_component.ex`)
 - An uncategorized transaction gets a category suggestion from how identical descriptions were categorized before. (`lib/cash_lens/transactions/category_suggester.ex`)
-- Auto-categorization rules classify transactions by their description. (`lib/cash_lens/transactions/auto_categorizer.ex`)
+- Auto-categorization rules classify transactions by their normalized description using case-insensitive literal keywords with optional `^` (starts-with), `$` (ends-with), and `^…$` (exact) anchors. (`lib/cash_lens/transactions/auto_categorizer.ex`) (CL-117)
 - Bulk ignore patterns exclude matching transactions from the data. (`lib/cash_lens/transactions/bulk_ignore_pattern.ex`)
 - Summaries of income and expenses leave transfers out. (`test/cash_lens/transactions_test.exs`)
 - An imported statement-file row with the same account, date and amount as a stored transaction is parked as pending for the user to decide; Mercado Livre order imports are never parked. (`lib/cash_lens/transactions/pending_import_row.ex`) (CL-84)
@@ -81,7 +81,7 @@ What Cash Lens does today, one short line per observable behavior, each with a `
 
 ## Transfers
 - Transactions in the `transfer` category with opposite amounts on different accounts are matched into a pair by a shared transfer key. (`lib/cash_lens/transactions/transfer_matcher.ex`)
-- A transfer rule creates the mirrored transaction in its destination account. (`lib/cash_lens/transactions/transfer_rule_applier.ex`)
+- A transfer rule creates the mirrored transaction in its destination account; its `description_patterns` match normalized transaction descriptions using the same case-insensitive literal and `^`/`$` anchor syntax as category keywords. (`lib/cash_lens/transactions/transfer_rule_applier.ex`) (CL-117)
 - Transfer pairs can be linked and unlinked by hand from a transaction. (`lib/cash_lens_web/live/transaction_live/transfer_link_component.ex`)
 - The transfers screen lists suggested, unmatched and linked pairs. (`lib/cash_lens_web/live/transfer_live/index.ex`)
 - `/admin/transfer_rules` redirects to the transfer-rules tab of the Automation Center. (`lib/cash_lens_web/controllers/redirect_controller.ex`)

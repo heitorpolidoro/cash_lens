@@ -95,5 +95,132 @@ defmodule CashLens.Transactions.AutoCategorizerTest do
 
       assert result.category_id == transfer_category.id
     end
+
+    test "matches category keywords with ^, $, and ^...$ anchors" do
+      iof_start = category_fixture(%{name: "IOF Start", keywords: "^IOF"})
+      iof_end = category_fixture(%{name: "IOF End", keywords: "TAXA$"})
+      iof_exact = category_fixture(%{name: "IOF Exact", keywords: "^TARIFA MENSAL$"})
+
+      assert AutoCategorizer.categorize(user(), %{description: "IOF - 12/11"}).category_id ==
+               iof_start.id
+
+      assert AutoCategorizer.categorize(user(), %{description: "  iof   diario "}).category_id ==
+               iof_start.id
+
+      refute Map.has_key?(
+               AutoCategorizer.categorize(user(), %{description: "EmporioFlorDeYpe"}),
+               :category_id
+             )
+
+      refute Map.has_key?(
+               AutoCategorizer.categorize(user(), %{description: "TAXA IOF"}),
+               :category_id
+             )
+
+      assert AutoCategorizer.categorize(user(), %{description: "COBRANCA TAXA"}).category_id ==
+               iof_end.id
+
+      refute Map.has_key?(
+               AutoCategorizer.categorize(user(), %{description: "TAXA DE MANUTENCAO"}),
+               :category_id
+             )
+
+      assert AutoCategorizer.categorize(user(), %{description: "  tarifa   mensal "}).category_id ==
+               iof_exact.id
+
+      refute Map.has_key?(
+               AutoCategorizer.categorize(user(), %{description: "TARIFA MENSAL CONTA"}),
+               :category_id
+             )
+    end
+
+    test "treats punctuation in category keywords literally and ignores bare anchors" do
+      pref = category_fixture(%{name: "Prefeitura", keywords: "PREF. SAO JOSE, ^, $, ^$"})
+
+      assert AutoCategorizer.categorize(user(), %{description: "PAGTO PREF. SAO JOSE"}).category_id ==
+               pref.id
+
+      refute Map.has_key?(
+               AutoCategorizer.categorize(user(), %{description: "PAGTO PREFX SAO JOSE"}),
+               :category_id
+             )
+
+      refute Map.has_key?(
+               AutoCategorizer.categorize(user(), %{description: "QUALQUER LOJA"}),
+               :category_id
+             )
+    end
+
+    test "matches transfer rules using ^, $, ^...$ anchors and literal . and %" do
+      import CashLens.AccountsFixtures
+      transfer_category = category_fixture(%{name: "Transfer", slug: "transfer"})
+      source = account_fixture()
+      dest = account_fixture()
+
+      {:ok, _rule} =
+        CashLens.Transactions.create_transfer_rule(user(), %{
+          label: "Anchored transfer rule",
+          description_patterns: [
+            "^PAGTO CARTAO CREDITO",
+            "OUROCARD VISA$",
+            "^TED RESERVA$",
+            "TAXA 10% PREF. SP"
+          ],
+          source_account_id: source.id,
+          destination_account_id: dest.id
+        })
+
+      assert AutoCategorizer.categorize(user(), %{
+               description: "  pagto   cartao credito - BB",
+               account_id: source.id
+             }).category_id == transfer_category.id
+
+      refute Map.has_key?(
+               AutoCategorizer.categorize(user(), %{
+                 description: "ESTORNO PAGTO CARTAO CREDITO",
+                 account_id: source.id
+               }),
+               :category_id
+             )
+
+      assert AutoCategorizer.categorize(user(), %{
+               description: "Fatura OUROCARD VISA",
+               account_id: source.id
+             }).category_id == transfer_category.id
+
+      refute Map.has_key?(
+               AutoCategorizer.categorize(user(), %{
+                 description: "OUROCARD VISA ANUIDADE",
+                 account_id: source.id
+               }),
+               :category_id
+             )
+
+      assert AutoCategorizer.categorize(user(), %{
+               description: "  ted   reserva ",
+               account_id: source.id
+             }).category_id == transfer_category.id
+
+      refute Map.has_key?(
+               AutoCategorizer.categorize(user(), %{
+                 description: "TED RESERVA EXTRA",
+                 account_id: source.id
+               }),
+               :category_id
+             )
+
+      assert AutoCategorizer.categorize(user(), %{
+               description: "ENVIO TAXA 10% PREF. SP",
+               account_id: source.id
+             }).category_id == transfer_category.id
+
+      refute Map.has_key?(
+               AutoCategorizer.categorize(user(), %{
+                 description: "ENVIO TAXA 100 PREFX SP",
+                 account_id: source.id
+               }),
+               :category_id
+             )
+    end
   end
 end

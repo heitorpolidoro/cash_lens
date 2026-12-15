@@ -340,6 +340,12 @@ defmodule CashLensWeb.AutomationLive.Index do
         placeholder="ex. PIX NUBANK, TED RESERVA"
         required
       />
+      <p id="transfer-rule-patterns-hint" class="text-[11px] opacity-60 -mt-2 px-1 leading-relaxed">
+        Use <code class="font-mono font-semibold bg-base-200 px-1 rounded">^termo</code>
+        (começa com), <code class="font-mono font-semibold bg-base-200 px-1 rounded">termo$</code>
+        (termina com) ou <code class="font-mono font-semibold bg-base-200 px-1 rounded">^termo$</code>
+        (exato); sem símbolo, busca em qualquer parte. Demais caracteres são literais.
+      </p>
       <.input
         field={@form[:create_mirror]}
         type="checkbox"

@@ -158,9 +158,17 @@ defmodule CashLensWeb.CategoryLive.FormComponent do
             placeholder="Separe por vírgulas. Ex: drogasil, drogaria, pacheco, farmacia"
             rows="2"
           />
-          <p class="text-[11px] opacity-60 -mt-3 px-1">
-            Ao importar extratos, transações que contenham esses termos serão automaticamente
-            vinculadas a esta categoria.
+          <p
+            id="category-form-keywords-hint"
+            class="text-[11px] opacity-60 -mt-3 px-1 leading-relaxed"
+          >
+            Ao importar extratos, transações que casem com esses termos são vinculadas
+            automaticamente. Use
+            <code class="font-mono font-semibold bg-base-200 px-1 rounded">^termo</code>
+            (começa com), <code class="font-mono font-semibold bg-base-200 px-1 rounded">termo$</code>
+            (termina com) ou
+            <code class="font-mono font-semibold bg-base-200 px-1 rounded">^termo$</code>
+            (exato); sem símbolo, busca em qualquer parte. Demais caracteres são literais.
           </p>
 
           <div

@@ -8,6 +8,7 @@ defmodule CashLens.Categories do
   alias CashLens.Repo
 
   alias CashLens.Categories.Category
+  alias CashLens.Transactions.PatternMatcher
   alias CashLens.Users.User
 
   @doc """
@@ -328,7 +329,9 @@ defmodule CashLens.Categories do
     indexed =
       for category <- categories,
           text <- split_keywords(category.keywords),
-          do: %{text: text, upcased: String.upcase(text), category: category}
+          parsed = PatternMatcher.parse(text),
+          parsed.body != "",
+          do: %{text: text, parsed: parsed, category: category}
 
     for a <- indexed,
         b <- indexed,
@@ -339,11 +342,11 @@ defmodule CashLens.Categories do
           category: a.category,
           shadowed_by_text: b.text,
           shadowed_by: b.category,
-          # Two categories claiming the SAME text is a different sentence from
+          # Two categories claiming the SAME pattern is a different sentence from
           # one keyword swallowing another, and reads as nonsense in the shared
           # phrasing ("HAIR e HAIR casam com a mesma descrição"). The screens
           # branch on this rather than comparing the two strings themselves.
-          exact?: String.upcase(a.text) == String.upcase(b.text)
+          exact?: a.parsed == b.parsed
         }
   end
 
@@ -375,8 +378,8 @@ defmodule CashLens.Categories do
   # twice; the id comparison picks one side and reports it once. It is an
   # arbitrary tie-break, but a stable one, which is what keeps the warning from
   # listing the same clash in both directions.
-  defp conflict?(%{upcased: same} = a, %{upcased: same} = b), do: a.category.id < b.category.id
-  defp conflict?(a, b), do: String.contains?(b.upcased, a.upcased)
+  defp conflict?(%{parsed: same} = a, %{parsed: same} = b), do: a.category.id < b.category.id
+  defp conflict?(a, b), do: PatternMatcher.shadows?(a.parsed, b.parsed)
 
   @doc """
   Deletes one of the user's categories; `{:error, :not_found}` for anyone else's.

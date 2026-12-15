@@ -426,9 +426,113 @@ defmodule CashLens.Transactions.TransferRuleApplierTest do
       assert mirrors == []
       assert Repo.all(from t in Transaction, where: t.account_id == ^card.id) == []
     end
+
+    test "supports ^, $, ^...$ anchors, whitespace normalization, and literal . and %" do
+      create_transfer_category()
+      source = account_fixture()
+      destination = account_fixture()
+
+      create_rule(source.id, destination.id, [
+        "^PAGTO CARTAO CREDITO",
+        "OUROCARD VISA$",
+        "^TED RESERVA$",
+        "TAXA 10% PREF. SP"
+      ])
+
+      matching = [
+        insert_raw_transaction(%{
+          account_id: source.id,
+          description: "  pagto   cartao credito - BB",
+          amount: "-100.00",
+          date: ~D[2026-01-15]
+        }),
+        insert_raw_transaction(%{
+          account_id: source.id,
+          description: "Fatura OUROCARD VISA",
+          amount: "-200.00",
+          date: ~D[2026-01-16]
+        }),
+        insert_raw_transaction(%{
+          account_id: source.id,
+          description: "  ted   reserva ",
+          amount: "-300.00",
+          date: ~D[2026-01-17]
+        }),
+        insert_raw_transaction(%{
+          account_id: source.id,
+          description: "ENVIO TAXA 10% PREF. SP",
+          amount: "-400.00",
+          date: ~D[2026-01-18]
+        })
+      ]
+
+      non_matching = [
+        insert_raw_transaction(%{
+          account_id: source.id,
+          description: "ESTORNO PAGTO CARTAO CREDITO",
+          amount: "-101.00",
+          date: ~D[2026-01-15]
+        }),
+        insert_raw_transaction(%{
+          account_id: source.id,
+          description: "OUROCARD VISA ANUIDADE",
+          amount: "-201.00",
+          date: ~D[2026-01-16]
+        }),
+        insert_raw_transaction(%{
+          account_id: source.id,
+          description: "TED RESERVA EXTRA",
+          amount: "-301.00",
+          date: ~D[2026-01-17]
+        }),
+        insert_raw_transaction(%{
+          account_id: source.id,
+          description: "ENVIO TAXA 100 PREFX SP",
+          amount: "-401.00",
+          date: ~D[2026-01-18]
+        })
+      ]
+
+      mirrors = TransferRuleApplier.apply_rules(user(), matching ++ non_matching)
+
+      assert length(mirrors) == 4
+
+      assert Enum.map(mirrors, & &1.description) |> Enum.sort() ==
+               Enum.map(matching, & &1.description) |> Enum.sort()
+    end
   end
 
   describe "maybe_apply_rule/1" do
+    test "respects ^/$ anchors and whitespace normalization" do
+      create_transfer_category()
+      source = account_fixture()
+      destination = account_fixture()
+      create_rule(source.id, destination.id, ["^PIX RESERVA$"])
+
+      non_match =
+        insert_raw_transaction(%{
+          account_id: source.id,
+          description: "PIX RESERVA EXTRA",
+          amount: "-150.00",
+          date: ~D[2026-02-10]
+        })
+
+      assert TransferRuleApplier.maybe_apply_rule(user(), non_match) == []
+
+      match =
+        insert_raw_transaction(%{
+          account_id: source.id,
+          description: "  pix   reserva ",
+          amount: "-150.00",
+          date: ~D[2026-02-11]
+        })
+
+      assert [%Transaction{account_id: dest_id}] =
+               TransferRuleApplier.maybe_apply_rule(user(), match)
+
+      assert dest_id == destination.id
+    end
+
     test "creates a mirror transaction when a rule matches" do
       transfer_cat = create_transfer_category()
       source = account_fixture()

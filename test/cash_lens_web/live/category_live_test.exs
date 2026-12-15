@@ -378,6 +378,17 @@ defmodule CashLensWeb.CategoryLiveTest do
       refute html =~ "Transações nesta categoria serão criadas com status de reembolso"
     end
 
+    test "the modal renders the ^/$ anchor syntax hint below keywords", %{conn: conn} do
+      {:ok, live, _html} = live(conn, ~p"/categories/new")
+
+      assert has_element?(live, "#category-form-keywords-hint")
+      hint = visible_text(live, "#category-form-keywords-hint")
+      assert hint =~ "^termo"
+      assert hint =~ "termo$"
+      assert hint =~ "^termo$"
+      assert hint =~ "literais"
+    end
+
     test "creates a root category", %{conn: conn} do
       {:ok, live, _html} = live(conn, ~p"/categories/new")
 

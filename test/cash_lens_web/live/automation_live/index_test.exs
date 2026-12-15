@@ -112,6 +112,13 @@ defmodule CashLensWeb.AutomationLive.IndexTest do
 
       html = render_click(element(live, "#new-rule-button"))
       assert html =~ "Nova Regra de Transferência"
+      assert has_element?(live, "#transfer-rule-patterns-hint")
+
+      hint = render(element(live, "#transfer-rule-patterns-hint"))
+      assert hint =~ "^termo"
+      assert hint =~ "termo$"
+      assert hint =~ "^termo$"
+      assert hint =~ "literais"
 
       html =
         live

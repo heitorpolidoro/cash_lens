@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CL-117 — Mockup: Âncoras ^ e $ em Keywords e Regras de Transferência</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+</head>
+<body class="bg-slate-100 text-slate-900 min-h-screen antialiased">
+  <div class="max-w-4xl mx-auto px-4 py-8 space-y-6">
+    <!-- Header -->
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 pb-4">
+      <div>
+        <span class="inline-block text-[11px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-indigo-100 text-indigo-700">
+          CL-117 · UI Mockup
+        </span>
+        <h1 class="text-xl font-black tracking-tight mt-1">
+          Dica de sintaxe <code class="font-mono text-indigo-600">^</code> e <code class="font-mono text-indigo-600">$</code> nos formulários
+        </h1>
+        <p class="text-xs text-slate-500 mt-0.5">
+          Alterne entre os modais para ver o texto de apoio e teste o comportamento das âncoras ao vivo.
+        </p>
+      </div>
+      <div class="inline-flex bg-slate-200/80 p-1 rounded-xl text-xs font-bold self-start">
+        <button
+          id="tab-btn-category"
+          type="button"
+          class="px-3 py-1.5 rounded-lg bg-white text-indigo-700 shadow-sm transition"
+        >
+          Formulário de Categoria
+        </button>
+        <button
+          id="tab-btn-transfer"
+          type="button"
+          class="px-3 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 transition"
+        >
+          Regra de Transferência
+        </button>
+      </div>
+    </div>
+
+    <!-- Category Modal View -->
+    <section id="panel-category" class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <div class="lg:col-span-7 bg-white border border-slate-200 rounded-3xl shadow-xl overflow-hidden">
+        <div class="px-6 py-5 border-b border-slate-100 flex items-center justify-between">
+          <div>
+            <h2 class="text-base font-bold">Editar Categoria</h2>
+            <p class="text-xs text-slate-400 mt-0.5">
+              Defina o nome, relação hierárquica e palavras-chave.
+            </p>
+          </div>
+          <button type="button" class="p-1.5 rounded-full text-slate-400 hover:bg-slate-100" aria-label="Fechar">
+            <i data-lucide="x" class="w-4 h-4"></i>
+          </button>
+        </div>
+
+        <div class="px-6 py-5 space-y-4">
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Nome da Categoria</label>
+            <input
+              type="text"
+              value="IOF"
+              class="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl bg-white"
+              readonly
+            />
+          </div>
+
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Categoria Pai</label>
+              <select class="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl bg-white">
+                <option selected>Imposto</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Tipo de Gasto</label>
+              <select class="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl bg-white">
+                <option selected>Variável (Estilo de Vida)</option>
+                <option>Fixo (Contas Essenciais)</option>
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label for="cat-keywords-input" class="block text-xs font-semibold text-slate-700 mb-1">
+              Palavras-chave de Reconhecimento Automático
+            </label>
+            <textarea
+              id="cat-keywords-input"
+              rows="2"
+              class="w-full px-3 py-2 text-sm font-mono border border-indigo-300 ring-2 ring-indigo-100 rounded-xl bg-white focus:outline-none focus:border-indigo-500"
+              placeholder="Separe por vírgulas. Ex: drogasil, ^IOF, PREF. SAO JOSE"
+            >^IOF, PREF. SAO JOSE</textarea>
+            <p id="category-form-keywords-hint" class="text-[11px] text-slate-500 mt-1.5 px-1 leading-relaxed">
+              Ao importar extratos, transações que casem com esses termos são vinculadas automaticamente.
+              Use <code class="font-mono font-semibold text-slate-700 bg-slate-100 px-1 rounded">^termo</code> (começa com),
+              <code class="font-mono font-semibold text-slate-700 bg-slate-100 px-1 rounded">termo$</code> (termina com) ou
+              <code class="font-mono font-semibold text-slate-700 bg-slate-100 px-1 rounded">^termo$</code> (exato);
+              sem símbolo, busca em qualquer parte. Demais caracteres são literais.
+            </p>
+          </div>
+
+          <div class="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
+            <button type="button" class="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl">
+              Cancelar
+            </button>
+            <button type="button" class="px-4 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl">
+              Salvar Categoria
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Interactive Preview -->
+      <div class="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-3">
+        <div class="flex items-center justify-between">
+          <h3 class="text-xs font-black uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+            <i data-lucide="flask-conical" class="w-4 h-4 text-indigo-600"></i>
+            Simulador de Casamento
+          </h3>
+          <div class="flex gap-1">
+            <button id="preset-iof-anchored" type="button" class="text-[10px] font-bold px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 hover:bg-indigo-100">
+              ^IOF
+            </button>
+            <button id="preset-iof-plain" type="button" class="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-600 hover:bg-slate-200">
+              IOF (antes)
+            </button>
+            <button id="preset-iof-exact" type="button" class="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-600 hover:bg-slate-200">
+              ^IOF$
+            </button>
+          </div>
+        </div>
+        <p class="text-[11px] text-slate-500">
+          Edite o campo de palavras-chave ao lado para ver quais descrições de extrato casam:
+        </p>
+        <ul id="cat-match-list" class="space-y-2 text-xs"></ul>
+      </div>
+    </section>
+
+    <!-- Transfer Rule Modal View -->
+    <section id="panel-transfer" class="hidden grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <div class="lg:col-span-7 bg-white border border-slate-200 rounded-3xl shadow-xl overflow-hidden">
+        <div class="px-6 py-5 border-b border-slate-100 flex items-center justify-between">
+          <div>
+            <h2 class="text-base font-bold">Nova Regra de Transferência</h2>
+            <p class="text-xs text-slate-400 mt-0.5">
+              Configure os critérios de acionamento automático.
+            </p>
+          </div>
+          <button type="button" class="p-1.5 rounded-full text-slate-400 hover:bg-slate-100" aria-label="Fechar">
+            <i data-lucide="x" class="w-4 h-4"></i>
+          </button>
+        </div>
+
+        <div class="px-6 py-5 space-y-4">
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Rótulo / Identificação da Regra</label>
+            <input
+              type="text"
+              value="Pagamento Fatura Ourocard"
+              class="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl bg-white"
+              readonly
+            />
+          </div>
+
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Conta de Origem</label>
+              <select class="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl bg-white">
+                <option selected>Banco do Brasil</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Conta de Destino</label>
+              <select class="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl bg-white">
+                <option selected>Ourocard Visa</option>
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label for="tr-patterns-input" class="block text-xs font-semibold text-slate-700 mb-1">
+              Padrões de Descrição no Extrato (separados por vírgula)
+            </label>
+            <input
+              id="tr-patterns-input"
+              type="text"
+              value="^PAGTO CARTAO CREDITO, OUROCARD VISA$"
+              class="w-full px-3 py-2 text-sm font-mono border border-indigo-300 ring-2 ring-indigo-100 rounded-xl bg-white focus:outline-none focus:border-indigo-500"
+            />
+            <p id="transfer-rule-patterns-hint" class="text-[11px] text-slate-500 mt-1.5 px-1 leading-relaxed">
+              Use <code class="font-mono font-semibold text-slate-700 bg-slate-100 px-1 rounded">^termo</code> (começa com),
+              <code class="font-mono font-semibold text-slate-700 bg-slate-100 px-1 rounded">termo$</code> (termina com) ou
+              <code class="font-mono font-semibold text-slate-700 bg-slate-100 px-1 rounded">^termo$</code> (exato);
+              sem símbolo, busca em qualquer parte. Demais caracteres são literais.
+            </p>
+          </div>
+
+          <label class="flex items-center gap-2 text-xs text-slate-700">
+            <input type="checkbox" checked class="rounded border-slate-300 text-indigo-600" />
+            Criar transação espelho automaticamente na conta destino
+          </label>
+
+          <div class="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
+            <button type="button" class="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl">
+              Cancelar
+            </button>
+            <button type="button" class="px-4 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl">
+              Salvar Regra
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Interactive Preview -->
+      <div class="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-3">
+        <h3 class="text-xs font-black uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+          <i data-lucide="flask-conical" class="w-4 h-4 text-indigo-600"></i>
+          Simulador de Regra de Transferência
+        </h3>
+        <p class="text-[11px] text-slate-500">
+          Edite os padrões ao lado para testar o mesmo matcher nas regras de transferência:
+        </p>
+        <ul id="tr-match-list" class="space-y-2 text-xs"></ul>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    const categorySamples = [
+      "IOF - 12/11",
+      "  iof   adicional ",
+      "IOF",
+      "TAXA IOF",
+      "EmporioFlorDeYpe",
+      "PAGTO PREF. SAO JOSE",
+      "PAGTO PREFX SAO JOSE"
+    ];
+
+    const transferSamples = [
+      "Pagto Cartao Credito - BB",
+      "Fatura OUROCARD VISA",
+      "ESTORNO PAGTO CARTAO CREDITO",
+      "OUROCARD VISA ANUIDADE"
+    ];
+
+    function normalize(str) {
+      return (str || "").toUpperCase().replace(/\s+/g, " ").trim();
+    }
+
+    function matchPattern(description, rawPattern) {
+      const desc = normalize(description);
+      let pat = normalize(rawPattern);
+      const starts = pat.startsWith("^");
+      if (starts) pat = pat.slice(1);
+      const ends = pat.endsWith("$");
+      if (ends) pat = pat.slice(0, -1);
+      const body = pat.trim();
+      if (!body) return false;
+      if (starts && ends) return desc === body;
+      if (starts) return desc.startsWith(body);
+      if (ends) return desc.endsWith(body);
+      return desc.includes(body);
+    }
+
+    function parsePatterns(raw) {
+      return raw.split(/[,\n\r]+/).map(s => s.trim()).filter(Boolean);
+    }
+
+    function renderMatches(listId, samples, rawPatterns) {
+      const listEl = document.getElementById(listId);
+      const patterns = parsePatterns(rawPatterns);
+      listEl.innerHTML = samples.map(sample => {
+        const hit = patterns.find(p => matchPattern(sample, p));
+        const badge = hit
+          ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-700">casa (${hit})</span>`
+          : `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-500">não casa</span>`;
+        return `
+          <li class="flex items-center justify-between gap-2 p-2 rounded-xl border ${hit ? "border-emerald-200 bg-emerald-50/40" : "border-slate-200 bg-slate-50/50"}">
+            <span class="font-mono text-[11px] truncate">${sample}</span>
+            ${badge}
+          </li>
+        `;
+      }).join("");
+    }
+
+    const tabCat = document.getElementById("tab-btn-category");
+    const tabTr = document.getElementById("tab-btn-transfer");
+    const panelCat = document.getElementById("panel-category");
+    const panelTr = document.getElementById("panel-transfer");
+    const catInput = document.getElementById("cat-keywords-input");
+    const trInput = document.getElementById("tr-patterns-input");
+
+    function switchTab(active) {
+      const isCat = active === "category";
+      panelCat.classList.toggle("hidden", !isCat);
+      panelTr.classList.toggle("hidden", isCat);
+      tabCat.className = isCat
+        ? "px-3 py-1.5 rounded-lg bg-white text-indigo-700 shadow-sm transition"
+        : "px-3 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 transition";
+      tabTr.className = !isCat
+        ? "px-3 py-1.5 rounded-lg bg-white text-indigo-700 shadow-sm transition"
+        : "px-3 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 transition";
+    }
+
+    tabCat.addEventListener("click", () => switchTab("category"));
+    tabTr.addEventListener("click", () => switchTab("transfer"));
+
+    catInput.addEventListener("input", () => renderMatches("cat-match-list", categorySamples, catInput.value));
+    trInput.addEventListener("input", () => renderMatches("tr-match-list", transferSamples, trInput.value));
+
+    document.getElementById("preset-iof-anchored").addEventListener("click", () => {
+      catInput.value = "^IOF, PREF. SAO JOSE";
+      renderMatches("cat-match-list", categorySamples, catInput.value);
+    });
+    document.getElementById("preset-iof-plain").addEventListener("click", () => {
+      catInput.value = "IOF";
+      renderMatches("cat-match-list", categorySamples, catInput.value);
+    });
+    document.getElementById("preset-iof-exact").addEventListener("click", () => {
+      catInput.value = "^IOF$";
+      renderMatches("cat-match-list", categorySamples, catInput.value);
+    });
+
+    renderMatches("cat-match-list", categorySamples, catInput.value);
+    renderMatches("tr-match-list", transferSamples, trInput.value);
+    lucide.createIcons();
+  </script>
+</body>
+</html>

@@ -14,6 +14,7 @@ defmodule CashLens.Transactions.TransferRuleApplier do
   alias CashLens.CreditCards.Matcher, as: CreditCardMatcher
   alias CashLens.Ownership
   alias CashLens.Repo
+  alias CashLens.Transactions.PatternMatcher
   alias CashLens.Transactions.Transaction
   alias CashLens.Transactions.TransferRule
   alias CashLens.Users.User
@@ -82,13 +83,10 @@ defmodule CashLens.Transactions.TransferRuleApplier do
 
   defp apply_rules_to_transaction(user, tx, rules_by_source) do
     account_rules = Map.get(rules_by_source, tx.account_id, [])
-    description_lower = String.downcase(tx.description || "")
 
     matched_rule =
       Enum.find(account_rules, fn rule ->
-        Enum.any?(rule.description_patterns, fn pattern ->
-          String.contains?(description_lower, String.downcase(pattern))
-        end)
+        PatternMatcher.matches_any?(tx.description, rule.description_patterns)
       end)
 
     case matched_rule do

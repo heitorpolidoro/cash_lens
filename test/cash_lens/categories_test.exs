@@ -513,6 +513,52 @@ defmodule CashLens.CategoriesTest do
 
       assert Categories.keyword_conflicts(Categories.list_categories(user)) == []
     end
+
+    test "anchored keywords avoid false conflicts on disjoint terms", %{user: user} do
+      category_fixture(%{name: "IOF", keywords: "^IOF"})
+      category_fixture(%{name: "Loja", keywords: "EMPORIOFLOR"})
+
+      assert Categories.keyword_conflicts(Categories.list_categories(user)) == []
+    end
+
+    test "anchored keywords still flag genuine shadowing and exact duplicates", %{user: user} do
+      iof = category_fixture(%{name: "IOF", keywords: "^IOF"})
+      iof_extra = category_fixture(%{name: "IOF Extra", keywords: "^IOF ADICIONAL"})
+
+      assert [conflict] = Categories.keyword_conflicts(Categories.list_categories(user))
+      assert conflict.text == "^IOF"
+      assert conflict.category.id == iof.id
+      assert conflict.shadowed_by_text == "^IOF ADICIONAL"
+      assert conflict.shadowed_by.id == iof_extra.id
+      refute conflict.exact?
+    end
+
+    test "unanchored keyword shadows a start-anchored keyword with the same body", %{user: user} do
+      broad = category_fixture(%{name: "Imposto Geral", keywords: "IOF"})
+      narrow = category_fixture(%{name: "Imposto IOF", keywords: "^IOF"})
+
+      assert [conflict] = Categories.keyword_conflicts(Categories.list_categories(user))
+      assert conflict.text == "IOF"
+      assert conflict.category.id == broad.id
+      assert conflict.shadowed_by_text == "^IOF"
+      assert conflict.shadowed_by.id == narrow.id
+      refute conflict.exact?
+    end
+
+    test "canonically identical anchored keywords are reported once as exact", %{user: user} do
+      category_fixture(%{name: "Cat A", keywords: "^IOF"})
+      category_fixture(%{name: "Cat B", keywords: "  ^  iof  "})
+
+      assert [conflict] = Categories.keyword_conflicts(Categories.list_categories(user))
+      assert conflict.exact?
+    end
+
+    test "bare anchors never produce conflicts", %{user: user} do
+      category_fixture(%{name: "Cat A", keywords: "^, $, ^$"})
+      category_fixture(%{name: "Cat B", keywords: "IOF, ^IOF, ^, $"})
+
+      assert Categories.keyword_conflicts(Categories.list_categories(user)) == []
+    end
   end
 
   describe "keyword_conflicts_for/2" do
@@ -552,6 +598,20 @@ defmodule CashLens.CategoriesTest do
       outra = category_fixture(%{name: "Combustível", keywords: nil})
 
       assert Categories.keyword_conflicts_for(user, "IPIRANGA", outra.id) == []
+    end
+
+    test "respects ^/$ anchors and ignores bare anchors", %{user: user} do
+      category_fixture(%{name: "Loja", keywords: "EMPORIOFLOR"})
+      iof_extra = category_fixture(%{name: "IOF Extra", keywords: "^IOF ADICIONAL"})
+      outra = category_fixture(%{name: "Imposto", keywords: nil})
+
+      assert [conflict] = Categories.keyword_conflicts_for(user, "^IOF", outra.id)
+      assert conflict.text == "^IOF"
+      assert conflict.shadowed_by.id == iof_extra.id
+
+      assert Categories.keyword_conflicts_for(user, "^", outra.id) == []
+      assert Categories.keyword_conflicts_for(user, "$", outra.id) == []
+      assert Categories.keyword_conflicts_for(user, "^$", outra.id) == []
     end
   end
 end

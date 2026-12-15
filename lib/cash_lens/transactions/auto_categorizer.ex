@@ -8,6 +8,7 @@ defmodule CashLens.Transactions.AutoCategorizer do
   alias CashLens.Categories.Category
   alias CashLens.Ownership
   alias CashLens.Repo
+  alias CashLens.Transactions.PatternMatcher
   alias CashLens.Transactions.TransferRule
   alias CashLens.Users.User
 
@@ -16,11 +17,7 @@ defmodule CashLens.Transactions.AutoCategorizer do
   rules (categories and transfer rules) `user` owns.
   """
   def categorize(%User{} = user, transaction_params) do
-    description =
-      (transaction_params.description || "")
-      |> String.upcase()
-      |> String.replace(~r/\s+/, " ")
-      |> String.trim()
+    description = PatternMatcher.normalize_description(transaction_params.description)
 
     # 1. Get all categories that have keywords defined
     rules =
@@ -34,16 +31,9 @@ defmodule CashLens.Transactions.AutoCategorizer do
     # 2. Find first match
     matched_category =
       Enum.find(rules, fn category ->
-        keywords =
-          category.keywords
-          |> String.split([",", "\n", "\r\n"])
-          |> Enum.map(&String.trim/1)
-          |> Enum.filter(&(&1 != ""))
-          |> Enum.map(&String.upcase/1)
-
-        match_word = Enum.find(keywords, fn k -> String.contains?(description, k) end)
-
-        not is_nil(match_word)
+        category.keywords
+        |> String.split([",", "\n", "\r\n"])
+        |> Enum.any?(&PatternMatcher.match_normalized?(description, &1))
       end)
 
     # 3. Apply category if matched
@@ -65,21 +55,15 @@ defmodule CashLens.Transactions.AutoCategorizer do
 
   defp check_transfer_rules(user, params) do
     account_id = get_field_value(params, :account_id)
-    description_lower = String.downcase(get_field_value(params, :description) || "")
+    description = get_field_value(params, :description)
 
     if account_id do
       matching_rule =
-        Repo.one(
-          from r in Ownership.scope(TransferRule, user),
-            where: r.source_account_id == ^account_id,
-            where:
-              fragment(
-                "EXISTS (SELECT 1 FROM unnest(?) AS p WHERE ? LIKE '%' || lower(p) || '%')",
-                r.description_patterns,
-                ^description_lower
-              ),
-            limit: 1
+        from(r in Ownership.scope(TransferRule, user),
+          where: r.source_account_id == ^account_id
         )
+        |> Repo.all()
+        |> Enum.find(&PatternMatcher.matches_any?(description, &1.description_patterns))
 
       if matching_rule do
         assign_category_by_slug(user, params, "transfer")
