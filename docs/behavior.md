@@ -96,6 +96,7 @@ What Cash Lens does today, one short line per observable behavior, each with a `
 
 ## Recurring items and forecast
 - Recurring items (registered monthly accounts) are derived from transaction history and can be created by hand. (`lib/cash_lens/forecast.ex`)
+- Recurring item detection sums each complete month's unlinked cash-account transactions in the category, taking the median monthly sum and the typical dominant-spend day. (`lib/cash_lens/forecast.ex`) (CL-118)
 - Recurring items are re-synced in the background after imports. (`lib/cash_lens/workers/sync_recurring_worker.ex`)
 - The recurring items screen lists items with create/edit modals. (`lib/cash_lens_web/live/recurring_item_live/index.ex`)
 - The forecast projects non-credit-card cash flow forward from today, with a daily balance curve. (`lib/cash_lens/forecast.ex`)

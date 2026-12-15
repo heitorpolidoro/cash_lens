@@ -53,8 +53,22 @@ defmodule CashLens.Forecast do
   transaction history (the `CashLens.Accounts.Scopes` cash-accounts scope only,
   last 6 months).
 
-  Returns `:insufficient_history` when fewer than 2 occurrences exist, and
-  `:no_recent_occurrence` when the last one is older than last month.
+  Returns `:insufficient_history` when fewer than 2 distinct months carry a
+  non-zero total, and `:no_recent_occurrence` when the last transaction is
+  older than last month.
+
+  The amount is a month's total, not one transaction: a category can hold
+  several charges a month (the IPTU and the IOF cents filed under the same tax
+  category), and taking the latest one let a 0,06 IOF replace a 216,58 bill.
+  Each month in the window is summed, and the suggestion is the lower-middle
+  median of the complete months' totals -- the current month is still being
+  imported and would read as a light one. A month netting to zero (a charge and
+  its reversal) is not a month the bill happened in, and never yields a zero
+  amount. Parcels of an installment group are left out entirely: they are
+  already projected as a commitment, so counting them here charges them twice.
+
+  The day is the one carrying each month's largest net movement (the earliest
+  on a tie), so frequent small charges do not pull it off the main bill's day.
 
   Two occurrences anywhere in six months is not a recurrence: a bill seen in
   January, February and March and never again still cleared that bar, and the
@@ -66,33 +80,72 @@ defmodule CashLens.Forecast do
   against the current month would drop every account whose file has not been
   loaded yet -- which, on the first days of a month, is all of them.
   """
-  def suggest_for_category(%User{} = user, %Category{} = category) do
-    today = Date.utc_today()
+  def suggest_for_category(%User{} = user, %Category{} = category, today \\ Date.utc_today()) do
     rows = window_rows(user, category, today)
+    months = nonzero_months(rows)
 
     cond do
-      length(rows) < @min_occurrences ->
+      map_size(months) < @min_occurrences ->
         :insufficient_history
 
       stale?(rows, today) ->
         :no_recent_occurrence
 
       true ->
-        latest = Enum.max_by(rows, & &1.date, Date)
-        days = Enum.map(rows, & &1.date.day)
-        {:ok, %{"day_of_month" => typical_day(days), "amount" => latest.amount}}
+        selected = months |> select_complete_months(today) |> Map.values()
+
+        amount =
+          selected
+          |> Enum.map(& &1.sum)
+          |> Enum.sort(&(Decimal.compare(&1, &2) != :gt))
+          |> median()
+
+        days = Enum.map(selected, &dominant_day(&1.rows))
+        {:ok, %{"day_of_month" => typical_day(days), "amount" => amount}}
     end
   end
 
+  # The window starts on the first of the month six months back, so its oldest
+  # month is a whole one rather than one sliced at today's day.
   defp window_rows(user, category, today) do
-    since = Date.add(today, -30 * @history_months)
+    since = today |> complete_months_before(@history_months) |> List.first()
 
     from(t in Ownership.scope(Transaction, user),
       where: t.category_id == ^category.id and t.date >= ^since,
+      where: is_nil(t.installment_group_id),
       select: %{date: t.date, amount: t.amount}
     )
     |> Scopes.cash_accounts_only(user)
     |> Repo.all()
+  end
+
+  # `%{{year, month} => %{sum:, rows:}}` for every month whose net is not zero.
+  defp nonzero_months(rows) do
+    rows
+    |> Enum.group_by(&{&1.date.year, &1.date.month})
+    |> Enum.map(fn {month, month_rows} ->
+      {month, %{sum: sum_amounts(month_rows), rows: month_rows}}
+    end)
+    |> Enum.reject(fn {_month, %{sum: sum}} -> Decimal.equal?(sum, 0) end)
+    |> Map.new()
+  end
+
+  # The months that already ended; all of them only when none has.
+  defp select_complete_months(months, today) do
+    complete = Map.filter(months, fn {month, _} -> month < {today.year, today.month} end)
+    if map_size(complete) == 0, do: months, else: complete
+  end
+
+  # The day of the month carrying its largest net movement, the earliest on a tie.
+  defp dominant_day(rows) do
+    rows
+    |> Enum.group_by(& &1.date.day)
+    |> Enum.map(fn {day, day_rows} -> {day, day_rows |> sum_amounts() |> Decimal.abs()} end)
+    |> Enum.sort_by(fn {day, _net} -> day end)
+    |> Enum.reduce(fn {day, net}, {best_day, best_net} ->
+      if Decimal.gt?(net, best_net), do: {day, net}, else: {best_day, best_net}
+    end)
+    |> elem(0)
   end
 
   # No rows at all counts as stale: nothing has arrived, so nothing recent.

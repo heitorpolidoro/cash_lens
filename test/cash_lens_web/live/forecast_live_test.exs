@@ -680,11 +680,15 @@ defmodule CashLensWeb.ForecastLiveTest do
       category = category_fixture(%{type: "fixed", name: "Água"})
       account = account_fixture()
 
-      for {ago, amount} <- [{40, "-52.00"}, {10, "-50.00"}] do
+      # Complete months only: the suggestion is the median of whole months'
+      # totals, so the current, still-importing month never sets the amount.
+      this_month = Date.beginning_of_month(Date.utc_today())
+
+      for {months_ago, amount} <- [{3, "-52.00"}, {2, "-50.00"}, {1, "-50.00"}] do
         transaction_fixture(%{
           account_id: account.id,
           category_id: category.id,
-          date: Date.add(Date.utc_today(), -ago),
+          date: Date.shift(this_month, month: -months_ago),
           amount: amount
         })
       end

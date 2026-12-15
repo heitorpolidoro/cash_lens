@@ -38,7 +38,7 @@ defmodule CashLens.ForecastTest do
                :insufficient_history
     end
 
-    test "suggests the median day and the most recent amount" do
+    test "suggests from the complete months, leaving the current one out" do
       category = category_fixture(%{type: "fixed"})
       account = account_fixture()
 
@@ -63,10 +63,12 @@ defmodule CashLens.ForecastTest do
         amount: "-55.00"
       })
 
-      assert {:ok, %{"day_of_month" => 12, "amount" => amount}} =
+      # Complete months: -50 (day 10) and -52 (day 12). Lower-middle of the
+      # sorted sums is -52; with two distinct days the median day is 10.
+      assert {:ok, %{"day_of_month" => 10, "amount" => amount}} =
                Forecast.suggest_for_category(CashLens.Tenancy.current_user(), category)
 
-      assert Decimal.equal?(amount, "-55.00")
+      assert Decimal.equal?(amount, "-52.00")
     end
 
     test "ignores transactions on credit card accounts" do
@@ -89,6 +91,220 @@ defmodule CashLens.ForecastTest do
 
       assert Forecast.suggest_for_category(CashLens.Tenancy.current_user(), category) ==
                :insufficient_history
+    end
+
+    test "ignores transactions on order-ledger accounts" do
+      category = category_fixture(%{type: "fixed"})
+      ledger = account_fixture(%{is_order_ledger: true})
+
+      for n <- 1..3 do
+        transaction_fixture(%{
+          account_id: ledger.id,
+          category_id: category.id,
+          date: history_date(n, 10),
+          amount: "-50.00"
+        })
+      end
+
+      assert Forecast.suggest_for_category(CashLens.Tenancy.current_user(), category) ==
+               :insufficient_history
+    end
+  end
+
+  # CL-118: a category may carry several transactions a month (IPTU plus the
+  # IOF cents of the same tax category), so the amount is the month's total,
+  # not whichever transaction happened to be the latest.
+  describe "suggest_for_category/3 with monthly totals" do
+    import CashLens.AccountsFixtures
+    import CashLens.TransactionsFixtures
+
+    @monthly_today ~D[2026-12-08]
+
+    defp tx(category, account, date, amount, extra \\ %{}) do
+      transaction_fixture(
+        Map.merge(
+          %{account_id: account.id, category_id: category.id, date: date, amount: amount},
+          extra
+        )
+      )
+    end
+
+    defp suggest(category), do: Forecast.suggest_for_category(user(), category, @monthly_today)
+
+    test "sums each month and takes the median of the complete months" do
+      category = category_fixture(%{type: "fixed", name: "Imposto"})
+      account = account_fixture()
+
+      # Sep: -216.64, Oct: -216.68, Nov: -216.62 -> median -216.64.
+      tx(category, account, ~D[2026-09-10], "-216.58")
+      tx(category, account, ~D[2026-09-20], "-0.06")
+      tx(category, account, ~D[2026-10-10], "-216.58")
+      tx(category, account, ~D[2026-10-20], "-0.06")
+      tx(category, account, ~D[2026-10-25], "-0.04")
+      tx(category, account, ~D[2026-11-10], "-216.58")
+      tx(category, account, ~D[2026-11-25], "-0.04")
+      # The current month only holds an IOF so far: it must not drive anything.
+      tx(category, account, ~D[2026-12-03], "-0.06")
+
+      assert {:ok, %{"day_of_month" => 10, "amount" => amount}} = suggest(category)
+      assert Decimal.equal?(amount, "-216.64")
+    end
+
+    test "small charges on later days do not override the main bill's day" do
+      category = category_fixture(%{type: "fixed", name: "Imposto"})
+      account = account_fixture()
+
+      # IOFs land on the 20th twice a month; the IPTU moves between 10 and 12.
+      for {month, day} <- [{9, 10}, {10, 11}, {11, 12}] do
+        tx(category, account, Date.new!(2026, month, day), "-216.58")
+        tx(category, account, Date.new!(2026, month, 20), "-0.06")
+        tx(category, account, Date.new!(2026, month, 20), "-0.04")
+      end
+
+      assert {:ok, %{"day_of_month" => 11}} = suggest(category)
+    end
+
+    test "the dominant day is the earliest one on a tie" do
+      category = category_fixture(%{type: "fixed", name: "Escola"})
+      account = account_fixture()
+
+      for month <- [10, 11] do
+        tx(category, account, Date.new!(2026, month, 5), "-100.00")
+        tx(category, account, Date.new!(2026, month, 25), "-100.00")
+      end
+
+      assert {:ok, %{"day_of_month" => 5, "amount" => amount}} = suggest(category)
+      assert Decimal.equal?(amount, "-200.00")
+    end
+
+    test "an income category takes the median positive monthly sum" do
+      category = category_fixture(%{type: "fixed", name: "Salário"})
+      account = account_fixture()
+
+      tx(category, account, ~D[2026-09-05], "5000.00")
+      tx(category, account, ~D[2026-09-20], "200.00")
+      tx(category, account, ~D[2026-10-05], "5000.00")
+      tx(category, account, ~D[2026-11-05], "5000.00")
+      tx(category, account, ~D[2026-11-20], "100.00")
+
+      assert {:ok, %{"day_of_month" => 5, "amount" => amount}} = suggest(category)
+      assert Decimal.equal?(amount, "5100.00")
+    end
+
+    test "an even number of months takes the lower-middle sum" do
+      category = category_fixture(%{type: "fixed", name: "Água"})
+      account = account_fixture()
+
+      tx(category, account, ~D[2026-10-10], "-50.00")
+      tx(category, account, ~D[2026-11-10], "-60.00")
+
+      assert {:ok, %{"amount" => amount}} = suggest(category)
+      assert Decimal.equal?(amount, "-60.00")
+    end
+
+    test "several transactions in a single month are not a recurrence" do
+      category = category_fixture(%{type: "fixed", name: "Imposto"})
+      account = account_fixture()
+
+      tx(category, account, ~D[2026-11-10], "-50.00")
+      tx(category, account, ~D[2026-11-20], "-30.00")
+
+      assert suggest(category) == :insufficient_history
+    end
+
+    test "a month that nets to zero does not count and never yields a zero amount" do
+      category = category_fixture(%{type: "fixed", name: "Estornado"})
+      account = account_fixture()
+
+      tx(category, account, ~D[2026-10-10], "-100.00")
+      tx(category, account, ~D[2026-10-12], "100.00")
+      tx(category, account, ~D[2026-11-10], "-100.00")
+
+      assert suggest(category) == :insufficient_history
+    end
+
+    test "falls back to the window's months when none of them is complete" do
+      category = category_fixture(%{type: "fixed", name: "Agendado"})
+      account = account_fixture()
+
+      tx(category, account, ~D[2026-12-03], "-40.00")
+      tx(category, account, ~D[2027-01-03], "-40.00")
+
+      assert {:ok, %{"day_of_month" => 3, "amount" => amount}} = suggest(category)
+      assert Decimal.equal?(amount, "-40.00")
+    end
+
+    test "the oldest month of the window counts whole" do
+      # Six months back from 2026-12-08 starts on 2026-06-01, not on 06-11.
+      category = category_fixture(%{type: "fixed", name: "Seguro"})
+      account = account_fixture()
+
+      tx(category, account, ~D[2026-06-02], "-30.00")
+      tx(category, account, ~D[2026-11-02], "-90.00")
+      tx(category, account, ~D[2026-05-31], "-500.00")
+
+      # Two months [-90, -30] -> lower-middle -90; May is outside the window.
+      assert {:ok, %{"amount" => amount}} = suggest(category)
+      assert Decimal.equal?(amount, "-90.00")
+    end
+
+    defp installment_group(description) do
+      {:ok, group} =
+        CashLens.Installments.create_installment_group(user(), %{
+          description_pattern: description,
+          installments: 10,
+          start_date: ~D[2026-06-15],
+          total_amount: Decimal.new("5000.00")
+        })
+
+      group
+    end
+
+    test "installment parcels are left out of the monthly sum and the day" do
+      category = category_fixture(%{type: "fixed", name: "Moradia"})
+      account = account_fixture()
+      group = installment_group("FINANCIAMENTO")
+
+      for month <- [9, 10, 11] do
+        tx(category, account, Date.new!(2026, month, 10), "-80.00")
+
+        tx(category, account, Date.new!(2026, month, 15), "-500.00", %{
+          installment_group_id: group.id
+        })
+      end
+
+      assert {:ok, %{"day_of_month" => 10, "amount" => amount}} = suggest(category)
+      assert Decimal.equal?(amount, "-80.00")
+    end
+
+    test "installment parcels do not count as months" do
+      category = category_fixture(%{type: "fixed", name: "Moradia"})
+      account = account_fixture()
+      group = installment_group("FINANCIAMENTO")
+
+      tx(category, account, ~D[2026-11-10], "-80.00")
+
+      for month <- [9, 10] do
+        tx(category, account, Date.new!(2026, month, 15), "-500.00", %{
+          installment_group_id: group.id
+        })
+      end
+
+      assert suggest(category) == :insufficient_history
+    end
+
+    test "installment parcels do not make a stopped bill recent" do
+      category = category_fixture(%{type: "fixed", name: "Moradia"})
+      account = account_fixture()
+      group = installment_group("FINANCIAMENTO")
+
+      for month <- [7, 8, 9] do
+        tx(category, account, Date.new!(2026, month, 10), "-80.00")
+      end
+
+      tx(category, account, ~D[2026-11-15], "-500.00", %{installment_group_id: group.id})
+
+      assert suggest(category) == :no_recent_occurrence
     end
   end
 
@@ -408,6 +624,40 @@ defmodule CashLens.ForecastTest do
       assert Forecast.list_recurring_items(CashLens.Tenancy.current_user()) == []
     end
 
+    test "sync_all switches off an item whose unlinked bills stopped, despite recent parcels" do
+      category = category_fixture(%{type: "fixed", name: "Moradia"})
+      account = account_fixture()
+      three_months(category, account, 4)
+
+      {:ok, group} =
+        CashLens.Installments.create_installment_group(user(), %{
+          description_pattern: "FINANCIAMENTO",
+          installments: 10,
+          start_date: history_date(1, 15),
+          total_amount: Decimal.new("5000.00")
+        })
+
+      for n <- [0, 1] do
+        transaction_fixture(%{
+          account_id: account.id,
+          category_id: category.id,
+          installment_group_id: group.id,
+          date: history_date(n, 15),
+          amount: "-500.00"
+        })
+      end
+
+      item = recurring_item_fixture(%{category_id: category.id})
+
+      assert Forecast.sync_all(CashLens.Tenancy.current_user()) == %{
+               created: 0,
+               updated: 0,
+               deactivated: 1
+             }
+
+      refute Forecast.get_recurring_item!(CashLens.Tenancy.current_user(), item.id).active
+    end
+
     test "resync says why it cannot, rather than reporting no history" do
       category = category_fixture(%{type: "fixed", name: "Parou"})
       account = account_fixture()
@@ -424,14 +674,15 @@ defmodule CashLens.ForecastTest do
     import CashLens.AccountsFixtures
     import CashLens.TransactionsFixtures
 
+    # One bill per complete month, newest (last month) first.
     defp on_days(category, account, days) do
       days
-      |> Enum.with_index()
-      |> Enum.each(fn {day, index} ->
+      |> Enum.with_index(1)
+      |> Enum.each(fn {day, months_back} ->
         transaction_fixture(%{
           account_id: account.id,
           category_id: category.id,
-          date: history_date(index, day),
+          date: history_date(months_back, day),
           amount: "-50.00"
         })
       end)
@@ -562,9 +813,10 @@ defmodule CashLens.ForecastTest do
                deactivated: 0
              }
 
+      # Only last month is complete; this month's -60.00 is still accumulating.
       reloaded = Forecast.get_recurring_item!(CashLens.Tenancy.current_user(), auto_item.id)
       assert reloaded.day_of_month == 10
-      assert Decimal.equal?(reloaded.amount, "-60.00")
+      assert Decimal.equal?(reloaded.amount, "-50.00")
     end
 
     test "leaves a manually_edited item untouched" do
@@ -665,7 +917,7 @@ defmodule CashLens.ForecastTest do
 
       assert {:ok, updated} = Forecast.resync_item(CashLens.Tenancy.current_user(), item)
       assert updated.day_of_month == 10
-      assert Decimal.equal?(updated.amount, "-99.00")
+      assert Decimal.equal?(updated.amount, "-50.00")
       assert updated.manually_edited == false
     end
 
