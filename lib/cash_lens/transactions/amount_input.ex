@@ -1,7 +1,8 @@
 defmodule CashLens.Transactions.AmountInput do
   @moduledoc """
-  Parsing and formatting for the signed amount field of the manual transaction
-  form.
+  Parsing and formatting for the pt-BR money inputs: the signed amount field of
+  the manual transaction form (CL-94) and every other money input of the app
+  (CL-114).
 
   The form has no "income vs expense" toggle: the sign the user types *is* the
   direction of the money movement, and it is what gets written to
@@ -75,6 +76,34 @@ defmodule CashLens.Transactions.AmountInput do
     case parse(value) do
       {:ok, decimal} -> kind(decimal)
       _other -> :neutral
+    end
+  end
+
+  @doc """
+  Parses the money fields `keys` of a submitted params map as pt-BR amounts
+  before they are cast (CL-114).
+
+  A parsable value is replaced by its canonical decimal string (`"1.234,56"` →
+  `"1234.56"`), a blank value stays as it is, and an unparsable one is left
+  untouched so the existing changeset/validation error still appears. Keys not
+  listed, and keys missing from the map, are not touched.
+  """
+  @spec normalize_params(map() | term(), [String.t()]) :: map() | term()
+  def normalize_params(params, keys) when is_map(params) do
+    Enum.reduce(keys, params, fn key, acc ->
+      case Map.fetch(acc, key) do
+        {:ok, value} -> Map.put(acc, key, normalize_value(value))
+        :error -> acc
+      end
+    end)
+  end
+
+  def normalize_params(params, _keys), do: params
+
+  defp normalize_value(value) do
+    case parse(value) do
+      {:ok, decimal} -> Decimal.to_string(decimal, :normal)
+      _blank_or_error -> value
     end
   end
 

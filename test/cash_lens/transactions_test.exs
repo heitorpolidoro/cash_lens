@@ -222,6 +222,70 @@ defmodule CashLens.TransactionsTest do
       assert Enum.any?(results, &(&1.id == t4.id))
     end
 
+    test "filters by pt-BR masked amount, Decimal, bare integer range, and ignores invalid (CL-114)" do
+      t_pos = transaction_fixture(%{amount: "1234.56"})
+      t_neg = transaction_fixture(%{amount: "-1234.56"})
+      t_near = transaction_fixture(%{amount: "1234.57"})
+      t_350_pos = transaction_fixture(%{amount: "350.00"})
+      t_350_neg = transaction_fixture(%{amount: "-350.00"})
+      t_350_99 = transaction_fixture(%{amount: "-350.99"})
+      t_351 = transaction_fixture(%{amount: "351.00"})
+
+      # pt-BR masked string with thousands separator
+      masked_ids =
+        user()
+        |> Transactions.list_transactions(%{"amount" => "1.234,56"})
+        |> Enum.map(& &1.id)
+        |> MapSet.new()
+
+      assert masked_ids == MapSet.new([t_pos.id, t_neg.id])
+      refute MapSet.member?(masked_ids, t_near.id)
+
+      # Signed Decimal matches both signs of its absolute value
+      decimal_ids =
+        user()
+        |> Transactions.list_transactions(%{"amount" => Decimal.new("-350.00")})
+        |> Enum.map(& &1.id)
+        |> MapSet.new()
+
+      assert decimal_ids == MapSet.new([t_350_pos.id, t_350_neg.id])
+
+      # Bare integer matches whole-real range [350.00, 351.00)
+      int_ids =
+        user()
+        |> Transactions.list_transactions(%{"amount" => "350"})
+        |> Enum.map(& &1.id)
+        |> MapSet.new()
+
+      assert int_ids == MapSet.new([t_350_pos.id, t_350_neg.id, t_350_99.id])
+      refute MapSet.member?(int_ids, t_351.id)
+
+      # Invalid amount applies no filter
+      invalid_ids =
+        user()
+        |> Transactions.list_transactions(%{"amount" => "abc"})
+        |> Enum.map(& &1.id)
+        |> MapSet.new()
+
+      assert MapSet.size(invalid_ids) == 7
+    end
+
+    test "reimbursement linker exact-amount step finds negative expense with signed Decimal (CL-114)" do
+      match_expense = transaction_fixture(%{amount: "-100.00", description: "Match"})
+      _other_expense = transaction_fixture(%{amount: "-100.00", description: "Other"})
+      _wrong_amount = transaction_fixture(%{amount: "-200.00", description: "Match"})
+
+      results =
+        Transactions.list_transactions(
+          user(),
+          %{"amount" => Decimal.mult(Decimal.new("100.00"), -1), "search" => "Match"},
+          1,
+          100
+        )
+
+      assert Enum.map(results, & &1.id) == [match_expense.id]
+    end
+
     test "filters by type (debit/credit)" do
       t1 = transaction_fixture(%{amount: "-50.00"})
       t2 = transaction_fixture(%{amount: "150.00"})

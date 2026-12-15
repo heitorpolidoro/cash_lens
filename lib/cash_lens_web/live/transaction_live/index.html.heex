@@ -385,9 +385,13 @@
                   <div class="relative">
                     <input
                       type="text"
+                      id="filter-amount"
                       name="amount"
-                      value={@filters["amount"]}
-                      placeholder="0.00"
+                      value={CashLens.Transactions.AmountInput.to_input_value(@filters["amount"])}
+                      placeholder="0,00"
+                      inputmode="decimal"
+                      phx-hook="MoneyMask"
+                      data-unsigned
                       class="input input-bordered input-xs font-normal w-full text-right pr-5"
                       phx-debounce="300"
                     />

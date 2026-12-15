@@ -131,6 +131,32 @@ defmodule CashLens.Transactions.AmountInputTest do
     end
   end
 
+  describe "normalize_params/2" do
+    test "replaces each parsable listed value by its canonical decimal string" do
+      params = %{"a" => "1.234,56", "b" => "-0,05", "c" => "", "d" => "abc"}
+
+      assert AmountInput.normalize_params(params, ["a", "b", "c", "d"]) == %{
+               "a" => "1234.56",
+               "b" => "-0.05",
+               "c" => "",
+               "d" => "abc"
+             }
+    end
+
+    test "ignores keys that are not listed or not present" do
+      params = %{"amount" => "1.234,56", "other" => "1.234,56"}
+
+      assert AmountInput.normalize_params(params, ["amount", "missing"]) == %{
+               "amount" => "1234.56",
+               "other" => "1.234,56"
+             }
+    end
+
+    test "returns a non-map value unchanged" do
+      assert AmountInput.normalize_params(nil, ["amount"]) == nil
+    end
+  end
+
   describe "to_input_value/1" do
     test "renders a stored decimal in the Brazilian format the field accepts back" do
       assert AmountInput.to_input_value(Decimal.new("-1234.56")) == "-1.234,56"

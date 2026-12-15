@@ -3,6 +3,7 @@ defmodule CashLensWeb.CreditCardStatementLive.Index do
   use CashLensWeb.RlsScopedLive
 
   alias CashLens.CreditCards
+  alias CashLens.Transactions.AmountInput
 
   @unpaid [:open, :closed]
 
@@ -471,12 +472,13 @@ defmodule CashLensWeb.CreditCardStatementLive.Index do
   @doc false
   # What the bill owes is the card balance with its sign flipped: a card
   # holding 226.32 of credit prefills -226.32, one owing 500.00 prefills 500.00.
-  def derive_prefill_total(nil), do: "0.00"
+  # Rendered in pt-BR (CL-114) so the cents mask reads it back unchanged.
+  def derive_prefill_total(nil), do: "0,00"
 
   def derive_prefill_total(%Decimal{} = balance) do
     if Decimal.equal?(balance, 0),
-      do: "0.00",
-      else: balance |> Decimal.negate() |> Decimal.to_string(:normal)
+      do: "0,00",
+      else: balance |> Decimal.negate() |> AmountInput.to_input_value()
   end
 
   defp lines_from_params(params) do
@@ -495,16 +497,18 @@ defmodule CashLensWeb.CreditCardStatementLive.Index do
     competencia = parse_month(header["competencia"])
     due_date = parse_date(header["due_date"])
 
-    if is_nil(competencia) and is_nil(due_date) do
-      {:error, "Informe a competência ou o vencimento."}
-    else
+    with {:cycle, false} <- {:cycle, is_nil(competencia) and is_nil(due_date)},
+         {:ok, total} <- parse_total(header["total_a_pagar"]) do
       {:ok,
        %{
          account_id: header["account_id"],
          competencia: competencia,
          due_date: due_date,
-         total_a_pagar: parse_decimal(header["total_a_pagar"])
+         total_a_pagar: total
        }}
+    else
+      {:cycle, true} -> {:error, "Informe a competência ou o vencimento."}
+      {:error, message} -> {:error, message}
     end
   end
 
@@ -523,14 +527,14 @@ defmodule CashLensWeb.CreditCardStatementLive.Index do
   # The form asks what the line IS rather than making the operator remember
   # that a purchase is stored negative on a card.
   defp signed_amount(line) do
-    case parse_decimal(line["amount"]) do
-      nil ->
-        nil
-
-      value ->
+    case AmountInput.parse(line["amount"]) do
+      {:ok, value} ->
         if line["kind"] == "credito",
           do: Decimal.abs(value),
           else: Decimal.negate(Decimal.abs(value))
+
+      _empty_or_error ->
+        nil
     end
   end
 
@@ -556,21 +560,17 @@ defmodule CashLensWeb.CreditCardStatementLive.Index do
   # `card_occurrences/2` then projects the sum of the lines inside it; a number,
   # zero included, is taken as the bill itself. Collapsing the two is how a
   # hand-built statement ends up projected at R$ 0,00 no matter what it holds.
+  # The field is masked in pt-BR (CL-114): `-112,28` and `1.234,56` are read by
+  # `AmountInput`, so an unchanged save keeps the stored total.
   defp parse_total(raw) do
-    case String.trim(to_string(raw)) do
-      "" ->
-        {:ok, nil}
-
-      trimmed ->
-        case trimmed |> String.replace(".", "") |> String.replace(",", ".") |> Decimal.parse() do
-          {decimal, ""} -> {:ok, decimal}
-          _ -> {:error, "Valor inválido. Use por exemplo -112,28 ou 0."}
-        end
+    case AmountInput.parse(raw) do
+      {:ok, decimal} -> {:ok, decimal}
+      :empty -> {:ok, nil}
+      :error -> {:error, "Valor inválido. Use por exemplo -112,28 ou 0."}
     end
   end
 
-  defp format_total_input(nil), do: ""
-  defp format_total_input(%Decimal{} = total), do: total |> Decimal.to_string(:normal)
+  defp format_total_input(total), do: AmountInput.to_input_value(total)
 
   defp total_flash(nil), do: "Total limpo: a fatura volta a valer a soma dos lançamentos."
   defp total_flash(total), do: "Total atualizado para #{format_currency(total)}."
@@ -579,15 +579,6 @@ defmodule CashLensWeb.CreditCardStatementLive.Index do
   # reconciled against the bank, the same reason absorption and attachment are
   # refused there.
   defp editable_total?(detail), do: correctable?(detail)
-
-  defp parse_decimal(value) when value in [nil, ""], do: nil
-
-  defp parse_decimal(value) do
-    case value |> to_string() |> String.replace(",", ".") |> Decimal.parse() do
-      {decimal, _} -> decimal
-      :error -> nil
-    end
-  end
 
   # The table is filtered in memory: the whole statement list is already loaded
   # for the metrics and the gap scan, and it is tens of rows, not thousands.
@@ -1104,8 +1095,11 @@ defmodule CashLensWeb.CreditCardStatementLive.Index do
                   <span class="label-text text-xs">Total da fatura</span>
                   <input
                     type="text"
+                    inputmode="decimal"
+                    phx-hook="MoneyMask"
+                    id="new-statement-total"
                     name="total_a_pagar"
-                    value={@new_statement["total_a_pagar"]}
+                    value={money_input_value(@new_statement["total_a_pagar"])}
                     placeholder="0,00"
                     class="input input-bordered input-sm"
                   />
@@ -1147,8 +1141,12 @@ defmodule CashLensWeb.CreditCardStatementLive.Index do
                     </select>
                     <input
                       type="text"
+                      inputmode="decimal"
+                      phx-hook="MoneyMask"
+                      data-unsigned
+                      id={"new-statement-line-#{index}-amount"}
                       name={"lines[#{index}][amount]"}
-                      value={line["amount"]}
+                      value={money_input_value(line["amount"], false)}
                       placeholder="0,00"
                       class="input input-bordered input-xs col-span-2"
                     />
@@ -1277,8 +1275,11 @@ defmodule CashLensWeb.CreditCardStatementLive.Index do
               >
                 <input
                   type="text"
+                  inputmode="decimal"
+                  phx-hook="MoneyMask"
+                  id="total-form-amount"
                   name="total_a_pagar"
-                  value={@editing_total}
+                  value={money_input_value(@editing_total)}
                   autocomplete="off"
                   placeholder="vazio = somar lançamentos"
                   class="input input-bordered input-sm w-48 text-right font-mono"

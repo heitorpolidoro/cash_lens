@@ -1596,5 +1596,51 @@ defmodule CashLensWeb.TransactionLiveTest do
       assert Enum.all?(positions, &is_tuple/1)
       assert positions == Enum.sort(positions)
     end
+
+    test "Valor filter carries unsigned MoneyMask and formats URL amount in pt-BR (CL-114)", %{
+      conn: conn
+    } do
+      {:ok, live, _html} = live(conn, ~p"/transactions?amount=1234.56")
+
+      assert has_element?(
+               live,
+               "input[name='amount'][type='text'][inputmode='decimal'][phx-hook='MoneyMask'][data-unsigned][placeholder='0,00'][value='1.234,56']"
+             )
+    end
+
+    test "Valor filter 1.234,56 returns only transactions with absolute amount 1234.56 (CL-114)",
+         %{
+           conn: conn,
+           account: account
+         } do
+      t_pos =
+        transaction_fixture(%{
+          account_id: account.id,
+          amount: "1234.56",
+          description: "Valor Positivo"
+        })
+
+      t_neg =
+        transaction_fixture(%{
+          account_id: account.id,
+          amount: "-1234.56",
+          description: "Valor Negativo"
+        })
+
+      _t_other =
+        transaction_fixture(%{
+          account_id: account.id,
+          amount: "1234.57",
+          description: "Valor Diferente"
+        })
+
+      {:ok, live, _html} = live(conn, ~p"/transactions")
+
+      html = live |> form("#transaction-filters", %{"amount" => "1.234,56"}) |> render_change()
+
+      assert html =~ t_pos.description
+      assert html =~ t_neg.description
+      refute html =~ "Valor Diferente"
+    end
   end
 end

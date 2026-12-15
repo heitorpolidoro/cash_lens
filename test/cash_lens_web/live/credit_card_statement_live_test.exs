@@ -356,6 +356,95 @@ defmodule CashLensWeb.CreditCardStatementLiveTest do
       assert line.account_id == card.id
     end
 
+    test "total is a signed masked input and every line amount an unsigned one (CL-114)", %{
+      conn: conn
+    } do
+      {:ok, view, _html} = live(conn, ~p"/statements")
+      view |> element("button[phx-click='new_statement']") |> render_click()
+      view |> element("#new-statement-modal button[phx-click='add_line']") |> render_click()
+
+      total = "#new-statement-total[name='total_a_pagar']"
+
+      assert has_element?(
+               view,
+               total <> "[phx-hook='MoneyMask'][type='text'][inputmode='decimal']"
+             )
+
+      refute has_element?(view, total <> "[data-unsigned]")
+
+      for index <- [0, 1] do
+        line = "#new-statement-line-#{index}-amount[name='lines[#{index}][amount]']"
+        assert has_element?(view, line <> "[phx-hook='MoneyMask'][type='text'][data-unsigned]")
+        assert has_element?(view, line <> "[inputmode='decimal']")
+      end
+    end
+
+    test "masked total and lines are stored with the right sign (CL-114)", %{
+      conn: conn,
+      card: card
+    } do
+      {:ok, view, _html} = live(conn, ~p"/statements")
+      view |> element("button[phx-click='new_statement']") |> render_click()
+      view |> element("#new-statement-modal button[phx-click='add_line']") |> render_click()
+
+      view
+      |> form("#new-statement-modal form", %{
+        "account_id" => card.id,
+        "competencia" => "2026-09",
+        "due_date" => "2026-09-15",
+        "total_a_pagar" => "-226,32",
+        "lines" => %{
+          "0" => %{
+            "date" => "2026-09-02",
+            "description" => "COMPRA GRANDE",
+            "amount" => "1.234,56",
+            "kind" => "compra"
+          },
+          "1" => %{
+            "date" => "2026-09-03",
+            "description" => "ESTORNO GRANDE",
+            "amount" => "1.234,56",
+            "kind" => "credito"
+          }
+        }
+      })
+      |> render_submit()
+
+      statement = Repo.one!(from(s in Statement, where: s.account_id == ^card.id))
+      assert Decimal.equal?(statement.total_a_pagar, Decimal.new("-226.32"))
+
+      lines = Repo.all(from(t in Transaction, where: t.import_batch_id == ^statement.id))
+      compra = Enum.find(lines, &(&1.description == "COMPRA GRANDE"))
+      credito = Enum.find(lines, &(&1.description == "ESTORNO GRANDE"))
+      assert Decimal.equal?(compra.amount, Decimal.new("-1234.56"))
+      assert Decimal.equal?(credito.amount, Decimal.new("1234.56"))
+    end
+
+    test "an empty total is stored as nil (CL-114)", %{conn: conn, card: card} do
+      {:ok, view, _html} = live(conn, ~p"/statements")
+      view |> element("button[phx-click='new_statement']") |> render_click()
+
+      view
+      |> form("#new-statement-modal form", %{
+        "account_id" => card.id,
+        "competencia" => "2026-09",
+        "due_date" => "2026-09-15",
+        "total_a_pagar" => "",
+        "lines" => %{
+          "0" => %{
+            "date" => "2026-09-02",
+            "description" => "COMPRA",
+            "amount" => "10,00",
+            "kind" => "compra"
+          }
+        }
+      })
+      |> render_submit()
+
+      statement = Repo.one!(from(s in Statement, where: s.account_id == ^card.id))
+      assert statement.total_a_pagar == nil
+    end
+
     test "a Crédito line is stored positive", %{conn: conn, card: card} do
       {:ok, view, _html} = live(conn, ~p"/statements")
       view |> element("button[phx-click='new_statement']") |> render_click()
@@ -1005,6 +1094,31 @@ defmodule CashLensWeb.CreditCardStatementLiveTest do
              |> Decimal.equal?(Decimal.new("-112.28"))
     end
 
+    test "the total shows in pt-BR and an unchanged save keeps it (CL-114)", %{conn: conn} do
+      account = card_account("Amazon")
+
+      statement =
+        statement_fixture(%{
+          account: account,
+          competencia: ~D[2026-09-01],
+          total_a_pagar: Decimal.new("-112.28")
+        })
+
+      {:ok, live, _html} = live(conn, ~p"/statements?id=#{statement.id}")
+      live |> element("#edit-total") |> render_click()
+
+      input = "#total-form input[name='total_a_pagar']"
+      assert has_element?(live, input <> "[phx-hook='MoneyMask'][type='text'][value='-112,28']")
+      assert has_element?(live, input <> "[inputmode='decimal']")
+      refute has_element?(live, input <> "[data-unsigned]")
+
+      # The form is submitted with the value it rendered.
+      live |> form("#total-form") |> render_submit()
+
+      assert Repo.get!(Statement, statement.id).total_a_pagar
+             |> Decimal.equal?(Decimal.new("-112.28"))
+    end
+
     test "an empty total clears it to nil rather than storing zero", %{conn: conn} do
       # Blank and zero are different states: `nil` makes the forecast sum the
       # statement's own lines, while a stored 0 is taken as the bill itself and
@@ -1375,15 +1489,16 @@ defmodule CashLensWeb.CreditCardStatementLiveTest do
       assert Index.derive_due_date(~D[2026-11-01], nil) == ""
     end
 
-    test "derive_prefill_total/1 negates the balance" do
-      assert Index.derive_prefill_total(Decimal.new("226.32")) == "-226.32"
-      assert Index.derive_prefill_total(Decimal.new("-500.00")) == "500.00"
+    test "derive_prefill_total/1 negates the balance, in pt-BR (CL-114)" do
+      assert Index.derive_prefill_total(Decimal.new("226.32")) == "-226,32"
+      assert Index.derive_prefill_total(Decimal.new("-500.00")) == "500,00"
+      assert Index.derive_prefill_total(Decimal.new("1234.5")) == "-1.234,50"
     end
 
-    test "derive_prefill_total/1 renders zero and nil as 0.00" do
-      assert Index.derive_prefill_total(Decimal.new("0.00")) == "0.00"
-      assert Index.derive_prefill_total(Decimal.new(0)) == "0.00"
-      assert Index.derive_prefill_total(nil) == "0.00"
+    test "derive_prefill_total/1 renders zero and nil as 0,00" do
+      assert Index.derive_prefill_total(Decimal.new("0.00")) == "0,00"
+      assert Index.derive_prefill_total(Decimal.new(0)) == "0,00"
+      assert Index.derive_prefill_total(nil) == "0,00"
     end
   end
 
@@ -1448,7 +1563,7 @@ defmodule CashLensWeb.CreditCardStatementLiveTest do
 
         assert has_element?(
                  view,
-                 "#new-statement-modal input[name='total_a_pagar'][value='-226.32']"
+                 "#new-statement-modal input[name='total_a_pagar'][value='-226,32']"
                )
       end
     end
@@ -1462,12 +1577,12 @@ defmodule CashLensWeb.CreditCardStatementLiveTest do
 
         assert has_element?(
                  view,
-                 "#new-statement-modal input[name='total_a_pagar'][value='500.00']"
+                 "#new-statement-modal input[name='total_a_pagar'][value='500,00']"
                )
       end
     end
 
-    test "a zero current balance prefills 0.00", %{conn: conn} do
+    test "a zero current balance prefills 0,00", %{conn: conn} do
       card = awaiting_card(%{due_day: 10, balance: "100.00"})
       balance_fixture(%{account_id: card.id, final_balance: "0", year: 2026, month: 10})
       {:ok, view, _html} = live(conn, ~p"/statements")
@@ -1477,7 +1592,7 @@ defmodule CashLensWeb.CreditCardStatementLiveTest do
 
         assert has_element?(
                  view,
-                 "#new-statement-modal input[name='total_a_pagar'][value='0.00']"
+                 "#new-statement-modal input[name='total_a_pagar'][value='0,00']"
                )
       end
     end

@@ -87,6 +87,25 @@ defmodule CashLensWeb.AccountLive.IndexTest do
       assert Decimal.equal?(transaction.amount, Decimal.new("-100.00"))
     end
 
+    test "new balance is a signed money input and a masked value books the difference (CL-114)",
+         %{conn: conn, account: account} do
+      {:ok, live, _html} = live(conn, ~p"/accounts")
+
+      render_click(live, "open_update_balance_modal", %{"id" => account.id})
+
+      selector = ~s(#update-balance-modal input[name="balance[new_balance]"])
+      assert has_element?(live, selector <> ~s([phx-hook="MoneyMask"][type="text"]))
+      assert has_element?(live, selector <> ~s([inputmode="decimal"]))
+      refute has_element?(live, selector <> "[data-unsigned]")
+
+      render_submit(live, "update_balance_with_income", %{
+        "balance" => %{"new_balance" => "1.500,25"}
+      })
+
+      transaction = Repo.get_by!(Transaction, account_id: account.id, description: "Rendimento")
+      assert Decimal.equal?(transaction.amount, Decimal.new("500.25"))
+    end
+
     test "zero difference creates no transaction", %{conn: conn, account: account} do
       {:ok, live, _html} = live(conn, ~p"/accounts")
 

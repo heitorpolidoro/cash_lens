@@ -1,4 +1,6 @@
-// Cents mask for signed pt-BR money inputs (CL-94).
+// Cents mask for pt-BR money inputs (CL-94, CL-114).
+//
+// An input carrying `data-unsigned` is masked without a sign (CL-114).
 //
 // The user types only digits; they are read as cents and shown formatted
 // ("12345" -> "123,45", "123456" -> "1.234,56"). A "-" makes the amount
@@ -11,10 +13,12 @@ function groupThousands(integer) {
   return integer.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
 }
 
-export function formatCents(raw) {
+// With `{unsigned: true}` every "-"/"+" is discarded (CL-114): the field's
+// meaning comes from elsewhere, so it never shows a sign ("-12345" -> "123,45").
+export function formatCents(raw, {unsigned = false} = {}) {
   const value = String(raw ?? "");
   const lastMinus = value.lastIndexOf("-");
-  const negative = lastMinus !== -1 && lastMinus > value.lastIndexOf("+");
+  const negative = !unsigned && lastMinus !== -1 && lastMinus > value.lastIndexOf("+");
   const sign = negative ? "-" : "";
   const allDigits = value.replace(/\D/g, "");
 
@@ -43,7 +47,8 @@ export const MoneyMask = {
   },
 
   apply() {
-    const formatted = formatCents(this.el.value);
+    const unsigned = this.el.dataset?.unsigned !== undefined;
+    const formatted = formatCents(this.el.value, {unsigned});
     if (this.el.value !== formatted) this.el.value = formatted;
   },
 

@@ -94,4 +94,31 @@ defmodule CashLensWeb.TransactionLive.ReimbursementLinkComponentTest do
     assert modal_content =~ "Expense Candidate"
     refute modal_content =~ "Positive Candidate"
   end
+
+  test "lists exact-amount -100.00 expense first for a 100.00 credit (CL-114)", %{conn: conn} do
+    credit = transaction_fixture(amount: "100.00", description: "Reembolso 100")
+
+    _other_expense =
+      transaction_fixture(
+        amount: "-250.00",
+        description: "Outra Despesa",
+        date: ~D[2026-05-10]
+      )
+
+    _exact_expense =
+      transaction_fixture(
+        amount: "-100.00",
+        description: "Despesa Exata 100",
+        date: ~D[2026-05-01]
+      )
+
+    {:ok, index_live, _html} = live(conn, ~p"/transactions")
+    index_live |> render_click("open_reimbursement_link", %{"id" => credit.id})
+
+    modal_content = index_live |> element("#reimbursement-link-modal") |> render()
+    {exact_pos, _} = :binary.match(modal_content, "Despesa Exata 100")
+    {other_pos, _} = :binary.match(modal_content, "Outra Despesa")
+
+    assert exact_pos < other_pos
+  end
 end

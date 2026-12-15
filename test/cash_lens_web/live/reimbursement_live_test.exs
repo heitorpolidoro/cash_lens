@@ -871,6 +871,78 @@ defmodule CashLensWeb.ReimbursementLiveTest do
       refute by_integer =~ "Uber Viagem Cliente"
     end
 
+    test "statement modal search 350 finds -350.40 expense via whole-real range (CL-114)", %{
+      conn: conn
+    } do
+      acc = account_fixture()
+
+      transaction_fixture(%{
+        account_id: acc.id,
+        amount: "-350.40",
+        description: "Exame Com Centavos",
+        date: Date.utc_today()
+      })
+
+      transaction_fixture(%{
+        account_id: acc.id,
+        amount: "-351.00",
+        description: "Fora Da Faixa",
+        date: Date.utc_today()
+      })
+
+      {:ok, live_view, _html} = live(conn, ~p"/reimbursements")
+      live_view |> element("button[phx-click='open_statement_modal']") |> render_click()
+
+      by_integer = render_hook(live_view, "statement_search_change", %{"value" => "350"})
+      assert by_integer =~ "Exame Com Centavos"
+      refute by_integer =~ "Fora Da Faixa"
+    end
+
+    test "reimbursement search inputs do not carry MoneyMask hook (CL-114)", %{conn: conn} do
+      acc = account_fixture()
+
+      expense =
+        transaction_fixture(%{
+          account_id: acc.id,
+          amount: "-120.00",
+          description: "Despesa Pendente",
+          reimbursement_status: "pending",
+          date: Date.utc_today()
+        })
+
+      {:ok, live_view, _html} = live(conn, ~p"/reimbursements")
+
+      assert has_element?(live_view, "input[name='value'][phx-keyup='search_change']")
+
+      refute has_element?(
+               live_view,
+               "input[name='value'][phx-keyup='search_change'][phx-hook='MoneyMask']"
+             )
+
+      live_view |> element("button[phx-click='open_statement_modal']") |> render_click()
+      assert has_element?(live_view, "input[name='value'][phx-keyup='statement_search_change']")
+
+      refute has_element?(
+               live_view,
+               "input[name='value'][phx-keyup='statement_search_change'][phx-hook='MoneyMask']"
+             )
+
+      live_view |> element("button[phx-click='close_statement_modal']") |> render_click()
+
+      live_view
+      |> element("input[phx-click='toggle_selection'][phx-value-id='#{expense.id}']")
+      |> render_click()
+
+      live_view |> element("button[phx-click='open_batch_linker']") |> render_click()
+
+      assert has_element?(live_view, "input[name='value'][phx-keyup='linker_search_change']")
+
+      refute has_element?(
+               live_view,
+               "input[name='value'][phx-keyup='linker_search_change'][phx-hook='MoneyMask']"
+             )
+    end
+
     test "statement modal hides transactions already marked as reimbursable", %{conn: conn} do
       acc = account_fixture()
 

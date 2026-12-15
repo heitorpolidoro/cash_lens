@@ -3,6 +3,7 @@ defmodule CashLensWeb.ForecastLive.Index do
   use CashLensWeb.RlsScopedLive
 
   alias CashLens.Forecast
+  alias CashLens.Transactions.AmountInput
   alias CashLensWeb.BankruptcyCard
 
   import CashLensWeb.BankruptcyCard, only: [bankruptcy_card: 1]
@@ -92,7 +93,7 @@ defmodule CashLensWeb.ForecastLive.Index do
        |> assign(:form_params, %{
          "label" => item.label,
          "day_of_month" => to_string(item.day_of_month),
-         "amount" => Decimal.to_string(item.amount)
+         "amount" => AmountInput.to_input_value(item.amount)
        })}
     end)
   end
@@ -130,6 +131,8 @@ defmodule CashLensWeb.ForecastLive.Index do
 
   @impl true
   def handle_event("save_item", params, socket) do
+    params = AmountInput.normalize_params(params, ["amount"])
+
     socket
     |> assign(:form_params, merge_form_params(socket, params))
     |> persist_item(socket.assigns.edit_item, params)
@@ -726,10 +729,12 @@ defmodule CashLensWeb.ForecastLive.Index do
               </span>
             </label>
             <input
-              type="number"
+              type="text"
+              inputmode="decimal"
+              phx-hook="MoneyMask"
+              id="forecast-item-amount"
               name="amount"
-              step="0.01"
-              value={field(@form_params, "amount")}
+              value={money_input_value(field(@form_params, "amount"))}
               class="input input-bordered w-full rounded-2xl bg-base-200 border-none font-mono font-bold"
               required
             />

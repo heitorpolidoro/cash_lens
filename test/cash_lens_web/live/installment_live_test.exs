@@ -406,6 +406,67 @@ defmodule CashLensWeb.InstallmentLiveTest do
       assert Decimal.equal?(group.credit_letter_amount, Decimal.new("80000.00"))
     end
 
+    test "money fields are unsigned masked inputs; term, paid and rate stay numbers (CL-114)",
+         %{conn: conn} do
+      {:ok, live, _html} = live(conn, ~p"/installments")
+      render_click(live, "open_modal", %{})
+      live |> element("#modal-type-consorcio") |> render_click()
+
+      for field <- ["credit_letter_amount", "total_amount", "installment_amount"] do
+        selector = "#installment_group_#{field}"
+        assert has_element?(live, selector <> ~s([phx-hook="MoneyMask"][type="text"]))
+        assert has_element?(live, selector <> ~s([inputmode="decimal"][data-unsigned]))
+        refute has_element?(live, selector <> "[step]")
+      end
+
+      live |> element("#modal-type-financing") |> render_click()
+
+      for field <- ["interest_rate", "installments", "paid_installments"] do
+        assert has_element?(live, ~s(#installment_group_#{field}[type="number"]))
+        refute has_element?(live, "#installment_group_#{field}[phx-hook]")
+      end
+    end
+
+    test "masked amounts persist as the exact decimals and edit renders them in pt-BR (CL-114)",
+         %{conn: conn} do
+      {:ok, live, _html} = live(conn, ~p"/installments")
+      render_click(live, "open_modal", %{})
+
+      render_submit(live, "save", %{
+        "installment_group" => %{
+          "commitment_type" => "consorcio",
+          "description_pattern" => "CONSORCIO MASCARA",
+          "credit_letter_amount" => "80.000,00",
+          "installments" => "12",
+          "installment_amount" => "1.000,50",
+          "start_date" => Date.to_string(month_start(0))
+        }
+      })
+
+      render_submit(live, "save", %{
+        "installment_group" => %{
+          "commitment_type" => "financing",
+          "description_pattern" => "FINANC MASCARA",
+          "installments" => "12",
+          "total_amount" => "12.000,00",
+          "start_date" => Date.to_string(month_start(0))
+        }
+      })
+
+      groups = Installments.list_installment_groups(user())
+      consorcio = Enum.find(groups, &(&1.description_pattern == "CONSORCIO MASCARA"))
+      financing = Enum.find(groups, &(&1.description_pattern == "FINANC MASCARA"))
+
+      assert Decimal.equal?(consorcio.credit_letter_amount, Decimal.new("80000.00"))
+      assert Decimal.equal?(Installments.parcel_value(consorcio), Decimal.new("1000.50"))
+      assert Decimal.equal?(financing.total_amount, Decimal.new("12000.00"))
+
+      render_click(live, "edit", %{"id" => consorcio.id})
+
+      assert has_element?(live, ~s(#installment_group_credit_letter_amount[value="80.000,00"]))
+      assert has_element?(live, ~s(#installment_group_total_amount[value="12.006,00"]))
+    end
+
     test "auto-fills the form from a recurring statement pattern", %{conn: conn} do
       acc = account_fixture()
 
@@ -428,7 +489,7 @@ defmodule CashLensWeb.InstallmentLiveTest do
       html = render_click(live, "apply_suggestion", %{"description" => "CONSORCIO PORTO SEGURO"})
 
       assert html =~ "CONSORCIO PORTO SEGURO"
-      assert html =~ "850.00"
+      assert html =~ ~s(value="850,00")
       # The first occurrence becomes the start date, so the parcels already
       # paid are assimilated on save.
       assert html =~ "2026-05-10"

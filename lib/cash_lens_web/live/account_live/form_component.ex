@@ -16,6 +16,10 @@ defmodule CashLensWeb.AccountLive.FormComponent do
 
   alias CashLens.Accounting
   alias CashLens.Accounts
+  alias CashLens.Transactions.AmountInput
+
+  # pt-BR money inputs, parsed before the cast (CL-114).
+  @money_fields ["balance", "current_balance"]
 
   @parser_options [
     {"Bradesco (CSV)", "bradesco_csv"},
@@ -175,14 +179,13 @@ defmodule CashLensWeb.AccountLive.FormComponent do
             Opcional. Cole a URL da logo da instituição; a prévia é atualizada ao digitar.
           </p>
 
-          <.input field={@form[:balance]} type="number" label="Saldo Inicial (Base)" step="any" />
+          <.input field={@form[:balance]} type="money" label="Saldo Inicial (Base)" />
 
           <div :if={@action == :edit} class="mb-4">
             <.input
               field={@form[:current_balance]}
-              type="number"
+              type="money"
               label="Saldo Atual (Ajustar)"
-              step="any"
               value={@current_balance_value}
               phx-debounce="blur"
             />
@@ -297,6 +300,8 @@ defmodule CashLensWeb.AccountLive.FormComponent do
 
   @impl true
   def handle_event("validate", %{"account" => account_params}, socket) do
+    account_params = AmountInput.normalize_params(account_params, @money_fields)
+
     changeset =
       socket.assigns.account
       |> Accounts.change_account(account_params)
@@ -332,7 +337,8 @@ defmodule CashLensWeb.AccountLive.FormComponent do
   end
 
   def handle_event("save", %{"account" => account_params}, socket) do
-    save_account(socket, socket.assigns.action, account_params)
+    params = AmountInput.normalize_params(account_params, @money_fields)
+    save_account(socket, socket.assigns.action, params)
   end
 
   defp save_account(socket, :edit, account_params) do
@@ -371,9 +377,8 @@ defmodule CashLensWeb.AccountLive.FormComponent do
   # stored: the difference is applied to it so the chained balances land on the
   # number that was typed.
   defp adjust_initial_balance(socket, account_params) do
-    with typed when is_binary(typed) and typed != "" <- account_params["current_balance"],
+    with {:ok, new_current} <- AmountInput.parse(account_params["current_balance"]),
          original when not is_nil(original) <- socket.assigns.current_balance_on_load,
-         new_current = Decimal.new(typed),
          false <- Decimal.equal?(new_current, original) do
       delta = Decimal.sub(new_current, original)
       original_initial = socket.assigns.account.balance || Decimal.new("0")

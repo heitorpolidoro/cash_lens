@@ -15,6 +15,7 @@ defmodule CashLensWeb.AccountLive.Index do
   alias CashLens.Accounts.Account
   alias CashLens.Categories
   alias CashLens.Transactions
+  alias CashLens.Transactions.AmountInput
   alias CashLensWeb.AccountLive.FormComponent
   alias CashLensWeb.ReactivateAccountModal
 
@@ -263,8 +264,7 @@ defmodule CashLensWeb.AccountLive.Index do
         <.form for={@update_balance_form} phx-submit="update_balance_with_income">
           <.input
             field={@update_balance_form[:new_balance]}
-            type="number"
-            step="any"
+            type="money"
             label="Novo saldo"
           />
           <div class="flex gap-3 mt-6">
@@ -696,7 +696,10 @@ defmodule CashLensWeb.AccountLive.Index do
   end
 
   def handle_event("update_balance_with_income", %{"balance" => balance_params}, socket) do
-    changeset = update_balance_changeset(balance_params)
+    changeset =
+      balance_params
+      |> AmountInput.normalize_params(["new_balance"])
+      |> update_balance_changeset()
 
     case Ecto.Changeset.apply_action(changeset, :validate) do
       {:ok, %{new_balance: new_balance}} ->

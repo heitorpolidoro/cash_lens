@@ -591,6 +591,33 @@ defmodule CashLensWeb.ForecastLiveTest do
       refute has_element?(view, "form[phx-submit='save_item']")
     end
 
+    test "amount is a signed masked input in pt-BR and a masked edit stores the decimal (CL-114)",
+         %{conn: conn} do
+      item = recurring_item_fixture(%{day_of_month: 5, amount: "-1234.5"})
+
+      {:ok, view, _html} = live(conn, ~p"/forecast")
+
+      view
+      |> element("button[phx-click='open_edit'][phx-value-id='#{item.id}']")
+      |> render_click()
+
+      amount = ~s(form[phx-submit='save_item'] input[name="amount"])
+      assert has_element?(view, amount <> ~s([phx-hook="MoneyMask"][type="text"]))
+      assert has_element?(view, amount <> ~s([inputmode="decimal"][value="-1.234,50"]))
+      refute has_element?(view, amount <> "[data-unsigned]")
+
+      day = ~s(form[phx-submit='save_item'] input[name="day_of_month"])
+      assert has_element?(view, day <> ~s([type="number"]))
+      refute has_element?(view, day <> "[phx-hook]")
+
+      view
+      |> element("form[phx-submit='save_item']")
+      |> render_submit(%{"day_of_month" => "5", "amount" => "-1.234,56"})
+
+      reloaded = Forecast.get_recurring_item!(CashLens.Tenancy.current_user(), item.id)
+      assert Decimal.equal?(reloaded.amount, Decimal.new("-1234.56"))
+    end
+
     test "closes without saving", %{conn: conn} do
       item = recurring_item_fixture(%{day_of_month: 5})
 
@@ -741,10 +768,11 @@ defmodule CashLensWeb.ForecastLiveTest do
           "category_id" => category.id,
           "label" => "Seguro Residencial",
           "day_of_month" => "9",
-          "amount" => "-480.00"
+          "amount" => "-1.234,56"
         })
 
       assert [item] = Forecast.list_recurring_items(CashLens.Tenancy.current_user())
+      assert Decimal.equal?(item.amount, Decimal.new("-1234.56"))
       assert item.category_id == category.id
       assert item.day_of_month == 9
       assert item.manually_edited == true

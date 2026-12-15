@@ -17,6 +17,7 @@ defmodule CashLensWeb.RecurringItemLive.Index do
 
   alias CashLens.Forecast
   alias CashLens.Forecast.RecurringItem
+  alias CashLens.Transactions.AmountInput
 
   @not_found "Conta recorrente não encontrada."
 
@@ -64,6 +65,8 @@ defmodule CashLensWeb.RecurringItemLive.Index do
 
   @impl true
   def handle_event("validate", %{"recurring_item" => params}, socket) do
+    params = AmountInput.normalize_params(params, ["amount"])
+
     changeset =
       socket.assigns.item
       |> Forecast.change_recurring_item(params)
@@ -73,7 +76,7 @@ defmodule CashLensWeb.RecurringItemLive.Index do
   end
 
   def handle_event("save", %{"recurring_item" => params}, socket) do
-    save(socket, socket.assigns.modal, params)
+    save(socket, socket.assigns.modal, AmountInput.normalize_params(params, ["amount"]))
   end
 
   def handle_event("toggle_active", %{"id" => id}, socket) do
@@ -378,7 +381,7 @@ defmodule CashLensWeb.RecurringItemLive.Index do
 
           <.input field={@form[:label]} type="text" label="Nome" />
           <.input field={@form[:day_of_month]} type="number" label="Dia do mês" min="1" max="31" />
-          <.input field={@form[:amount]} type="text" label="Valor (negativo para despesa)" />
+          <.input field={@form[:amount]} type="money" label="Valor (negativo para despesa)" />
           <.input field={@form[:is_salary]} type="checkbox" label="É o salário" />
           <.input :if={@modal == :edit} field={@form[:active]} type="checkbox" label="Ativa" />
 

@@ -98,12 +98,13 @@ defmodule CashLensWeb.RecurringItemLiveTest do
           category_id: category.id,
           label: "Internet + Celular",
           day_of_month: "10",
-          amount: "-241.99"
+          amount: "-1.234,56"
         }
       )
       |> render_submit()
 
       assert [item] = Forecast.list_recurring_items(CashLens.Tenancy.current_user())
+      assert Decimal.equal?(item.amount, Decimal.new("-1234.56"))
       assert item.label == "Internet + Celular"
       assert item.day_of_month == 10
     end
@@ -186,6 +187,34 @@ defmodule CashLensWeb.RecurringItemLiveTest do
       reloaded = Forecast.get_recurring_item!(CashLens.Tenancy.current_user(), item.id)
       assert reloaded.day_of_month == 20
       assert Decimal.equal?(reloaded.amount, "-400.00")
+    end
+
+    test "amount is a signed masked input; a masked amount is stored exactly (CL-114)", %{
+      conn: conn,
+      item: item
+    } do
+      {:ok, _} =
+        Forecast.manual_update(CashLens.Tenancy.current_user(), item, %{"amount" => "-1234.5"})
+
+      {:ok, live, _html} = live(conn, ~p"/recurring_items/#{item.id}/edit")
+
+      amount = ~s(#recurring-item-form input[name="recurring_item[amount]"])
+      assert has_element?(live, amount <> ~s([phx-hook="MoneyMask"][type="text"]))
+      assert has_element?(live, amount <> ~s([inputmode="decimal"][value="-1.234,50"]))
+      refute has_element?(live, amount <> "[data-unsigned]")
+
+      day = ~s(#recurring-item-form input[name="recurring_item[day_of_month]"])
+      assert has_element?(live, day <> ~s([type="number"]))
+      refute has_element?(live, day <> "[phx-hook]")
+
+      live
+      |> form("#recurring-item-form",
+        recurring_item: %{label: "Luz", day_of_month: "20", amount: "-1.234,56"}
+      )
+      |> render_submit()
+
+      reloaded = Forecast.get_recurring_item!(CashLens.Tenancy.current_user(), item.id)
+      assert Decimal.equal?(reloaded.amount, Decimal.new("-1234.56"))
     end
 
     test "editing marks it as hand-edited, so the sync stops rewriting it", %{

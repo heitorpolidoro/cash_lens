@@ -50,11 +50,24 @@ test("never goes through floating point", () => {
   assert.equal(formatCents("9999999999999"), "99.999.999.999,99");
 });
 
+test("unsigned mode discards every sign", () => {
+  assert.equal(formatCents("-12345", {unsigned: true}), "123,45");
+  assert.equal(formatCents("+-5", {unsigned: true}), "0,05");
+  assert.equal(formatCents("-", {unsigned: true}), "");
+  assert.equal(formatCents("-1.234,56", {unsigned: true}), "1.234,56");
+});
+
+test("signed mode stays the default", () => {
+  assert.equal(formatCents("-12345", {}), "-123,45");
+  assert.equal(formatCents("-12345", {unsigned: false}), "-123,45");
+});
+
 // Minimal stand-in for an <input> element.
-function fakeInput(value) {
+function fakeInput(value, dataset = {}) {
   const listeners = {};
   return {
     value,
+    dataset,
     selection: null,
     addEventListener(name, fn) {
       listeners[name] = fn;
@@ -87,6 +100,23 @@ test("hook reformats on input and puts the caret at the end", () => {
   el.fire("input");
   assert.equal(el.value, "123,45");
   assert.deepEqual(el.selection, [6, 6]);
+});
+
+test("hook honours data-unsigned on its element", () => {
+  const el = fakeInput("-1.234,56", {unsigned: ""});
+  const hook = Object.assign(Object.create(MoneyMask), {el});
+  hook.mounted();
+  assert.equal(el.value, "1.234,56");
+  el.value = "-12345";
+  el.fire("input");
+  assert.equal(el.value, "123,45");
+});
+
+test("hook without data-unsigned keeps the sign", () => {
+  const el = fakeInput("-12345", {});
+  const hook = Object.assign(Object.create(MoneyMask), {el});
+  hook.mounted();
+  assert.equal(el.value, "-123,45");
 });
 
 test("hook removes its listener when destroyed", () => {

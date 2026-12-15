@@ -3,6 +3,7 @@ defmodule CashLensWeb.TransactionLive.TransferLinkComponent do
 
   alias CashLens.Categories
   alias CashLens.Transactions
+  alias CashLens.Transactions.AmountInput
 
   @impl true
   def render(assigns) do
@@ -100,9 +101,9 @@ defmodule CashLensWeb.TransactionLive.TransferLinkComponent do
               <.input field={f[:date]} type="date" label="Data" required readonly class="bg-base-200" />
               <.input
                 field={f[:amount]}
-                type="number"
+                id="quick-transfer-amount"
+                type="money"
                 label="Valor"
-                step="0.01"
                 required
                 readonly
                 class="bg-base-200 font-bold"
@@ -187,7 +188,7 @@ defmodule CashLensWeb.TransactionLive.TransferLinkComponent do
 
     form_data = %{
       "date" => origin.date,
-      "amount" => Decimal.mult(origin.amount, -1),
+      "amount" => AmountInput.to_input_value(Decimal.mult(origin.amount, -1)),
       "description" => origin.description
     }
 
@@ -221,7 +222,7 @@ defmodule CashLensWeb.TransactionLive.TransferLinkComponent do
            category_id: transfer_category.id,
            description: description,
            date: date,
-           amount: amount,
+           amount: parsed_amount(amount),
            transfer_key: transfer_key
          }) do
       {:ok, %{} = pair_tx} ->
@@ -244,5 +245,14 @@ defmodule CashLensWeb.TransactionLive.TransferLinkComponent do
     end
 
     {:noreply, socket}
+  end
+
+  # The read-only amount arrives masked (`-1.234,56`, CL-114); anything
+  # unparsable is passed on so the changeset refuses it.
+  defp parsed_amount(amount) do
+    case AmountInput.parse(amount) do
+      {:ok, decimal} -> decimal
+      _empty_or_error -> amount
+    end
   end
 end

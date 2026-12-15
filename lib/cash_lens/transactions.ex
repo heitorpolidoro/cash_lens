@@ -20,6 +20,7 @@ defmodule CashLens.Transactions do
   alias CashLens.Ownership
   alias CashLens.Parsers.Ingestor
   alias CashLens.Repo
+  alias CashLens.Transactions.AmountInput
   alias CashLens.Transactions.AutoCategorizer
   alias CashLens.Transactions.BulkIgnorePattern
   alias CashLens.Transactions.CategorySuggester
@@ -503,46 +504,53 @@ defmodule CashLens.Transactions do
     end
   end
 
+  @bare_integer_amount ~r/^[+-]?\d+$/
+
   defp filter_by_amount(query, nil), do: query
   defp filter_by_amount(query, ""), do: query
 
-  defp filter_by_amount(query, amount) do
-    # Remove whitespace, sign, and convert comma to dot
-    amount_str =
-      amount
-      |> to_string()
-      |> String.replace(~r/\s+/, "")
-      |> String.replace(",", ".")
-      |> String.replace("-", "")
-      |> String.replace("+", "")
+  defp filter_by_amount(query, %Decimal{} = dec) do
+    abs_dec = Decimal.abs(dec)
+    where(query, [t], fragment("abs(?)", t.amount) == ^abs_dec)
+  end
 
-    if String.contains?(amount_str, ".") do
-      clean_str = String.trim_trailing(amount_str, ".")
+  defp filter_by_amount(query, amount) when is_integer(amount) do
+    filter_by_amount(query, Integer.to_string(amount))
+  end
 
-      case Decimal.cast(clean_str) do
-        {:ok, dec} ->
-          where(query, [t], fragment("abs(?)", t.amount) == ^dec)
+  defp filter_by_amount(query, amount) when is_float(amount) do
+    case Decimal.cast(amount) do
+      {:ok, dec} -> filter_by_amount(query, dec)
+      :error -> query
+    end
+  end
 
-        :error ->
-          query
-      end
+  defp filter_by_amount(query, amount) when is_binary(amount) do
+    trimmed = String.trim(amount)
+
+    if Regex.match?(@bare_integer_amount, trimmed) do
+      int_val = abs(String.to_integer(trimmed))
+      min_val = Decimal.new(int_val)
+      max_val = Decimal.new(int_val + 1)
+
+      where(
+        query,
+        [t],
+        fragment("abs(?)", t.amount) >= ^min_val and fragment("abs(?)", t.amount) < ^max_val
+      )
     else
-      case Integer.parse(amount_str) do
-        {int_val, ""} ->
-          min_val = Decimal.new(int_val)
-          max_val = Decimal.new(int_val + 1)
+      case AmountInput.parse(amount) do
+        {:ok, dec} ->
+          abs_dec = Decimal.abs(dec)
+          where(query, [t], fragment("abs(?)", t.amount) == ^abs_dec)
 
-          where(
-            query,
-            [t],
-            fragment("abs(?)", t.amount) >= ^min_val and fragment("abs(?)", t.amount) < ^max_val
-          )
-
-        _ ->
+        _empty_or_error ->
           query
       end
     end
   end
+
+  defp filter_by_amount(query, _other), do: query
 
   defp filter_by_type(query, type) when type in ["debit", "expense"],
     do: where(query, [t], t.amount < 0)

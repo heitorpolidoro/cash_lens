@@ -641,8 +641,8 @@
           <div :if={@modal_type == "consorcio"} id="field-credit-letter">
             <.input
               field={@form[:credit_letter_amount]}
-              type="number"
-              step="0.01"
+              type="money"
+              signed={false}
               label="Valor da Carta de Crédito (R$)"
             />
           </div>
@@ -655,14 +655,14 @@
         <div class="grid grid-cols-2 gap-4">
           <.input
             field={@form[:total_amount]}
-            type="number"
-            step="0.01"
+            type="money"
+            signed={false}
             label="Valor Total / Bem (R$)"
           />
           <.input
             field={@form[:installment_amount]}
-            type="number"
-            step="0.01"
+            type="money"
+            signed={false}
             label="Valor da Parcela Mensal (R$)"
           />
         </div>

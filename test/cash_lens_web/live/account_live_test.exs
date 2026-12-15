@@ -465,6 +465,33 @@ defmodule CashLensWeb.AccountLiveTest do
       refute has_element?(live, "#account-form")
     end
 
+    test "stores a masked signed initial balance as the exact decimal (CL-114)", %{conn: conn} do
+      {:ok, live, _html} = live(conn, ~p"/accounts/new")
+
+      assert has_element?(
+               live,
+               ~s(#account-form input[name="account[balance]"][phx-hook="MoneyMask"])
+             )
+
+      refute has_element?(live, ~s(#account-form input[name="account[current_balance]"]))
+
+      html =
+        live
+        |> form("#account-form", account: Map.put(@create_attrs, :balance, "-1.234,56"))
+        |> render_change()
+
+      assert html =~ ~s(value="-1.234,56")
+
+      live
+      |> form("#account-form", account: Map.put(@create_attrs, :balance, "-1.234,56"))
+      |> render_submit()
+
+      assert_patch(live, ~p"/accounts")
+
+      account = CashLens.Repo.get_by!(CashLens.Accounts.Account, name: "some name")
+      assert Decimal.equal?(account.balance, Decimal.new("-1234.56"))
+    end
+
     test "keeps the modal open when the submitted data is invalid", %{conn: conn} do
       {:ok, live, _html} = live(conn, ~p"/accounts/new")
 
@@ -598,7 +625,53 @@ defmodule CashLensWeb.AccountLiveTest do
 
       assert has_element?(
                live,
-               ~s(#account-form input[name="account[current_balance]"][value="540.25"])
+               ~s(#account-form input[name="account[current_balance]"][value="540,25"])
+             )
+    end
+
+    test "balance fields are signed money inputs rendered in pt-BR (CL-114)", %{conn: conn} do
+      account = with_calculated_balance()
+
+      {:ok, live, _html} = live(conn, ~p"/accounts/#{account}/edit")
+
+      for name <- ["account[balance]", "account[current_balance]"] do
+        selector = ~s(#account-form input[name="#{name}"])
+        assert has_element?(live, selector <> ~s([phx-hook="MoneyMask"][type="text"]))
+        assert has_element?(live, selector <> ~s([inputmode="decimal"]))
+        refute has_element?(live, selector <> "[data-unsigned]")
+        refute has_element?(live, selector <> "[step]")
+      end
+
+      assert has_element?(live, ~s(#account-form input[name="account[balance]"][value="100,00"]))
+    end
+
+    test "typing a masked current balance chains it to that exact amount (CL-114)", %{
+      conn: conn
+    } do
+      account = with_calculated_balance()
+
+      {:ok, live, _html} = live(conn, ~p"/accounts/#{account}/edit")
+
+      live
+      |> form("#account-form",
+        account: %{
+          name: account.name,
+          bank: account.bank,
+          balance: "100,00",
+          current_balance: "2.000,00"
+        }
+      )
+      |> render_submit()
+
+      assert_patch(live, ~p"/accounts")
+
+      user = CashLens.Repo.get!(CashLens.Users.User, CashLens.Repo.current_user_id())
+      latest = CashLens.Accounting.get_latest_balance_for_account(user, account.id)
+      assert Decimal.equal?(latest.final_balance, Decimal.new("2000.00"))
+
+      assert Decimal.equal?(
+               CashLens.Accounts.get_account!(CashLens.Tenancy.current_user(), account.id).balance,
+               Decimal.new("1559.75")
              )
     end
 
@@ -693,6 +766,16 @@ defmodule CashLensWeb.AccountLiveTest do
       assert html =~ "Dia de fechamento"
       assert html =~ "Dia de vencimento"
       assert html =~ "Estimar do histórico"
+    end
+
+    test "cycle day fields stay plain number inputs without the mask (CL-114)", %{conn: conn} do
+      account = account_fixture(%{is_credit_card: true})
+      {:ok, live, _html} = live(conn, ~p"/accounts/#{account}/edit")
+
+      for name <- ["account[closing_day]", "account[due_day]"] do
+        assert has_element?(live, ~s(#account-form input[name="#{name}"][type="number"]))
+        refute has_element?(live, ~s(#account-form input[name="#{name}"][phx-hook]))
+      end
     end
 
     test "non-credit-card account modal hides cycle fields", %{conn: conn} do

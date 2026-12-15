@@ -16,9 +16,14 @@ defmodule CashLensWeb.InstallmentLive.Index do
 
   alias CashLens.Installments
   alias CashLens.Installments.InstallmentGroup
+  alias CashLens.Transactions.AmountInput
   alias CashLensWeb.InstallmentLive.InstallmentData
 
   @relief_preview 5
+
+  # pt-BR money inputs, parsed before the cast (CL-114). The interest rate is a
+  # percentage, not money, and keeps its number input.
+  @money_fields ["credit_letter_amount", "total_amount", "installment_amount"]
 
   @impl true
   def mount(_params, _session, socket) do
@@ -88,7 +93,11 @@ defmodule CashLensWeb.InstallmentLive.Index do
 
   @impl true
   def handle_event("validate", %{"installment_group" => params}, socket) do
-    params = maybe_derive_start_date(params, socket.assigns)
+    params =
+      params
+      |> AmountInput.normalize_params(@money_fields)
+      |> maybe_derive_start_date(socket.assigns)
+
     {:noreply, socket |> assign(:commitment_params, params) |> assign_form()}
   end
 
@@ -126,7 +135,7 @@ defmodule CashLensWeb.InstallmentLive.Index do
         params =
           socket.assigns.commitment_params
           |> Map.put("description_pattern", suggestion.description)
-          |> Map.put("installment_amount", Decimal.to_string(suggestion.amount, :normal))
+          |> Map.put("installment_amount", Decimal.to_string(Decimal.abs(suggestion.amount)))
           |> put_start_date(suggestion)
 
         {:noreply,
@@ -144,6 +153,7 @@ defmodule CashLensWeb.InstallmentLive.Index do
 
   @impl true
   def handle_event("save", %{"installment_group" => params}, socket) do
+    params = AmountInput.normalize_params(params, @money_fields)
     save_commitment(socket, socket.assigns.commitment, params)
   end
 

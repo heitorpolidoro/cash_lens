@@ -5,6 +5,7 @@ defmodule CashLensWeb.CoreComponents do
   use Phoenix.Component
   use Gettext, backend: CashLensWeb.Gettext
 
+  alias CashLens.Transactions.AmountInput
   alias Phoenix.HTML.Form
   alias Phoenix.HTML.FormField
   alias Phoenix.LiveView.JS
@@ -110,6 +111,10 @@ defmodule CashLensWeb.CoreComponents do
   attr :multiple, :boolean, default: false
   attr :class, :any, default: nil
 
+  attr :signed, :boolean,
+    default: true,
+    doc: "for `type=\"money\"`: whether a typed `-` makes the amount negative"
+
   attr :rest, :global,
     include: ~w(accept autocomplete capture cols disabled form list max maxlength min minlength
                 multiple pattern placeholder readonly required rows size step)
@@ -180,6 +185,31 @@ defmodule CashLensWeb.CoreComponents do
     """
   end
 
+  # A pt-BR money input (CL-114): cents mask, text keyboard with decimals, and
+  # the value always rendered as `-1.234,56` so the mask's mount pass reads it
+  # right. `signed={false}` hides every sign (`data-unsigned`).
+  def input(%{type: "money"} = assigns) do
+    assigns = assign(assigns, :money_value, money_input_value(assigns[:value], assigns.signed))
+
+    ~H"""
+    <div class="form-control w-full mb-4">
+      <label :if={@label} class="label"><span class="label-text font-bold">{@label}</span></label>
+      <input
+        type="text"
+        inputmode="decimal"
+        phx-hook="MoneyMask"
+        data-unsigned={!@signed}
+        id={@id}
+        name={@name}
+        value={@money_value}
+        class={["input input-bordered w-full", @class]}
+        {@rest}
+      />
+      <.error :for={msg <- @errors}>{msg}</.error>
+    </div>
+    """
+  end
+
   def input(assigns) do
     ~H"""
     <div class="form-control w-full mb-4">
@@ -195,6 +225,18 @@ defmodule CashLensWeb.CoreComponents do
       <.error :for={msg <- @errors}>{msg}</.error>
     </div>
     """
+  end
+
+  @doc """
+  The value a money input renders (CL-114): pt-BR with two decimals
+  (`-1.234,56`), without the sign when the input is unsigned. Text that is not
+  an amount is echoed back so the user still sees what they typed.
+  """
+  @spec money_input_value(term(), boolean()) :: String.t()
+  def money_input_value(value, signed \\ true) do
+    formatted = AmountInput.to_input_value(value)
+
+    if signed, do: formatted, else: String.trim_leading(formatted, "-")
   end
 
   def error(assigns) do

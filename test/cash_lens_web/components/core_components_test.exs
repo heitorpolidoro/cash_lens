@@ -164,6 +164,50 @@ defmodule CashLensWeb.CoreComponentsTest do
              "should be 2 character(s)"
   end
 
+  defmodule MoneyHost do
+    use Phoenix.Component
+    import CashLensWeb.CoreComponents
+
+    def render(assigns) do
+      ~H"""
+      <div>
+        <.input id="signed" name="signed" type="money" value={Decimal.new("-1234.5")} label="S" />
+        <.input id="unsigned" name="unsigned" type="money" signed={false} value={Decimal.new("-100")} />
+        <.input id="blank" name="blank" type="money" value={nil} />
+        <.input id="typed" name="typed" type="money" value="abc" />
+      </div>
+      """
+    end
+  end
+
+  describe "input type=money (CL-114)" do
+    test "renders a masked text input with the value in pt-BR" do
+      html = render_component(&MoneyHost.render/1, %{})
+      doc = LazyHTML.from_fragment(html)
+
+      signed = LazyHTML.query(doc, "#signed")
+      assert LazyHTML.attribute(signed, "phx-hook") == ["MoneyMask"]
+      assert LazyHTML.attribute(signed, "type") == ["text"]
+      assert LazyHTML.attribute(signed, "inputmode") == ["decimal"]
+      assert LazyHTML.attribute(signed, "value") == ["-1.234,50"]
+      assert LazyHTML.attribute(signed, "data-unsigned") == []
+
+      unsigned = LazyHTML.query(doc, "#unsigned")
+      assert LazyHTML.attribute(unsigned, "phx-hook") == ["MoneyMask"]
+      assert LazyHTML.attribute(unsigned, "data-unsigned") != []
+      assert LazyHTML.attribute(unsigned, "value") == ["100,00"]
+
+      assert LazyHTML.attribute(LazyHTML.query(doc, "#blank"), "value") == [""]
+      assert LazyHTML.attribute(LazyHTML.query(doc, "#typed"), "value") == ["abc"]
+    end
+
+    test "money_input_value/2 formats signed and unsigned values" do
+      assert money_input_value(Decimal.new("100")) == "100,00"
+      assert money_input_value("-112.28") == "-112,28"
+      assert money_input_value("-112.28", false) == "112,28"
+    end
+  end
+
   test "show/hide helpers return JS commands" do
     assert %Phoenix.LiveView.JS{} = show("selector")
     assert %Phoenix.LiveView.JS{} = hide("selector")

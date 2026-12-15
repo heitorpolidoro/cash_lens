@@ -398,6 +398,54 @@ defmodule CashLensWeb.BalanceLiveTest do
       assert html =~ "R$ 30,00"
     end
 
+    test "real balance is a masked money input prefilled in pt-BR (CL-114)", %{
+      conn: conn,
+      balance: balance
+    } do
+      {:ok, index_live, _html} = live(conn, ~p"/balances")
+      open_modal(index_live, balance)
+
+      input = element(index_live, "#adjust-real-balance[phx-hook='MoneyMask']")
+      assert render(input) =~ ~s(value="120,50")
+      assert render(input) =~ ~s(type="text")
+      assert render(input) =~ ~s(inputmode="decimal")
+      refute render(input) =~ "data-unsigned"
+      refute render(input) =~ "step="
+    end
+
+    test "a masked real balance shows the difference and books the exact amount (CL-114)", %{
+      conn: conn,
+      balance: balance
+    } do
+      {:ok, index_live, _html} = live(conn, ~p"/balances")
+      open_modal(index_live, balance)
+
+      html =
+        index_live
+        |> form("#adjust-form", %{
+          "adjust" => %{"real_balance" => "150,50", "adjust_type" => "rendimento"}
+        })
+        |> render_change()
+
+      assert html =~ "R$ 30,00"
+
+      index_live
+      |> form("#adjust-form", %{
+        "adjust" => %{"real_balance" => "12.345,67", "adjust_type" => "correcao"}
+      })
+      |> render_submit()
+
+      final =
+        BalanceAdjuster.current_final_balance(
+          user(),
+          balance.account_id,
+          balance.year,
+          balance.month
+        )
+
+      assert Decimal.equal?(final, Decimal.new("12345.67"))
+    end
+
     test "rendimento creates an income transaction dated no later than today", %{
       conn: conn,
       balance: balance,

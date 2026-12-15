@@ -3,6 +3,7 @@ defmodule CashLensWeb.BalanceLive.Index do
 
   alias CashLens.Accounting.BalanceAdjuster
   alias CashLens.Accounts
+  alias CashLens.Transactions.AmountInput
   alias CashLensWeb.BalanceLive.BalanceData
   alias CashLensWeb.ReactivateAccountModal
 
@@ -142,10 +143,12 @@ defmodule CashLensWeb.BalanceLive.Index do
             Saldo Real no Banco (Extrato Oficial)
           </label>
           <input
-            type="number"
-            step="0.01"
+            type="text"
+            inputmode="decimal"
+            phx-hook="MoneyMask"
+            id="adjust-real-balance"
             name="adjust[real_balance]"
-            value={@adjust_form.params["real_balance"]}
+            value={money_input_value(@adjust_form.params["real_balance"])}
             class="input input-bordered w-full font-bold"
           />
           <p :if={@adjust_error} class="text-error text-xs mt-1">{@adjust_error}</p>
@@ -445,8 +448,8 @@ defmodule CashLensWeb.BalanceLive.Index do
     socket = assign_adjust_params(socket, params)
     modal = socket.assigns.adjust_modal
 
-    case parse_decimal(params["real_balance"]) do
-      :error ->
+    case AmountInput.parse(params["real_balance"]) do
+      error when error in [:empty, :error] ->
         {:noreply, assign(socket, :adjust_error, "Informe o saldo real do extrato.")}
 
       {:ok, real_balance} ->
@@ -543,7 +546,7 @@ defmodule CashLensWeb.BalanceLive.Index do
     account = Accounts.get_account!(socket.assigns.current_user, account_id)
 
     params = %{
-      "real_balance" => Decimal.to_string(Decimal.round(current_balance, 2), :normal),
+      "real_balance" => AmountInput.to_input_value(current_balance),
       "adjust_type" => "rendimento"
     }
 
@@ -570,9 +573,9 @@ defmodule CashLensWeb.BalanceLive.Index do
     current = socket.assigns.adjust_modal[:current_balance] || Decimal.new(0)
 
     diff =
-      case parse_decimal(params["real_balance"]) do
+      case AmountInput.parse(params["real_balance"]) do
         {:ok, real_balance} -> Decimal.sub(real_balance, current)
-        :error -> Decimal.new(0)
+        _empty_or_error -> Decimal.new(0)
       end
 
     socket
@@ -603,16 +606,6 @@ defmodule CashLensWeb.BalanceLive.Index do
   # counted twice. Month by month: a group exists per period.
   defp group_entries(balances) do
     Accounts.group_rows(balances, & &1.account, &{&1.year, &1.month})
-  end
-
-  defp parse_decimal(nil), do: :error
-  defp parse_decimal(""), do: :error
-
-  defp parse_decimal(value) when is_binary(value) do
-    case Decimal.parse(String.replace(value, ",", ".")) do
-      {decimal, ""} -> {:ok, decimal}
-      _ -> :error
-    end
   end
 
   defp parse_adjust_type("correcao"), do: :correcao

@@ -62,6 +62,36 @@ defmodule CashLensWeb.TransactionLive.TransferLinkComponentTest do
     assert Enum.any?(txs, fn tx -> tx.description == "To acc2" and tx.transfer_key != nil end)
   end
 
+  test "quick transfer amount is a signed read-only masked input (CL-114)", %{conn: conn} do
+    acc1 = account_fixture()
+    acc2 = account_fixture()
+    category_fixture(name: "transfer")
+    tx1 = transaction_fixture(account_id: acc1.id, amount: "123.45", description: "Origin")
+
+    {:ok, index_live, _html} = live(conn, ~p"/transactions")
+
+    index_live |> render_click("open_transfer_link", %{"id" => tx1.id})
+    index_live |> element("button[phx-click='open_quick_transfer']") |> render_click()
+
+    amount = ~s(#quick-transfer-form input[name="amount"])
+    assert has_element?(index_live, amount <> ~s([phx-hook="MoneyMask"][type="text"][readonly]))
+    assert has_element?(index_live, amount <> ~s([inputmode="decimal"][value="-123,45"]))
+    refute has_element?(index_live, amount <> "[data-unsigned]")
+
+    index_live
+    |> element("#quick-transfer-form")
+    |> render_submit(%{
+      "account_id" => acc2.id,
+      "description" => "Pair",
+      "date" => tx1.date,
+      "amount" => "-123,45"
+    })
+
+    assert [pair] = Transactions.list_transactions(user(), %{"account_id" => acc2.id})
+    assert Decimal.equal?(pair.amount, Decimal.new("-123.45"))
+    assert pair.transfer_key != nil
+  end
+
   test "close_modal dismisses the transfer modal", %{conn: conn} do
     tx = transaction_fixture(amount: "100.00")
 
