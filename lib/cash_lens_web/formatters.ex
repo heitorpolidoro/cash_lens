@@ -8,13 +8,29 @@ defmodule CashLensWeb.Formatters do
     if Map.get(account, :is_closed), do: "#{label} (Encerrada)", else: label
   end
 
+  @currency_symbols %{"BRL" => "R$", "USD" => "US$", "EUR" => "€"}
+
+  @doc """
+  The symbol of a currency code (`"BRL"` → `"R$"`, `"USD"` → `"US$"`,
+  `"EUR"` → `"€"`); `nil` reads as BRL.
+  """
+  def currency_symbol(nil), do: "R$"
+  def currency_symbol(code), do: Map.get(@currency_symbols, code, code)
+
   @doc """
   Formats a decimal or float as Brazilian currency (BRL).
   Example: 1234.5 -> R$ 1.234,50
   """
-  def format_currency(nil), do: "R$ 0,00"
+  def format_currency(amount), do: format_currency(amount, "BRL")
 
-  def format_currency(amount) do
+  @doc """
+  Formats an amount in `currency` with Portuguese number formatting and the
+  minus after the symbol: `format_currency(-45, "USD")` → `"US$ -45,00"`.
+  `nil` renders zero in that currency.
+  """
+  def format_currency(nil, currency), do: "#{currency_symbol(currency)} 0,00"
+
+  def format_currency(amount, currency) do
     decimal = Decimal.cast(amount) |> elem(1) |> Decimal.round(2)
     is_negative = Decimal.lt?(decimal, 0)
     abs_decimal = Decimal.abs(decimal)
@@ -36,21 +52,148 @@ defmodule CashLensWeb.Formatters do
       |> Enum.join(".")
       |> String.reverse()
 
-    prefix = if is_negative, do: "R$ -", else: "R$ "
-    "#{prefix}#{formatted_int},#{frac_part}"
+    sign = if is_negative, do: "-", else: ""
+    "#{currency_symbol(currency)} #{sign}#{formatted_int},#{frac_part}"
   end
 
   @doc """
   Formats a signed difference or net result as Brazilian currency with its sign
   in front: "+R$ 1.234,56", "-R$ 1.234,56", or "R$ 0,00" for zero.
   """
-  def format_delta(value) do
+  def format_delta(value), do: format_delta(value, "BRL")
+
+  @doc ~s(`format_delta/1` in `currency`: `"+US$ 12,50"`, `"-€ 12,50"`.)
+  def format_delta(value, currency) do
     cond do
-      Decimal.equal?(value, 0) -> "R$ 0,00"
-      Decimal.negative?(value) -> "-" <> format_currency(Decimal.abs(value))
-      true -> "+" <> format_currency(value)
+      Decimal.equal?(value, 0) -> format_currency(0, currency)
+      Decimal.negative?(value) -> "-" <> format_currency(Decimal.abs(value), currency)
+      true -> "+" <> format_currency(value, currency)
     end
   end
+
+  # ---------------------------------------------------------------------------
+  # Foreign-currency captions (CL-113). Every screen prints these strings from
+  # here and never assembles them itself.
+  #
+  # A "rate" is `%{rate: Decimal, quoted_on: Date}` (the stored BRL rate of a
+  # currency, `CashLens.ExchangeRates.rate_details/1`); a converted entry is
+  # `{code, rate, quoted_on}`.
+  # ---------------------------------------------------------------------------
+
+  @doc "`1 USD = R$ 5,33 (27/11/2026)` for a `{code, rate, quoted_on}` entry."
+  def rate_caption({code, rate, quoted_on}),
+    do: "1 #{code} = #{format_currency(rate)} (#{format_date(quoted_on)})"
+
+  @doc """
+  Splits the non-BRL currencies among `currencies` into those `rates` (code =>
+  rate map) can convert — `{code, rate, quoted_on}` entries — and the missing
+  codes, each sorted by code and without repeats.
+  """
+  def conversion(currencies, rates) do
+    foreign =
+      currencies
+      |> Enum.reject(&(&1 in ["BRL", nil]))
+      |> Enum.uniq()
+      |> Enum.sort()
+
+    {converted, missing} = Enum.split_with(foreign, &Map.has_key?(rates, &1))
+
+    %{
+      converted: Enum.map(converted, &converted_entry(&1, Map.fetch!(rates, &1))),
+      missing: missing
+    }
+  end
+
+  defp converted_entry(code, %{rate: rate, quoted_on: quoted_on}), do: {code, rate, quoted_on}
+
+  @doc """
+  The note under a BRL total: `em R$ · inclui conversão: <rates>`, then
+  `· sem cotação: <codes> (fora do total)` for the missing ones; `nil` when both
+  lists are empty.
+  """
+  def conversion_note([], []), do: nil
+
+  def conversion_note(converted, missing) do
+    parts =
+      [
+        converted != [] && "inclui conversão: " <> rates_list(converted),
+        missing != [] && "sem cotação: #{codes_list(missing)} (fora do total)"
+      ]
+      |> Enum.filter(& &1)
+
+    Enum.join(["em R$" | parts], " · ")
+  end
+
+  @doc "The short note of a dashboard group row: `(em R$, inclui conversão)` etc.; `nil` when empty."
+  def conversion_note_short([], []), do: nil
+  def conversion_note_short(_converted, []), do: "(em R$, inclui conversão)"
+  def conversion_note_short([], missing), do: "(em R$, sem cotação: #{codes_list(missing)})"
+
+  def conversion_note_short(_converted, missing),
+    do: "(em R$, inclui conversão · sem cotação: #{codes_list(missing)})"
+
+  @doc "`conversion_note/2` for the accounts' `currencies` and a code => rate map."
+  def note_for(currencies, rates) do
+    %{converted: converted, missing: missing} = conversion(currencies, rates)
+    conversion_note(converted, missing)
+  end
+
+  @doc "`conversion_note_short/2` for the accounts' `currencies` and a code => rate map."
+  def short_note_for(currencies, rates) do
+    %{converted: converted, missing: missing} = conversion(currencies, rates)
+    conversion_note_short(converted, missing)
+  end
+
+  @doc "Whether some non-BRL currency of `currencies` has no rate (the note renders amber)."
+  def note_missing?(currencies, rates), do: conversion(currencies, rates).missing != []
+
+  defp rates_list(converted) do
+    converted |> Enum.sort_by(&elem(&1, 0)) |> Enum.map_join(", ", &rate_caption/1)
+  end
+
+  defp codes_list(codes), do: codes |> Enum.sort() |> Enum.join(", ")
+
+  @doc """
+  The caption under a foreign account's balance on `/accounts` and
+  `/accounts/:id`: `≈ R$ 6.662,50 · 1 USD = R$ 5,33 (27/11/2026)`, or the
+  unavailable-rate warning when `rate` is `nil`.
+  """
+  def account_caption(_amount, _currency, nil), do: "Cotação indisponível — fora dos totais em R$"
+
+  def account_caption(amount, currency, rate),
+    do: "#{short_caption(amount, currency, rate)} · #{rate_caption_of(currency, rate)}"
+
+  @doc "The short caption of a dashboard or `/balances` row: `≈ R$ 6.662,50` or `sem cotação`."
+  def short_caption(_amount, _currency, nil), do: "sem cotação"
+  def short_caption(amount, _currency, rate), do: "≈ " <> format_currency(in_brl(amount, rate))
+
+  @doc "The current BRL equivalent of a foreign transaction, for its detail modal."
+  def transaction_caption(_amount, currency, nil),
+    do: "Equivalente atual: sem cotação de #{currency}"
+
+  def transaction_caption(amount, currency, rate),
+    do: "Equivalente atual: #{account_caption(amount, currency, rate)}"
+
+  @doc "The hint under the account form's `Moeda` select."
+  def currency_form_hint(currency, _rate) when currency in ["BRL", nil, ""],
+    do: "Conta em reais. Nenhuma conversão é aplicada."
+
+  def currency_form_hint(currency, nil),
+    do:
+      "O saldo e os lançamentos ficam em #{currency}. " <>
+        "Ainda não há cotação de #{currency} — a conta fica fora dos totais em R$."
+
+  def currency_form_hint(currency, rate),
+    do:
+      "O saldo e os lançamentos ficam em #{currency}. " <>
+        "Os totais em R$ usam #{rate_caption_of(currency, rate)}."
+
+  defp rate_caption_of(currency, rate), do: rate_caption(converted_entry(currency, rate))
+
+  defp in_brl(nil, rate), do: in_brl(Decimal.new(0), rate)
+
+  defp in_brl(amount, %{rate: rate}),
+    do: amount |> Decimal.cast() |> elem(1) |> Decimal.mult(rate) |> Decimal.round(2, :half_up)
 
   @doc """
   Formats a Date struct as DD/MM/YYYY.

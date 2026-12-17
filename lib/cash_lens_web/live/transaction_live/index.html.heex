@@ -577,7 +577,10 @@
                 </div>
               </td>
               <td class={"w-32 px-4 text-right font-bold #{if Decimal.lt?(transaction.amount, 0), do: "text-error", else: "text-success"}"}>
-                {format_currency(transaction.amount)}
+                {format_currency(
+                  transaction.amount,
+                  transaction_currency(@account_currencies, transaction)
+                )}
               </td>
               <td class="w-48 px-4 overflow-visible">
                 <div class="flex items-center gap-1 relative overflow-visible">
@@ -949,7 +952,10 @@
             Decimal.negative?(@confirm_modal.transaction.amount) && "text-error",
             !Decimal.negative?(@confirm_modal.transaction.amount) && "text-success"
           ]}>
-            {CashLensWeb.Formatters.format_currency(@confirm_modal.transaction.amount)}
+            {format_currency(
+              @confirm_modal.transaction.amount,
+              transaction_currency(@account_currencies, @confirm_modal.transaction)
+            )}
           </span>
         </div>
         <p class="text-xs text-warning mt-3">
@@ -1006,7 +1012,18 @@
             Decimal.negative?(@show_transaction.amount) && "text-error",
             !Decimal.negative?(@show_transaction.amount) && "text-success"
           ]}>
-            {CashLensWeb.Formatters.format_currency(@show_transaction.amount)}
+            {format_currency(
+              @show_transaction.amount,
+              transaction_currency(@account_currencies, @show_transaction)
+            )}
+          </dd>
+          <dd id="transaction-show-equivalent">
+            <.currency_caption
+              amount={@show_transaction.amount}
+              currency={transaction_currency(@account_currencies, @show_transaction)}
+              rates={@rate_details}
+              kind={:transaction}
+            />
           </dd>
         </div>
         <div>

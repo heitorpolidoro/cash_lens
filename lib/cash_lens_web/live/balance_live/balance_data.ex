@@ -66,7 +66,9 @@ defmodule CashLensWeb.BalanceLive.BalanceData do
 
   @doc """
   The balances `filters` select for `user`, split as the screen groups them:
-  `:cash_balances`, `:card_balances` and their `:totals` (`:cash`, `:cards`).
+  `:cash_balances`, `:card_balances` and their `:totals` (`:cash`, `:cards`),
+  with the `:rate_details` the rows' captions and the totals' notes read
+  (CL-113).
   """
   @spec load(User.t(), map()) :: map()
   def load(%User{} = user, filters) do
@@ -75,9 +77,13 @@ defmodule CashLensWeb.BalanceLive.BalanceData do
       |> Accounting.list_balances(filters)
       |> Enum.split_with(&credit_card?/1)
 
-    rates = ExchangeRates.rates_for(user, Enum.map(cash_balances ++ card_balances, &currency/1))
+    rate_details =
+      ExchangeRates.rate_details_for(user, Enum.map(cash_balances ++ card_balances, &currency/1))
+
+    rates = ExchangeRates.rates_of(rate_details)
 
     %{
+      rate_details: rate_details,
       cash_balances: cash_balances,
       card_balances: card_balances,
       totals: %{cash: totals(cash_balances, rates), cards: totals(card_balances, rates)}
@@ -115,9 +121,13 @@ defmodule CashLensWeb.BalanceLive.BalanceData do
 
   defp rates_of_owner(_balances, _currencies), do: %{"BRL" => Decimal.new(1)}
 
-  # A balance whose account was deleted is read as BRL, as before CL-112.
-  defp currency(%{account: %{currency: currency}}) when is_binary(currency), do: currency
-  defp currency(_balance), do: "BRL"
+  @doc """
+  The currency a balance row is in: its account's, or BRL for a balance whose
+  account was deleted (as before CL-112).
+  """
+  @spec currency(map()) :: String.t()
+  def currency(%{account: %{currency: currency}}) when is_binary(currency), do: currency
+  def currency(_balance), do: "BRL"
 
   # A balance whose account was deleted is listed with the cash accounts: there
   # is no evidence it ever belonged to a credit card.

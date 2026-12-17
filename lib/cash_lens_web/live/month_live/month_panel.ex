@@ -53,6 +53,12 @@ defmodule CashLensWeb.MonthLive.MonthPanel do
           <div class="text-xs text-slate-400 mt-1">
             Total em 01/{pad_month(@single.month)}/{@single.year}
           </div>
+          <.conversion_note_line
+            id="month-opening-note"
+            currencies={@single.conversion.currencies}
+            rates={@single.conversion.rate_details}
+            class="block mt-0.5"
+          />
         </div>
 
         <div class="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
@@ -96,6 +102,12 @@ defmodule CashLensWeb.MonthLive.MonthPanel do
             {format_currency(@single.final_balance)}
           </div>
           <div class="text-xs text-slate-400 mt-1">Total consolidado das contas</div>
+          <.conversion_note_line
+            id="month-final-note"
+            currencies={@single.conversion.currencies}
+            rates={@single.conversion.rate_details}
+            class="block mt-0.5"
+          />
         </div>
       </div>
 

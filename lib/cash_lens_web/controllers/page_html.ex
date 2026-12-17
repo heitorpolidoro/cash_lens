@@ -13,8 +13,11 @@ defmodule CashLensWeb.PageHTML do
   @due_soon_days 7
 
   attr :account, :map, required: true
+  attr :rate_details, :map, default: %{}
 
   # One account in "Minhas Contas": a plain row, or a member under a group row.
+  # A foreign account shows its own currency, a pill and its BRL equivalent
+  # (CL-113).
   defp account_row(assigns) do
     ~H"""
     <.link
@@ -43,6 +46,7 @@ defmodule CashLensWeb.PageHTML do
         <div class="min-w-0">
           <p class="font-bold text-sm text-slate-900 truncate">
             {@account.name}
+            <.currency_badge currency={@account.account.currency} class="align-middle" />
             <%!--
               Marked, not moved or subtracted: an investment's balance is
               part of every total on this screen, exactly as before. The
@@ -59,9 +63,17 @@ defmodule CashLensWeb.PageHTML do
           <p class="text-xs text-slate-500 truncate">{@account.bank}</p>
         </div>
       </div>
-      <p class="font-extrabold text-sm text-slate-900 whitespace-nowrap text-right">
-        {format_currency(@account.display_balance)}
-      </p>
+      <div class="text-right whitespace-nowrap">
+        <p class="font-extrabold text-sm text-slate-900">
+          {format_currency(@account.display_balance, @account.account.currency)}
+        </p>
+        <.currency_caption
+          amount={@account.display_balance}
+          currency={@account.account.currency}
+          rates={@rate_details}
+          kind={:short}
+        />
+      </div>
     </.link>
     """
   end

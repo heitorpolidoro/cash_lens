@@ -115,6 +115,10 @@ defmodule CashLensWeb.CoreComponents do
     default: true,
     doc: "for `type=\"money\"`: whether a typed `-` makes the amount negative"
 
+  attr :currency, :string,
+    default: nil,
+    doc: "for `type=\"money\"`: a currency code shown as a badge after the label (CL-113)"
+
   attr :rest, :global,
     include: ~w(accept autocomplete capture cols disabled form list max maxlength min minlength
                 multiple pattern placeholder readonly required rows size step)
@@ -193,7 +197,16 @@ defmodule CashLensWeb.CoreComponents do
 
     ~H"""
     <div class="form-control w-full mb-4">
-      <label :if={@label} class="label"><span class="label-text font-bold">{@label}</span></label>
+      <label :if={@label} class="label">
+        <span class="label-text font-bold">{@label}</span>
+        <span
+          :if={@currency}
+          data-role="currency-badge"
+          class="badge badge-ghost badge-sm text-[10px] font-black uppercase"
+        >
+          {@currency}
+        </span>
+      </label>
       <input
         type="text"
         inputmode="decimal"

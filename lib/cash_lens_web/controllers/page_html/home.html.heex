@@ -49,6 +49,12 @@
       <span class="text-xs font-bold uppercase tracking-wider text-slate-500">Saldo Atual</span>
       <div class="text-2xl font-black text-blue-600 mt-2">{format_currency(@total_balance)}</div>
       <div class="text-xs text-slate-400 mt-1">Soma das contas ativas</div>
+      <.conversion_note_line
+        id="kpi-saldo-atual-note"
+        currencies={@total_currencies}
+        rates={@rate_details}
+        class="block mt-0.5"
+      />
     </div>
 
     <div class="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
@@ -405,20 +411,32 @@
         <%= for entry <- @account_entries do %>
           <%= case entry do %>
             <% {:single, account} -> %>
-              <.account_row account={account} />
+              <.account_row account={account} rate_details={@rate_details} />
             <% {:group, group} -> %>
               <div id={"account-group-#{group.main.id}"} class="space-y-2">
                 <div
                   id={"account-group-row-#{group.main.id}"}
                   class="flex items-center justify-between p-3.5 rounded-xl bg-slate-100 border border-slate-300 gap-3"
                 >
-                  <p class="font-bold text-sm text-slate-900 truncate">{group.name}</p>
+                  <div class="min-w-0">
+                    <p class="font-bold text-sm text-slate-900 truncate">{group.name}</p>
+                    <.conversion_note_line
+                      currencies={group.currencies}
+                      rates={@rate_details}
+                      short
+                      class="block"
+                    />
+                  </div>
                   <p class="font-extrabold text-sm text-slate-900 whitespace-nowrap text-right">
                     {format_currency(group.total)}
                   </p>
                 </div>
                 <div class="pl-6 space-y-2">
-                  <.account_row :for={member <- group.members} account={member} />
+                  <.account_row
+                    :for={member <- group.members}
+                    account={member}
+                    rate_details={@rate_details}
+                  />
                 </div>
               </div>
           <% end %>
@@ -432,9 +450,19 @@
         </div>
       </div>
 
-      <div class="pt-3 border-t border-slate-200 flex items-center justify-between text-xs text-slate-500">
-        <span>Total em Contas</span>
-        <span class="font-black text-slate-900 text-sm">{format_currency(@total_balance)}</span>
+      <div
+        id="accounts-footer-total"
+        class="pt-3 border-t border-slate-200 text-xs text-slate-500"
+      >
+        <div class="flex items-center justify-between">
+          <span>Total em Contas</span>
+          <span class="font-black text-slate-900 text-sm">{format_currency(@total_balance)}</span>
+        </div>
+        <.conversion_note_line
+          currencies={@total_currencies}
+          rates={@rate_details}
+          class="block text-right"
+        />
       </div>
     </div>
   </div>

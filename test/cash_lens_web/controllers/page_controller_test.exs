@@ -582,6 +582,73 @@ defmodule CashLensWeb.PageControllerTest do
     end
   end
 
+  describe "foreign-currency accounts on the dashboard (CL-113)" do
+    import CashLens.ExchangeRatesFixtures
+    import ExUnit.CaptureLog
+
+    @t1 "em R$ · inclui conversão: 1 USD = R$ 5,33 (27/11/2026)"
+    @t3 "em R$ · sem cotação: USD (fora do total)"
+
+    defp element_html(html, selector) do
+      html |> LazyHTML.from_document() |> LazyHTML.query(selector) |> LazyHTML.to_html()
+    end
+
+    test "a USD row shows US$, the pill and R1; KPI and footer show T1", %{conn: conn} do
+      %{usd: usd} = brl_and_usd_accounts_fixture(rate: "5.33")
+      html = conn |> get(~p"/") |> html_response(200)
+
+      row = element_html(html, "#account-row-#{usd.id}")
+      assert row =~ "US$ 100,00"
+      assert row =~ "≈ R$ 533,00"
+      assert row =~ ~s(data-role="currency-badge")
+
+      assert element_html(html, "#kpi-saldo-atual") =~ @t1
+      assert element_html(html, "#accounts-footer-total") =~ @t1
+    end
+
+    test "without a USD rate the row shows R2 and the totals T3", %{conn: conn} do
+      %{usd: usd} = brl_and_usd_accounts_fixture()
+
+      capture_log(fn ->
+        html = conn |> get(~p"/") |> html_response(200)
+
+        assert element_html(html, "#account-row-#{usd.id}") =~ "sem cotação"
+        assert element_html(html, "#kpi-saldo-atual") =~ @t3
+        assert element_html(html, "#accounts-footer-total") =~ @t3
+      end)
+    end
+
+    test "a group holding the USD account shows G1, or G3 without a rate", %{conn: conn} do
+      %{brl: brl, usd: usd} = brl_and_usd_accounts_fixture(rate: "5.33")
+      user = CashLens.Tenancy.current_user()
+
+      {:ok, _} =
+        CashLens.Accounts.update_account(
+          %CashLens.Users.User{id: user.id},
+          usd,
+          %{linked_to_account_id: brl.id}
+        )
+
+      html = conn |> get(~p"/") |> html_response(200)
+      assert element_html(html, "#account-group-row-#{brl.id}") =~ "(em R$, inclui conversão)"
+
+      CashLens.Repo.delete_all(CashLens.ExchangeRates.ExchangeRate)
+
+      capture_log(fn ->
+        html = conn |> get(~p"/") |> html_response(200)
+        assert element_html(html, "#account-group-row-#{brl.id}") =~ "(em R$, sem cotação: USD)"
+      end)
+    end
+
+    test "a BRL-only user sees no conversion note", %{conn: conn} do
+      account_fixture(%{name: "Só Real", balance: "10"})
+      html = conn |> get(~p"/") |> html_response(200)
+
+      refute html =~ "em R$ ·"
+      refute html =~ "(em R$,"
+    end
+  end
+
   describe "histórico mensal abaixo do gráfico" do
     import CashLens.AccountsFixtures
     import CashLens.TransactionsFixtures

@@ -11,6 +11,7 @@ What Cash Lens does today, one short line per observable behavior, each with a `
 - Another user's account is never read or changed. (`test/cash_lens/accounts_tenancy_test.exs`)
 - Closing an account requires a zero current balance, and already-closed accounts with a non-zero balance show a warning on /accounts. (`lib/cash_lens/accounts.ex`) (CL-119)
 - An account has a currency (`BRL` by default; `USD`, `EUR`), and its own balance and balance rows stay in that currency. (`lib/cash_lens/accounts/account.ex`) (CL-112)
+- Non-BRL accounts display their balances in their native currency (`US$`, `€`) alongside the BRL equivalent, exchange rate and quote date (or an unavailable-rate warning) on `/accounts`, `/accounts/:id` and the dashboard; the account form, update-balance modal and transaction form show the account's currency code next to their amount inputs. (`lib/cash_lens_web/components/currency_components.ex`) (CL-113)
 
 ## Transactions
 - The statement is a filterable, infinite-scroll list whose filters live in the URL query string (reloading or sharing the URL keeps them); new, detail and edit open as modals over it. (`lib/cash_lens_web/live/transaction_live/index.ex`) (CL-79)
@@ -117,6 +118,7 @@ What Cash Lens does today, one short line per observable behavior, each with a `
 - Closing an account only hides it from active lists; dashboard totals, forecast starting balance, account totals, balance rebuilds, and balance healing include closed non-card, non-order-ledger accounts identically to open ones. (`test/cash_lens/closed_account_neutrality_test.exs`) (CL-120)
 - Every balance total (total balance, dashboard "Saldo Atual" and history, balances-screen totals, accounts-screen section totals, month-screen opening/final balance, forecast starting balance) converts non-BRL accounts to BRL at the latest stored rate, and leaves out a currency with no stored rate. (`lib/cash_lens/exchange_rates.ex`) (CL-112)
 - The latest exchange rate per currency is fetched from Frankfurter at boot, daily and when a non-BRL account is saved, and a failed fetch keeps the last known rate. (`lib/cash_lens/workers/refresh_exchange_rates_worker.ex`) (CL-112)
+- Balance rows on `/balances` and transactions on `/transactions` format amounts in their account's currency, and BRL-converted totals indicate when foreign-currency conversion is included (or that a currency without a rate is left out); BRL-only users see no such note. (`lib/cash_lens_web/formatters.ex`) (CL-113)
 
 ## Automation Center
 - The Automation Center at `/automation` has a transfers tab (default) and an exclusions tab, chosen by the `tab` query param. (`lib/cash_lens_web/live/automation_live/index.ex`)

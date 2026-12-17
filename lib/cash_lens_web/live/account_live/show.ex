@@ -2,12 +2,13 @@ defmodule CashLensWeb.AccountLive.Show do
   use CashLensWeb, :live_view
 
   alias CashLens.Accounts
+  alias CashLens.ExchangeRates
 
   @impl true
   def render(assigns) do
     ~H"""
     <.header>
-      Account {@account.name}
+      Account {@account.name} <.currency_badge currency={@account.currency} />
       <:subtitle>Detalhes da sua conta bancária registrada no sistema.</:subtitle>
       <:actions>
         <.button navigate={~p"/accounts"}>
@@ -22,7 +23,19 @@ defmodule CashLensWeb.AccountLive.Show do
     <.list>
       <:item title="Nome">{@account.name}</:item>
       <:item title="Banco">{@account.bank}</:item>
-      <:item title="Saldo">{@account.balance}</:item>
+      <:item title="Saldo">
+        <div id="account-balance">
+          <span class="font-mono font-bold">
+            {format_currency(@account.balance, @account.currency)}
+          </span>
+          <.currency_caption
+            amount={@account.balance}
+            currency={@account.currency}
+            rates={@rate_details}
+          />
+        </div>
+      </:item>
+      <:item title="Moeda"><span id="account-currency">{@account.currency}</span></:item>
       <:item title="Cor">{@account.color}</:item>
       <:item title="Ícone">{@account.icon}</:item>
     </.list>
@@ -43,7 +56,14 @@ defmodule CashLensWeb.AccountLive.Show do
   # Another user's account is indistinguishable from a missing one: back to the
   # list, never rendering its data.
   defp assign_account(socket, id) do
-    assign(socket, :account, Accounts.get_account!(socket.assigns.current_user, id))
+    user = socket.assigns.current_user
+    account = Accounts.get_account!(user, id)
+
+    # The BRL equivalent and rate under a foreign balance (CL-113); no query
+    # for a BRL account.
+    socket
+    |> assign(:account, account)
+    |> assign(:rate_details, ExchangeRates.rate_details_for(user, [account.currency]))
   rescue
     Ecto.NoResultsError ->
       socket

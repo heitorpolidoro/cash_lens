@@ -257,4 +257,107 @@ defmodule CashLensWeb.AccountLive.IndexTest do
       assert log =~ "USD"
     end
   end
+
+  describe "foreign-currency display (CL-113)" do
+    import CashLens.ExchangeRatesFixtures
+    import ExUnit.CaptureLog
+
+    @t1 "em R$ · inclui conversão: 1 USD = R$ 5,33 (27/11/2026)"
+    @t3 "em R$ · sem cotação: USD (fora do total)"
+
+    test "a USD card shows US$, the badge and P1 with a stored rate", %{conn: conn} do
+      %{usd: usd, brl: brl} = brl_and_usd_accounts_fixture(rate: "5.33")
+      {:ok, live, _html} = live(conn, ~p"/accounts")
+
+      card = live |> element("#account-#{usd.id}") |> render()
+      assert card =~ "US$ 100,00"
+      assert card =~ "Saldo inicial: US$ 100,00"
+      assert has_element?(live, "#account-#{usd.id} [data-role='currency-badge']", "USD")
+      assert card =~ "≈ R$ 533,00 · 1 USD = R$ 5,33 (27/11/2026)"
+
+      brl_card = live |> element("#account-#{brl.id}") |> render()
+      assert brl_card =~ "R$ 1.000,00"
+      refute has_element?(live, "#account-#{brl.id} [data-role='currency-badge']")
+      refute brl_card =~ "≈ R$"
+    end
+
+    test "P2 and T3 when no USD rate is stored", %{conn: conn} do
+      %{usd: usd} = brl_and_usd_accounts_fixture()
+
+      capture_log(fn ->
+        {:ok, live, _html} = live(conn, ~p"/accounts")
+
+        assert live |> element("#account-#{usd.id}") |> render() =~
+                 "Cotação indisponível — fora dos totais em R$"
+
+        assert live |> element("#bank-accounts-total") |> render() =~ @t3
+      end)
+    end
+
+    test "section totals carry T1 only in the section holding the USD account", %{conn: conn} do
+      account_fixture(%{name: "XP", balance: "10", is_investment: true})
+      brl_and_usd_accounts_fixture(rate: "5.33")
+      {:ok, live, _html} = live(conn, ~p"/accounts")
+
+      assert live |> element("#bank-accounts-total") |> render() =~ @t1
+      refute live |> element("#investment-accounts-total") |> render() =~ "em R$ ·"
+    end
+
+    test "a BRL-only user sees no conversion note", %{conn: conn} do
+      account_fixture(%{name: "Só Real", balance: "10"})
+      {:ok, _live, html} = live(conn, ~p"/accounts")
+
+      refute html =~ "em R$ ·"
+    end
+
+    test "the update-balance modal formats in US$ and labels the input with USD",
+         %{conn: conn} do
+      category_fixture(%{name: "Rendimento"})
+      %{usd: usd} = brl_and_usd_accounts_fixture(rate: "5.33")
+      {:ok, live, _html} = live(conn, ~p"/accounts")
+
+      live
+      |> element("button[phx-value-id='#{usd.id}'][phx-click='open_update_balance_modal']")
+      |> render_click()
+
+      modal = live |> element("#update-balance-modal") |> render()
+      assert modal =~ "US$ 100,00"
+      assert modal =~ "Novo saldo atual"
+      assert has_element?(live, "#update-balance-modal [data-role='currency-badge']", "USD")
+    end
+
+    test "the account form shows the currency badge on both balance labels and the hint",
+         %{conn: conn} do
+      exchange_rate_fixture("USD", "5.33")
+      account = account_fixture(%{name: "Conta", balance: "10"})
+      {:ok, live, _html} = live(conn, ~p"/accounts/#{account.id}/edit")
+
+      assert live |> element("#account-form") |> render() =~
+               "Conta em reais. Nenhuma conversão é aplicada."
+
+      assert badges(live) == ["BRL", "BRL"]
+
+      live |> form("#account-form", account: %{currency: "USD"}) |> render_change()
+
+      assert badges(live) == ["USD", "USD"]
+
+      assert live |> element("#account-currency-hint") |> render() =~
+               "O saldo e os lançamentos ficam em USD. " <>
+                 "Os totais em R$ usam 1 USD = R$ 5,33 (27/11/2026)."
+
+      live |> form("#account-form", account: %{currency: "EUR"}) |> render_change()
+
+      assert live |> element("#account-currency-hint") |> render() =~
+               "Ainda não há cotação de EUR — a conta fica fora dos totais em R$."
+    end
+
+    defp badges(live) do
+      live
+      |> element("#account-form")
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("[data-role='currency-badge']")
+      |> Enum.map(&String.trim(LazyHTML.text(&1)))
+    end
+  end
 end

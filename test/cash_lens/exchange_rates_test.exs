@@ -98,6 +98,26 @@ defmodule CashLens.ExchangeRatesTest do
     end
   end
 
+  describe "rate_details_for/2" do
+    test "the stored non-BRL rates with their quote dates, only when needed", %{user: user} do
+      {:ok, _} =
+        ExchangeRates.upsert_rate(user, "USD", %{rate: d("5.33"), quoted_on: ~D[2026-11-27]})
+
+      assert ExchangeRates.rate_details_for(user, ["BRL", nil]) == %{}
+
+      assert %{"USD" => %{rate: rate, quoted_on: ~D[2026-11-27]}} =
+               ExchangeRates.rate_details_for(user, ["BRL", "USD"])
+
+      assert Decimal.equal?(rate, d("5.33"))
+    end
+
+    test "rates_of/1 turns the details into a rates map with BRL at 1" do
+      details = %{"USD" => %{rate: d("5.33"), quoted_on: ~D[2026-11-27]}}
+      assert ExchangeRates.rates_of(details) == %{"BRL" => d("1"), "USD" => d("5.33")}
+      assert ExchangeRates.rates_of(%{}) == %{"BRL" => d("1")}
+    end
+  end
+
   describe "convert/3" do
     test "multiplies by the rate and rounds half-up to 2 places" do
       rates = %{"BRL" => d("1"), "USD" => d("5.333")}

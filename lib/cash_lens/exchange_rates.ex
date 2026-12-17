@@ -51,6 +51,37 @@ defmodule CashLens.ExchangeRates do
       else: latest_rates(user)
   end
 
+  @typedoc "Currency code => its stored rate and quote date (no BRL entry)."
+  @type rate_details :: %{String.t() => %{rate: Decimal.t(), quoted_on: Date.t()}}
+
+  @doc """
+  The user's stored rates with their quote dates, for display (CL-113): read
+  only when one of `currencies` is not BRL, else `%{}` without a query.
+  """
+  @spec rate_details_for(User.t(), Enumerable.t()) :: rate_details()
+  def rate_details_for(%User{} = user, currencies) do
+    if Enum.all?(currencies, &(&1 in [@base, nil])) do
+      %{}
+    else
+      ExchangeRate
+      |> Ownership.scope(user)
+      |> select([r], {r.currency, %{rate: r.rate, quoted_on: r.quoted_on}})
+      |> Repo.all()
+      |> Map.new()
+    end
+  end
+
+  @doc """
+  The `rates()` map (`\"BRL\" => 1` plus every stored rate) of `rate_details`,
+  so a screen reads the rates once for both totals and captions.
+  """
+  @spec rates_of(rate_details()) :: rates()
+  def rates_of(details) do
+    details
+    |> Map.new(fn {code, %{rate: rate}} -> {code, rate} end)
+    |> Map.put(@base, Decimal.new(1))
+  end
+
   @doc "The user's stored rate row for `currency`, or `nil`."
   @spec get_rate(User.t(), String.t()) :: ExchangeRate.t() | nil
   def get_rate(%User{} = user, currency) do

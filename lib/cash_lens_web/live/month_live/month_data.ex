@@ -56,7 +56,7 @@ defmodule CashLensWeb.MonthLive.MonthData do
 
   @doc "One month in isolation: its totals, balances and category rows."
   def build_single(user, {year, month}) do
-    {opening, final} = consolidated_balances(user, year, month)
+    {opening, final, conversion} = consolidated_balances(user, year, month)
     income_rows = Transactions.get_month_income_breakdown(user, year, month)
     expense_rows = Transactions.get_month_category_breakdown(user, year, month)
     income_total = total_of(income_rows)
@@ -67,6 +67,9 @@ defmodule CashLensWeb.MonthLive.MonthData do
       month: month,
       opening_balance: opening,
       final_balance: final,
+      # The currencies summed into the two balances and their rates, for the
+      # conversion note under them (CL-113).
+      conversion: conversion,
       income_total: income_total,
       expense_total: expense_total,
       net: Decimal.sub(income_total, expense_total),
@@ -225,7 +228,8 @@ defmodule CashLensWeb.MonthLive.MonthData do
       |> Enum.reject(&(&1.account && (&1.account.is_credit_card or &1.account.is_order_ledger)))
 
     currencies = Enum.map(balances, &balance_currency/1)
-    rates = ExchangeRates.rates_for(user, currencies)
+    rate_details = ExchangeRates.rate_details_for(user, currencies)
+    rates = ExchangeRates.rates_of(rate_details)
     ExchangeRates.warn_missing(currencies, rates)
 
     sum = fn field ->
@@ -234,7 +238,8 @@ defmodule CashLensWeb.MonthLive.MonthData do
       |> ExchangeRates.sum_in_brl(rates, warn: false)
     end
 
-    {sum.(:initial_balance), sum.(:final_balance)}
+    {sum.(:initial_balance), sum.(:final_balance),
+     %{currencies: currencies, rate_details: rate_details}}
   end
 
   defp balance_currency(%{account: %{currency: currency}}) when is_binary(currency), do: currency

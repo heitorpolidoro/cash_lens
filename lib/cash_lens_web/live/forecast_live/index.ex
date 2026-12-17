@@ -2,6 +2,8 @@ defmodule CashLensWeb.ForecastLive.Index do
   use CashLensWeb, :live_view
   use CashLensWeb.RlsScopedLive
 
+  alias CashLens.Accounts
+  alias CashLens.ExchangeRates
   alias CashLens.Forecast
   alias CashLens.Transactions.AmountInput
   alias CashLensWeb.BankruptcyCard
@@ -49,7 +51,24 @@ defmodule CashLensWeb.ForecastLive.Index do
       Forecast.list_recurring_items(user)
       |> Enum.sort_by(&Forecast.next_occurrence_date(&1.day_of_month, today), Date)
 
-    projection = Forecast.project(user, @horizon_days)
+    # The accounts are read here once so the starting balance's conversion note
+    # (CL-113) names the same accounts the projection sums; the rates are read
+    # with their quote dates and handed down as well.
+    accounts = Accounts.list_accounts(user)
+
+    cash_currencies =
+      accounts
+      |> Enum.reject(&(&1.is_credit_card or &1.is_order_ledger))
+      |> Enum.map(& &1.currency)
+
+    rate_details = ExchangeRates.rate_details_for(user, cash_currencies)
+
+    projection =
+      Forecast.project(user, @horizon_days, today,
+        accounts: accounts,
+        rates: ExchangeRates.rates_of(rate_details)
+      )
+
     income_date = Forecast.next_income_date(projection)
     income_balance = Forecast.balance_on(projection, Date.add(income_date, -1))
     ruler_occurrences = Forecast.ruler_occurrences(projection, @ruler_days)
@@ -58,6 +77,8 @@ defmodule CashLensWeb.ForecastLive.Index do
     |> assign(:today, today)
     |> assign(:items, items)
     |> assign(:projection, projection)
+    |> assign(:cash_currencies, cash_currencies)
+    |> assign(:rate_details, rate_details)
     |> assign(:ruler_occurrences, ruler_occurrences)
     |> assign(:critical_date, critical_date(ruler_occurrences))
     |> assign(BankruptcyCard.assigns_from(user, projection, @horizon_days, today))
@@ -302,11 +323,18 @@ defmodule CashLensWeb.ForecastLive.Index do
           </p>
         </div>
         <div class="flex items-center gap-4 shrink-0">
-          <div class="flex items-center gap-2">
-            <span class="text-xs opacity-60 font-medium">Saldo Atual em Contas:</span>
-            <strong class="text-base font-black">
-              {format_currency(@projection.starting_balance)}
-            </strong>
+          <div id="forecast-starting-balance" class="text-right">
+            <div class="flex items-center gap-2">
+              <span class="text-xs opacity-60 font-medium">Saldo Atual em Contas:</span>
+              <strong class="text-base font-black">
+                {format_currency(@projection.starting_balance)}
+              </strong>
+            </div>
+            <.conversion_note_line
+              currencies={@cash_currencies}
+              rates={@rate_details}
+              class="block"
+            />
           </div>
           <%!--
             The sync runs by itself after every import now, so the button is a

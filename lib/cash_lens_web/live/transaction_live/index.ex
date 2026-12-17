@@ -5,6 +5,7 @@ defmodule CashLensWeb.TransactionLive.Index do
   alias CashLens.Accounts
   alias CashLens.Categories
   alias CashLens.Categories.Category
+  alias CashLens.ExchangeRates
   alias CashLens.MercadoLivre
   alias CashLens.Transactions
   alias CashLens.Transactions.CategorySuggester
@@ -61,6 +62,7 @@ defmodule CashLensWeb.TransactionLive.Index do
      |> assign(:confirm_modal, nil)
      |> assign(:reactivate_accounts, [])
      |> assign(:accounts, accounts)
+     |> assign_currencies(accounts)
      |> assign(:categories, Categories.list_categories(socket.assigns.current_user))
      |> assign(:filters, Filters.defaults())
      |> assign(:page, 1)
@@ -84,6 +86,28 @@ defmodule CashLensWeb.TransactionLive.Index do
      |> assign(:installment_suggestions, %{})
      |> assign_transfer_category_id()}
   end
+
+  # Each account's currency, so a row is formatted in its own currency without
+  # needing its account preloaded, and the stored rates with their quote dates
+  # for the detail modal's BRL equivalent (CL-113). No rate query when every
+  # account is in BRL.
+  defp assign_currencies(socket, accounts) do
+    socket
+    |> assign(:account_currencies, Map.new(accounts, &{&1.id, &1.currency}))
+    |> assign(
+      :rate_details,
+      ExchangeRates.rate_details_for(
+        socket.assigns.current_user,
+        Enum.map(accounts, & &1.currency)
+      )
+    )
+  end
+
+  @doc "The currency `transaction` is in: its account's, BRL when unknown."
+  def transaction_currency(account_currencies, %{account_id: account_id}),
+    do: Map.get(account_currencies, account_id) || "BRL"
+
+  def transaction_currency(_account_currencies, _transaction), do: "BRL"
 
   @impl true
   def handle_params(params, _url, socket) do
@@ -977,10 +1001,13 @@ defmodule CashLensWeb.TransactionLive.Index do
 
   @impl true
   def handle_info({:account_reactivated, account}, socket) do
+    accounts = Accounts.list_accounts(socket.assigns.current_user)
+
     {:noreply,
      socket
      |> ReactivateAccountModal.pop(account.id)
-     |> assign(:accounts, Accounts.list_accounts(socket.assigns.current_user))
+     |> assign(:accounts, accounts)
+     |> assign_currencies(accounts)
      |> put_flash(:success, "Conta #{account.name} reativada e saldos recalculados.")}
   end
 

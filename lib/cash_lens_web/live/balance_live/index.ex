@@ -84,6 +84,8 @@ defmodule CashLensWeb.BalanceLive.Index do
         total_noun="contas"
         entries={@cash_entries}
         totals={@totals.cash}
+        currencies={Enum.map(@cash_balances, &BalanceData.currency/1)}
+        rate_details={@rate_details}
       />
 
       <.balance_group
@@ -95,6 +97,8 @@ defmodule CashLensWeb.BalanceLive.Index do
         total_noun="cartões"
         entries={@card_entries}
         totals={@totals.cards}
+        currencies={Enum.map(@card_balances, &BalanceData.currency/1)}
+        rate_details={@rate_details}
       />
 
       <p
@@ -123,12 +127,14 @@ defmodule CashLensWeb.BalanceLive.Index do
         <div class="grid grid-cols-2 gap-3 bg-base-200/60 rounded-2xl p-4 text-sm">
           <div>
             <span class="block text-xs opacity-60 font-semibold">Saldo Calculado Atual</span>
-            <span class="font-extrabold">{format_currency(@adjust_modal.current_balance)}</span>
+            <span class="font-extrabold">
+              {format_currency(@adjust_modal.current_balance, @adjust_modal.currency)}
+            </span>
           </div>
           <div>
             <span class="block text-xs opacity-60 font-semibold">Diferença a Lançar</span>
             <span class={["font-extrabold", difference_class(@adjust_diff)]}>
-              {format_difference(@adjust_diff)}
+              {format_difference(@adjust_diff, @adjust_modal.currency)}
             </span>
           </div>
         </div>
@@ -139,8 +145,17 @@ defmodule CashLensWeb.BalanceLive.Index do
           phx-change="validate_adjust"
           phx-submit="apply_adjust"
         >
-          <label class="block text-xs font-bold uppercase tracking-wider opacity-70 mb-1.5">
-            Saldo Real no Banco (Extrato Oficial)
+          <label
+            id="adjust-real-balance-label"
+            class="flex items-center gap-2 text-xs font-bold uppercase tracking-wider mb-1.5"
+          >
+            <span class="opacity-70">Saldo Real no Banco (Extrato Oficial)</span>
+            <span
+              data-role="currency-badge"
+              class="badge badge-ghost badge-sm text-[10px] font-black uppercase"
+            >
+              {@adjust_modal.currency}
+            </span>
           </label>
           <input
             type="text"
@@ -217,6 +232,16 @@ defmodule CashLensWeb.BalanceLive.Index do
     """
   end
 
+  attr :group, :string, required: true
+  attr :title, :string, required: true
+  attr :icon, :string, required: true
+  attr :total_label, :string, required: true
+  attr :total_noun, :string, required: true
+  attr :entries, :list, required: true
+  attr :totals, :map, required: true
+  attr :currencies, :list, default: []
+  attr :rate_details, :map, default: %{}
+
   # Renders one self-contained block: heading, the rows of the group and the
   # totals row that sums exactly those rows. Both groups share this markup so
   # the columns stay identical and aligned.
@@ -249,10 +274,15 @@ defmodule CashLensWeb.BalanceLive.Index do
             <%= for entry <- @entries do %>
               <%= case entry do %>
                 <% {:single, balance} -> %>
-                  <.balance_row balance={balance} />
+                  <.balance_row balance={balance} rate_details={@rate_details} />
                 <% {:group, group} -> %>
                   <.group_row group={group} />
-                  <.balance_row :for={balance <- group.members} balance={balance} indent />
+                  <.balance_row
+                    :for={balance <- group.members}
+                    balance={balance}
+                    rate_details={@rate_details}
+                    indent
+                  />
               <% end %>
             <% end %>
           </tbody>
@@ -260,6 +290,11 @@ defmodule CashLensWeb.BalanceLive.Index do
             <tr id={"balances-totals-#{@group}"}>
               <td class="uppercase tracking-wider text-[11px]">
                 {@total_label} ({@totals.count} {@total_noun})
+                <.conversion_note_line
+                  currencies={@currencies}
+                  rates={@rate_details}
+                  class="block normal-case tracking-normal"
+                />
               </td>
               <td></td>
               <td class="text-right">{format_currency(@totals.initial_balance)}</td>
@@ -280,9 +315,13 @@ defmodule CashLensWeb.BalanceLive.Index do
   end
 
   attr :balance, :map, required: true
+  attr :rate_details, :map, default: %{}
   attr :indent, :boolean, default: false
 
+  # Every column in the row's own account currency (CL-113).
   defp balance_row(assigns) do
+    assigns = assign(assigns, :currency, BalanceData.currency(assigns.balance))
+
     ~H"""
     <tr
       id={"balances-#{@balance.id}"}
@@ -308,23 +347,38 @@ defmodule CashLensWeb.BalanceLive.Index do
           <span class="font-bold truncate max-w-[120px]">
             {if @balance.account, do: @balance.account.name, else: "Conta excluída"}
           </span>
+          <.currency_badge currency={@currency} />
         </div>
       </td>
       <td class="font-semibold opacity-70">
         {month_abbreviation(@balance.month)} / {@balance.year}
       </td>
-      <td class="text-right opacity-70">{format_currency(@balance.initial_balance)}</td>
-      <td class="text-right text-success font-medium">{format_currency(@balance.income)}</td>
-      <td class="text-right text-error font-medium">-{format_currency(@balance.expenses)}</td>
+      <td class="text-right opacity-70">
+        {format_currency(@balance.initial_balance, @currency)}
+      </td>
+      <td class="text-right text-success font-medium">
+        {format_currency(@balance.income, @currency)}
+      </td>
+      <td class="text-right text-error font-medium">
+        -{format_currency(@balance.expenses, @currency)}
+      </td>
       <td class="text-right text-info/80">
-        {format_transfer(@balance.transfers_in)}
+        {format_transfer(@balance.transfers_in, @currency)}
       </td>
       <td class="text-right text-warning/80">
-        {format_transfer(@balance.transfers_out)}
+        {format_transfer(@balance.transfers_out, @currency)}
       </td>
       <td class="text-right font-black bg-base-200/30">
         <div class="flex items-center justify-end gap-2">
-          <span>{format_currency(@balance.final_balance)}</span>
+          <span>
+            {format_currency(@balance.final_balance, @currency)}
+            <.currency_caption
+              amount={@balance.final_balance}
+              currency={@currency}
+              rates={@rate_details}
+              kind={:short}
+            />
+          </span>
           <%!-- LiveView dispatches only the innermost phx-click binding, so this button
                         never triggers the row's "open_statement" navigation. --%>
           <button
@@ -554,6 +608,7 @@ defmodule CashLensWeb.BalanceLive.Index do
     |> assign(:adjust_modal, %{
       account_id: account_id,
       account_name: account.name,
+      currency: account.currency || "BRL",
       year: year,
       month: month,
       current_balance: current_balance
@@ -620,18 +675,17 @@ defmodule CashLensWeb.BalanceLive.Index do
     String.slice(account.bank || account.name, 0..1)
   end
 
-  defp format_transfer(nil), do: "—"
+  defp format_transfer(value, currency \\ "BRL")
+  defp format_transfer(nil, _currency), do: "—"
 
-  defp format_transfer(value) do
-    if Decimal.gt?(value, 0), do: format_currency(value), else: "—"
+  defp format_transfer(value, currency) do
+    if Decimal.gt?(value, 0), do: format_currency(value, currency), else: "—"
   end
 
-  defp format_difference(diff) do
-    cond do
-      Decimal.gt?(diff, 0) -> "+#{format_currency(diff)}"
-      Decimal.lt?(diff, 0) -> format_currency(diff)
-      true -> format_currency(diff)
-    end
+  defp format_difference(diff, currency) do
+    if Decimal.gt?(diff, 0),
+      do: "+#{format_currency(diff, currency)}",
+      else: format_currency(diff, currency)
   end
 
   defp difference_class(diff) do

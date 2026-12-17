@@ -33,9 +33,11 @@ defmodule CashLensWeb.DashboardSummary do
     all_accounts = Accounts.list_accounts(user)
     latest_balances = Accounting.list_latest_balances(user, accounts: all_accounts)
 
-    # Exchange rates (CL-112), read once for every converted total below; no
-    # query at all when every account is in BRL.
-    rates = ExchangeRates.rates_for(user, Enum.map(all_accounts, & &1.currency))
+    # Exchange rates (CL-112), read once for every converted total below and,
+    # with their quote dates, for the captions and notes (CL-113); no query at
+    # all when every account is in BRL.
+    rate_details = ExchangeRates.rate_details_for(user, Enum.map(all_accounts, & &1.currency))
+    rates = ExchangeRates.rates_of(rate_details)
 
     # One projection serves both the bill list and the bankruptcy card: a
     # 30-day slice of a 365-day projection is the same slice, so building two
@@ -94,6 +96,9 @@ defmodule CashLensWeb.DashboardSummary do
 
     %{
       total_balance: total_balance,
+      # The currencies summed into `total_balance`, for its conversion note.
+      total_currencies: Enum.map(cash_accounts, & &1.account.currency),
+      rate_details: rate_details,
       monthly_income: summary.income,
       monthly_expenses: summary.expenses,
       spend_rate:
@@ -132,7 +137,10 @@ defmodule CashLensWeb.DashboardSummary do
           |> Enum.map(&{&1.display_balance, &1.account.currency})
           |> ExchangeRates.sum_in_brl(rates, warn: false)
 
-        {:group, Map.put(group, :total, total)}
+        {:group,
+         group
+         |> Map.put(:total, total)
+         |> Map.put(:currencies, Enum.map(group.members, & &1.account.currency))}
     end)
   end
 

@@ -228,6 +228,16 @@ defmodule CashLensWeb.TransactionLive.FormComponent do
     "#{transaction.description} (#{CashLensWeb.Formatters.format_currency(transaction.amount)})"
   end
 
+  # The currency of the account picked in the form (CL-113), BRL while none is.
+  defp selected_currency(accounts, account_id) when account_id not in [nil, ""] do
+    case Enum.find(accounts, &(to_string(&1.id) == to_string(account_id))) do
+      %{currency: currency} when is_binary(currency) -> currency
+      _ -> "BRL"
+    end
+  end
+
+  defp selected_currency(_accounts, _account_id), do: "BRL"
+
   defp amount_text_class(:expense), do: "text-error"
   defp amount_text_class(:income), do: "text-success"
   defp amount_text_class(_neutral), do: "text-base-content"
@@ -282,7 +292,16 @@ defmodule CashLensWeb.TransactionLive.FormComponent do
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div class="form-control w-full">
               <label class="label justify-between" for="transaction-amount-input">
-                <span class="label-text font-bold">Valor (R$)</span>
+                <span class="label-text font-bold flex items-center gap-2">
+                  Valor
+                  <span
+                    id="transaction-amount-currency"
+                    data-role="currency-badge"
+                    class="badge badge-ghost badge-sm text-[10px] font-black uppercase"
+                  >
+                    {selected_currency(@accounts, f[:account_id].value)}
+                  </span>
+                </span>
                 <span
                   id="transaction-amount-hint"
                   data-kind={@amount_kind}
@@ -381,7 +400,12 @@ defmodule CashLensWeb.TransactionLive.FormComponent do
             </p>
             <p class="text-[11px] opacity-70">
               {format_date(@duplicate_of.date)} · {@duplicate_of.description} ·
-              <span class="font-mono font-bold">{format_currency(@duplicate_of.amount)}</span>
+              <span class="font-mono font-bold">
+                {format_currency(
+                  @duplicate_of.amount,
+                  selected_currency(@accounts, @duplicate_of.account_id)
+                )}
+              </span>
             </p>
             <p class="text-[11px] opacity-70">
               Se foi cobrado duas vezes de verdade, crie assim mesmo — não mude a data para

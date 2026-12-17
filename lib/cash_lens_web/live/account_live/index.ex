@@ -75,7 +75,7 @@ defmodule CashLensWeb.AccountLive.Index do
                 <strong>{account.name}</strong>
                 ({account.bank}) — Saldo atual:
                 <span class="font-mono font-bold">
-                  {format_currency(current_balance(@current_balances, account))}
+                  {format_currency(current_balance(@current_balances, account), account.currency)}
                 </span>
               </span>
               <.link
@@ -94,11 +94,16 @@ defmodule CashLensWeb.AccountLive.Index do
           <h2 class="text-xs font-black uppercase tracking-wider">
             Contas Bancárias e Carteiras ({length(@bank_accounts)})
           </h2>
-          <span id="bank-accounts-total" class="text-xs font-bold text-base-content/60">
+          <span id="bank-accounts-total" class="text-xs font-bold text-base-content/60 text-right">
             Saldo Total:
             <strong class="text-primary font-black text-sm font-mono">
               {format_currency(@bank_total)}
             </strong>
+            <.conversion_note_line
+              currencies={@bank_currencies}
+              rates={@rate_details}
+              class="block"
+            />
           </span>
         </div>
 
@@ -111,6 +116,7 @@ defmodule CashLensWeb.AccountLive.Index do
             :for={{account, index} <- Enum.with_index(@bank_accounts)}
             account={account}
             current_balances={@current_balances}
+            rate_details={@rate_details}
             first?={index == 0}
             last?={index == length(@bank_accounts) - 1}
           />
@@ -128,11 +134,19 @@ defmodule CashLensWeb.AccountLive.Index do
           <h2 class="text-xs font-black uppercase tracking-wider">
             Investimentos ({length(@investment_accounts)})
           </h2>
-          <span id="investment-accounts-total" class="text-xs font-bold text-base-content/60">
+          <span
+            id="investment-accounts-total"
+            class="text-xs font-bold text-base-content/60 text-right"
+          >
             Saldo Total:
             <strong class="text-primary font-black text-sm font-mono">
               {format_currency(@investment_total)}
             </strong>
+            <.conversion_note_line
+              currencies={@investment_currencies}
+              rates={@rate_details}
+              class="block"
+            />
           </span>
         </div>
 
@@ -141,6 +155,7 @@ defmodule CashLensWeb.AccountLive.Index do
             :for={{account, index} <- Enum.with_index(@investment_accounts)}
             account={account}
             current_balances={@current_balances}
+            rate_details={@rate_details}
             first?={index == 0}
             last?={index == length(@investment_accounts) - 1}
           />
@@ -259,14 +274,18 @@ defmodule CashLensWeb.AccountLive.Index do
         <p class="text-sm mb-4">
           Saldo atual:
           <span class="font-mono font-bold">
-            {format_currency(@update_balance_modal.current_balance)}
+            {format_currency(
+              @update_balance_modal.current_balance,
+              @update_balance_modal.account.currency
+            )}
           </span>
         </p>
         <.form for={@update_balance_form} phx-submit="update_balance_with_income">
           <.input
             field={@update_balance_form[:new_balance]}
             type="money"
-            label="Novo saldo"
+            label="Novo saldo atual"
+            currency={@update_balance_modal.account.currency}
           />
           <div class="flex gap-3 mt-6">
             <button type="submit" class="btn btn-primary flex-1 rounded-2xl">
@@ -367,6 +386,7 @@ defmodule CashLensWeb.AccountLive.Index do
 
   attr :account, :map, required: true
   attr :current_balances, :map, required: true
+  attr :rate_details, :map, default: %{}
   attr :first?, :boolean, default: false
   attr :last?, :boolean, default: false
 
@@ -399,6 +419,7 @@ defmodule CashLensWeb.AccountLive.Index do
             <div>
               <h3 class="font-bold text-sm flex items-center gap-2">
                 {@account.name}
+                <.currency_badge currency={@account.currency} />
                 <span
                   :if={@account.is_closed}
                   class="badge badge-ghost badge-xs text-[9px] uppercase font-black tracking-wider"
@@ -450,10 +471,16 @@ defmodule CashLensWeb.AccountLive.Index do
             Saldo Atual
           </span>
           <div class="text-2xl font-black font-mono">
-            {format_currency(current_balance(@current_balances, @account))}
+            {format_currency(current_balance(@current_balances, @account), @account.currency)}
           </div>
+          <.currency_caption
+            amount={current_balance(@current_balances, @account)}
+            currency={@account.currency}
+            rates={@rate_details}
+            class="mt-0.5"
+          />
           <span class="text-[11px] text-base-content/40">
-            Saldo inicial: {format_currency(@account.balance)}
+            Saldo inicial: {format_currency(@account.balance, @account.currency)}
           </span>
         </div>
 
@@ -567,11 +594,17 @@ defmodule CashLensWeb.AccountLive.Index do
     # Section totals are in BRL (CL-112); the cards keep each account's own
     # number. No rate query when every account is in BRL. Closed accounts count
     # in the totals too (CL-120), so their currencies need rates as well.
+    # The rate details (CL-113) serve the cards' captions and the totals' notes;
+    # the plain rates are cut from them so nothing is read twice.
     currencies = Enum.map(all_bank_accounts ++ all_investment_accounts, & &1.currency)
-    rates = ExchangeRates.rates_for(user, currencies)
+    rate_details = ExchangeRates.rate_details_for(user, currencies)
+    rates = ExchangeRates.rates_of(rate_details)
     ExchangeRates.warn_missing(currencies, rates)
 
     socket
+    |> assign(:rate_details, rate_details)
+    |> assign(:bank_currencies, Enum.map(all_bank_accounts, & &1.currency))
+    |> assign(:investment_currencies, Enum.map(all_investment_accounts, & &1.currency))
     |> assign(:current_balances, current_balances)
     |> assign(:closed_nonzero_accounts, closed_nonzero_accounts(accounts, current_balances))
     |> assign(:bank_accounts, bank_accounts)

@@ -87,6 +87,7 @@ defmodule CashLensWeb do
       # Core UI components
       import CashLensWeb.CoreComponents
       import CashLensWeb.Formatters
+      import CashLensWeb.CurrencyComponents
 
       # Common modules used in templates
       alias CashLensWeb.Layouts

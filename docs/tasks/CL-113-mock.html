@@ -1,0 +1,514 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CL-113 — Exibição de contas em moeda estrangeira</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+</head>
+<body class="bg-slate-100 text-slate-900 min-h-screen p-6">
+  <div class="max-w-6xl mx-auto space-y-8">
+    <header class="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div>
+        <div class="flex items-center gap-2">
+          <span class="px-2 py-0.5 text-[11px] font-black uppercase tracking-wider bg-blue-100 text-blue-700 rounded">CL-113</span>
+          <h1 class="text-xl font-black tracking-tight">Contas em moeda estrangeira na interface</h1>
+        </div>
+        <p class="text-xs text-slate-500 mt-1">
+          Saldos em US$ / €, equivalente em R$ com cotação e data, e avisos de conversão nos totais. Use os botões para ver cada estado de cotação.
+        </p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2" id="rate-state-buttons">
+        <button data-state="ok" type="button" class="state-btn px-3 py-1.5 text-xs font-bold rounded-xl">Com cotação (USD e EUR)</button>
+        <button data-state="mixed" type="button" class="state-btn px-3 py-1.5 text-xs font-bold rounded-xl">Misto (USD com, EUR sem)</button>
+        <button data-state="none" type="button" class="state-btn px-3 py-1.5 text-xs font-bold rounded-xl">Sem cotação (USD e EUR)</button>
+      </div>
+    </header>
+
+    <!-- SECTION 1: DECIDED VISUAL QUESTION (A vs B) -->
+    <section id="section-question" class="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-5">
+      <div class="border-b border-slate-200 pb-3">
+        <span class="text-[11px] font-black uppercase tracking-wider text-emerald-700">Decidido — Opção A (Heitor, 10/12/2026)</span>
+        <h2 class="text-lg font-black mt-0.5">1. Como mostrar o saldo na moeda da conta + equivalente em R$ e cotação</h2>
+        <p class="text-xs text-slate-500 mt-1">
+          Opção A (empilhado compacto) foi escolhida. A Opção B fica apenas como referência e não será implementada.
+        </p>
+      </div>
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div class="space-y-3">
+          <span class="inline-flex text-xs font-black uppercase tracking-wider text-blue-700 bg-blue-50 border border-blue-200 px-2.5 py-1 rounded-lg">Opção A — Empilhado compacto (escolhida)</span>
+          <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+            <h3 class="font-bold text-sm flex items-center gap-2">Wise Dólar <span class="px-1.5 py-0.5 text-[10px] font-black uppercase rounded bg-emerald-100 text-emerald-800">USD</span></h3>
+            <span class="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block mt-3">Saldo Atual</span>
+            <div class="text-2xl font-black font-mono">US$ 1.250,00</div>
+            <div class="text-xs text-slate-500 mt-0.5" data-caption="P" data-cur="USD" data-amount="1250"></div>
+          </div>
+        </div>
+        <div class="space-y-3 opacity-60">
+          <span class="inline-flex text-xs font-black uppercase tracking-wider text-slate-700 bg-slate-100 border border-slate-200 px-2.5 py-1 rounded-lg">Opção B — Pílula lateral (descartada)</span>
+          <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+            <h3 class="font-bold text-sm flex items-center gap-2">Wise Dólar <span class="px-1.5 py-0.5 text-[10px] font-black uppercase rounded bg-emerald-100 text-emerald-800">USD</span></h3>
+            <span class="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block mt-3">Saldo Atual</span>
+            <div class="flex items-baseline justify-between gap-2">
+              <div class="text-2xl font-black font-mono">US$ 1.250,00</div>
+              <span class="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-700 text-xs font-bold font-mono">≈ R$ 6.662,50</span>
+            </div>
+            <div class="pt-2 mt-3 border-t border-slate-100 text-[11px] text-slate-400">Cotação: 1 USD = R$ 5,33 (27/11/2026)</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 2: SCREENS -->
+    <section class="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
+      <div class="border-b border-slate-200 bg-slate-50 px-6 pt-4 flex flex-wrap gap-2">
+        <button data-tab="accounts" class="tab-btn">Contas (/accounts)</button>
+        <button data-tab="account-show" class="tab-btn">Detalhe (/accounts/:id)</button>
+        <button data-tab="account-form" class="tab-btn">Formulário da Conta</button>
+        <button data-tab="dashboard" class="tab-btn">Dashboard (/)</button>
+        <button data-tab="balances" class="tab-btn">Saldos (/balances)</button>
+        <button data-tab="transactions" class="tab-btn">Extrato (/transactions)</button>
+        <button data-tab="forecast" class="tab-btn">Mês & Previsão</button>
+      </div>
+
+      <div class="p-6">
+        <!-- TAB: /accounts -->
+        <div id="tab-accounts" class="tab-panel space-y-8">
+          <div class="space-y-3">
+            <div class="flex items-start justify-between gap-4">
+              <h3 class="text-xs font-black uppercase tracking-wider">Contas Bancárias e Carteiras (3)</h3>
+              <div class="text-right" id="bank-accounts-total">
+                <span class="text-xs font-bold text-slate-500">Saldo Total: <strong id="bank-total-val" class="text-blue-600 font-black text-sm font-mono"></strong></span>
+                <span id="bank-total-note" class="block text-[11px]"></span>
+              </div>
+            </div>
+            <div id="bank-cards" class="grid grid-cols-1 md:grid-cols-3 gap-4"></div>
+          </div>
+          <div class="space-y-3">
+            <div class="flex items-start justify-between gap-4">
+              <h3 class="text-xs font-black uppercase tracking-wider">Investimentos (1)</h3>
+              <div class="text-right" id="investment-accounts-total">
+                <span class="text-xs font-bold text-slate-500">Saldo Total: <strong class="text-blue-600 font-black text-sm font-mono">R$ 50.000,00</strong></span>
+                <span class="block text-[11px] text-slate-400 italic">(só contas em BRL — nenhuma nota)</span>
+              </div>
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div class="rounded-2xl border border-slate-200 p-4">
+                <h4 class="font-bold text-sm">XP Investimentos</h4>
+                <span class="text-[10px] font-semibold text-slate-400 uppercase block mt-3">Saldo Atual</span>
+                <div class="text-xl font-black font-mono">R$ 50.000,00</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Update balance modal -->
+          <div class="border-t border-slate-200 pt-5">
+            <h4 class="text-xs font-black uppercase tracking-wider text-slate-500 mb-3">Modal "Atualizar com Rendimentos" (conta Wise Dólar)</h4>
+            <div class="max-w-md bg-white border border-slate-300 rounded-2xl shadow-lg p-5 space-y-3">
+              <h5 class="font-black text-sm">Atualizar com Rendimentos — Wise Dólar</h5>
+              <p class="text-xs text-slate-500">Saldo atual: <strong class="font-mono text-slate-800">US$ 1.250,00</strong></p>
+              <div>
+                <label class="block text-xs font-bold mb-1">Novo saldo atual <span class="ml-1 px-1.5 py-0.5 text-[10px] font-black rounded bg-slate-200 text-slate-700">USD</span></label>
+                <input type="text" value="1262.40" readonly class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono" />
+              </div>
+              <p class="text-xs text-slate-500">Rendimento: <strong class="font-mono text-emerald-600">US$ 12,40</strong></p>
+              <div class="flex justify-end gap-2"><button class="px-3 py-1.5 text-xs rounded-lg bg-slate-100">Cancelar</button><button class="px-3 py-1.5 text-xs rounded-lg bg-blue-600 text-white font-bold">Salvar</button></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB: /accounts/:id -->
+        <div id="tab-account-show" class="tab-panel hidden space-y-4">
+          <div class="flex items-center gap-3">
+            <div class="w-11 h-11 rounded-xl bg-emerald-600 text-white flex items-center justify-center font-bold text-sm">WI</div>
+            <div>
+              <h3 class="font-black text-lg flex items-center gap-2">Wise Dólar <span class="px-1.5 py-0.5 text-[10px] font-black uppercase rounded bg-emerald-100 text-emerald-800">USD</span></h3>
+              <span class="text-xs text-slate-500">Wise · Conta corrente</span>
+            </div>
+          </div>
+          <dl class="grid grid-cols-1 md:grid-cols-3 gap-4 max-w-3xl">
+            <div class="border border-slate-200 rounded-xl p-4">
+              <dt class="text-[11px] font-semibold text-slate-400 uppercase">Saldo</dt>
+              <dd class="text-2xl font-black font-mono">US$ 1.250,00</dd>
+              <dd class="text-xs mt-0.5" data-caption="P" data-cur="USD" data-amount="1250"></dd>
+            </div>
+            <div class="border border-slate-200 rounded-xl p-4">
+              <dt class="text-[11px] font-semibold text-slate-400 uppercase">Saldo inicial</dt>
+              <dd class="text-lg font-bold font-mono">US$ 1.000,00</dd>
+            </div>
+            <div class="border border-slate-200 rounded-xl p-4">
+              <dt class="text-[11px] font-semibold text-slate-400 uppercase">Moeda</dt>
+              <dd class="text-lg font-bold">USD</dd>
+            </div>
+          </dl>
+        </div>
+
+        <!-- TAB: account form -->
+        <div id="tab-account-form" class="tab-panel hidden">
+          <div class="max-w-md bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-3">
+            <h4 class="text-xs font-black uppercase tracking-wider text-slate-500">Editar Conta</h4>
+            <div>
+              <label class="block text-xs font-bold mb-1">Moeda</label>
+              <select id="form-currency-select" class="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm">
+                <option value="BRL">BRL — Real (R$)</option>
+                <option value="USD" selected>USD — Dólar americano (US$)</option>
+                <option value="EUR">EUR — Euro (€)</option>
+              </select>
+              <p id="form-currency-hint" class="text-[11px] mt-1"></p>
+            </div>
+            <div>
+              <label class="block text-xs font-bold mb-1">Saldo Inicial (Base) <span class="form-currency-tag ml-1 px-1.5 py-0.5 text-[10px] font-black rounded bg-slate-200 text-slate-700"></span></label>
+              <input type="text" value="1000.00" readonly class="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-mono" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold mb-1">Saldo Atual (Ajustar) <span class="form-currency-tag ml-1 px-1.5 py-0.5 text-[10px] font-black rounded bg-slate-200 text-slate-700"></span></label>
+              <input type="text" value="1250.00" readonly class="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-mono" />
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB: dashboard -->
+        <div id="tab-dashboard" class="tab-panel hidden">
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div id="kpi-saldo-atual" class="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm h-fit">
+              <span class="text-xs font-bold uppercase tracking-wider text-slate-500">Saldo Atual</span>
+              <div id="dash-kpi-val" class="text-2xl font-black text-blue-600 mt-2 font-mono"></div>
+              <div class="text-xs text-slate-400 mt-1">Soma das contas ativas</div>
+              <div id="dash-kpi-note" class="text-xs mt-0.5"></div>
+            </div>
+            <div class="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-2">
+              <h4 class="text-xs font-black uppercase tracking-wider text-slate-500">Minhas Contas</h4>
+              <div id="dash-rows" class="space-y-2"></div>
+              <div class="pt-2 border-t border-slate-200">
+                <div class="flex items-center justify-between text-xs text-slate-500">
+                  <span>Total em Contas</span>
+                  <span id="dash-footer-val" class="font-black text-slate-900 text-sm font-mono"></span>
+                </div>
+                <div id="dash-footer-note" class="text-[11px] text-right"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB: balances -->
+        <div id="tab-balances" class="tab-panel hidden space-y-6">
+          <div class="overflow-x-auto border border-slate-200 rounded-xl">
+            <table class="w-full text-xs">
+              <thead class="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase">
+                <tr>
+                  <th class="text-left p-3">Conta</th><th class="text-left p-3">Mês</th>
+                  <th class="text-right p-3">Inicial</th><th class="text-right p-3">Entradas</th>
+                  <th class="text-right p-3">Saídas</th><th class="text-right p-3">Final</th><th class="p-3"></th>
+                </tr>
+              </thead>
+              <tbody id="bal-rows"></tbody>
+              <tfoot id="balances-totals-row" class="bg-blue-50/50 border-t-2 border-slate-200 font-black">
+                <tr>
+                  <td class="p-3 uppercase text-[11px]" colspan="2">Total (3 contas)</td>
+                  <td id="bal-tot-initial" class="p-3 text-right font-mono"></td>
+                  <td id="bal-tot-income" class="p-3 text-right font-mono text-emerald-600"></td>
+                  <td id="bal-tot-expenses" class="p-3 text-right font-mono text-rose-600"></td>
+                  <td id="bal-tot-final" class="p-3 text-right font-mono text-blue-700"></td>
+                  <td></td>
+                </tr>
+                <tr><td colspan="7" id="bal-tot-note" class="px-3 pb-3 text-[11px] font-normal text-right"></td></tr>
+              </tfoot>
+            </table>
+          </div>
+
+          <div>
+            <h4 class="text-xs font-black uppercase tracking-wider text-slate-500 mb-3">Modal "Ajustar Saldo Final" (Wise Dólar · nov/2026)</h4>
+            <div class="max-w-md bg-white border border-slate-300 rounded-2xl shadow-lg p-5 space-y-3">
+              <h5 class="font-black text-sm">Ajustar Saldo Final — Wise Dólar</h5>
+              <p class="text-xs text-slate-500">Saldo calculado: <strong class="font-mono text-slate-800">US$ 1.250,00</strong></p>
+              <div>
+                <label class="block text-xs font-bold mb-1">Saldo real <span class="ml-1 px-1.5 py-0.5 text-[10px] font-black rounded bg-slate-200 text-slate-700">USD</span></label>
+                <input type="text" value="1300.00" readonly class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono" />
+              </div>
+              <p class="text-xs text-slate-500">Diferença a lançar: <strong class="font-mono text-emerald-600">US$ 50,00</strong></p>
+              <div class="flex justify-end gap-2"><button class="px-3 py-1.5 text-xs rounded-lg bg-slate-100">Cancelar</button><button class="px-3 py-1.5 text-xs rounded-lg bg-blue-600 text-white font-bold">Ajustar</button></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB: transactions -->
+        <div id="tab-transactions" class="tab-panel hidden space-y-6">
+          <div class="border border-slate-200 rounded-xl divide-y divide-slate-100 text-sm">
+            <div class="p-3 flex items-center justify-between">
+              <div><p class="font-bold">Supermercado</p><p class="text-xs text-slate-400">Nubank · 25/11/2026</p></div>
+              <span class="font-bold font-mono text-rose-600">R$ -320,00</span>
+            </div>
+            <div class="p-3 flex items-center justify-between">
+              <div><p class="font-bold">Amazon.com</p><p class="text-xs text-slate-400">Wise Dólar · 26/11/2026</p></div>
+              <span class="font-bold font-mono text-rose-600">US$ -45,00</span>
+            </div>
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <div class="bg-white border border-slate-300 rounded-2xl shadow-lg p-5 text-xs space-y-1 h-fit">
+              <span class="font-black uppercase tracking-wider text-slate-500">Detalhe do Lançamento (modal)</span>
+              <p class="font-bold text-sm text-slate-800">Amazon.com · Wise Dólar</p>
+              <p class="text-base font-black font-mono text-rose-600">US$ -45,00</p>
+              <p data-caption="X" data-cur="USD" data-amount="-45"></p>
+            </div>
+            <div class="bg-white border border-slate-300 rounded-2xl shadow-lg p-5 space-y-3">
+              <span class="text-xs font-black uppercase tracking-wider text-slate-500">Novo Lançamento (modal)</span>
+              <div>
+                <label class="block text-xs font-bold mb-1">Conta</label>
+                <select id="tx-account-select" class="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm">
+                  <option value="">Selecione…</option>
+                  <option value="BRL">Nubank</option>
+                  <option value="USD" selected>Wise Dólar</option>
+                  <option value="EUR">N26 Euro</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs font-bold mb-1">Valor <span id="tx-currency-tag" class="ml-1 px-1.5 py-0.5 text-[10px] font-black rounded bg-slate-200 text-slate-700">USD</span></label>
+                <input type="text" value="-45.00" readonly class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono" />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB: month & forecast -->
+        <div id="tab-forecast" class="tab-panel hidden">
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div class="border border-slate-200 rounded-xl p-4">
+              <span class="text-[11px] font-black uppercase text-slate-400">/months/2026/11 — Saldo Inicial</span>
+              <div id="month-open-val" class="text-xl font-black font-mono mt-1"></div>
+              <p class="month-note text-[11px] mt-1"></p>
+            </div>
+            <div class="border border-slate-200 rounded-xl p-4">
+              <span class="text-[11px] font-black uppercase text-slate-400">/months/2026/11 — Saldo Final</span>
+              <div id="month-final-val" class="text-xl font-black font-mono mt-1"></div>
+              <p class="month-note text-[11px] mt-1"></p>
+            </div>
+            <div class="border border-slate-200 rounded-xl p-4">
+              <span class="text-[11px] font-black uppercase text-slate-400">/forecast — Saldo Atual em Contas</span>
+              <div id="forecast-val" class="text-xl font-black font-mono mt-1"></div>
+              <p class="month-note text-[11px] mt-1"></p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    (function () {
+      var DATE = "27/11/2026";
+      var ALL_RATES = { USD: 5.33, EUR: 6.20 };
+      var SYMBOLS = { BRL: "R$", USD: "US$", EUR: "€" };
+      var rates = {};
+
+      var ACCOUNTS = [
+        { name: "Nubank", ini: "NU", color: "bg-purple-700", cur: "BRL", balance: 10000, initial: 9000, income: 2000, expenses: -1000, base: 2500, group: null },
+        { name: "Wise Dólar", ini: "WI", color: "bg-emerald-600", cur: "USD", balance: 1250, initial: 1000, income: 300, expenses: -50, base: 1000, group: "Viagem" },
+        { name: "N26 Euro", ini: "N2", color: "bg-sky-600", cur: "EUR", balance: 400, initial: 400, income: 0, expenses: 0, base: 400, group: "Viagem" }
+      ];
+      var INVEST_BRL = 50000;
+
+      function num(n) {
+        return new Intl.NumberFormat("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n);
+      }
+      // format_currency/2: symbol, space, then signed number (US$ -45,00)
+      function fmt(amount, cur) {
+        return SYMBOLS[cur] + " " + (amount < 0 ? "-" : "") + num(Math.abs(amount));
+      }
+      function rateCaption(cur) {
+        return "1 " + cur + " = R$ " + num(rates[cur]) + " (" + DATE + ")";
+      }
+      function toBRL(amount, cur) {
+        if (cur === "BRL") return amount;
+        return rates[cur] ? amount * rates[cur] : null;
+      }
+      function split(currencies) {
+        var uniq = Array.from(new Set(currencies.filter(function (c) { return c !== "BRL"; }))).sort();
+        return {
+          converted: uniq.filter(function (c) { return rates[c]; }),
+          missing: uniq.filter(function (c) { return !rates[c]; })
+        };
+      }
+      // conversion_note/2 — rows T1–T3
+      function conversionNote(currencies) {
+        var s = split(currencies);
+        if (!s.converted.length && !s.missing.length) return null;
+        var parts = [];
+        if (s.converted.length) parts.push("inclui conversão: " + s.converted.map(rateCaption).join(", "));
+        if (s.missing.length) parts.push("sem cotação: " + s.missing.join(", ") + " (fora do total)");
+        return { text: "em R$ · " + parts.join(" · "), amber: s.missing.length > 0 };
+      }
+      // conversion_note_short/2 — rows G1–G3
+      function conversionNoteShort(currencies) {
+        var s = split(currencies);
+        if (!s.converted.length && !s.missing.length) return null;
+        var parts = [];
+        if (s.converted.length) parts.push("inclui conversão");
+        if (s.missing.length) parts.push("sem cotação: " + s.missing.join(", "));
+        return { text: "(em R$, " + parts.join(" · ") + ")", amber: s.missing.length > 0 };
+      }
+      function setNote(el, note) {
+        if (!note) { el.textContent = ""; return; }
+        el.textContent = note.text;
+        el.classList.remove("text-slate-400", "text-amber-700", "font-semibold");
+        if (note.amber) { el.classList.add("text-amber-700", "font-semibold"); } else { el.classList.add("text-slate-400"); }
+      }
+      // P, R, X captions for one account/transaction
+      function caption(kind, cur, amount) {
+        var has = !!rates[cur];
+        if (kind === "P") return has ? { text: "≈ " + fmt(amount * rates[cur], "BRL") + " · " + rateCaption(cur) } : { text: "Cotação indisponível — fora dos totais em R$", amber: true };
+        if (kind === "R") return has ? { text: "≈ " + fmt(amount * rates[cur], "BRL") } : { text: "sem cotação", amber: true };
+        if (kind === "X") return has ? { text: "Equivalente atual: ≈ " + fmt(amount * rates[cur], "BRL") + " · " + rateCaption(cur) } : { text: "Equivalente atual: sem cotação de " + cur, amber: true };
+      }
+      function badge(cur, size) {
+        if (cur === "BRL") return "";
+        var color = cur === "USD" ? "bg-emerald-100 text-emerald-800" : "bg-sky-100 text-sky-800";
+        return ' <span class="px-1.5 py-0.5 ' + (size || "text-[9px]") + ' font-black uppercase rounded ' + color + '">' + cur + "</span>";
+      }
+      function sumBRL(list, field) {
+        return list.reduce(function (acc, a) { var v = toBRL(a[field], a.cur); return acc + (v === null ? 0 : v); }, 0);
+      }
+      function cls(note) { return note && note.amber ? "text-amber-700 font-semibold" : "text-slate-500"; }
+
+      function render() {
+        var currencies = ACCOUNTS.map(function (a) { return a.cur; });
+        var totalNote = conversionNote(currencies);
+
+        // static captions (P / X elements in the page)
+        document.querySelectorAll("[data-caption]").forEach(function (el) {
+          var c = caption(el.getAttribute("data-caption"), el.getAttribute("data-cur"), parseFloat(el.getAttribute("data-amount")));
+          el.textContent = c.text;
+          el.classList.remove("text-slate-500", "text-amber-700", "font-semibold");
+          (c.amber ? ["text-amber-700", "font-semibold"] : ["text-slate-500"]).forEach(function (k) { el.classList.add(k); });
+        });
+
+        // /accounts cards and section total
+        document.getElementById("bank-cards").innerHTML = ACCOUNTS.map(function (a) {
+          var sub = "";
+          if (a.cur !== "BRL") {
+            var c = caption("P", a.cur, a.balance);
+            sub = '<div class="text-[11px] mt-0.5 ' + cls(c) + '">' + c.text + "</div>";
+          }
+          return '<div class="rounded-2xl border border-slate-200 p-4 space-y-3">' +
+            '<div class="flex items-center gap-2.5"><div class="w-9 h-9 rounded-lg ' + a.color + ' text-white flex items-center justify-center font-bold text-xs">' + a.ini + "</div>" +
+            '<h4 class="font-bold text-sm">' + a.name + badge(a.cur) + "</h4></div>" +
+            '<div><span class="text-[10px] font-semibold text-slate-400 uppercase block">Saldo Atual</span>' +
+            '<div class="text-xl font-black font-mono">' + fmt(a.balance, a.cur) + "</div>" + sub +
+            '<span class="text-[11px] text-slate-400 block">Saldo inicial: ' + fmt(a.base, a.cur) + "</span>" +
+            (a.cur === "USD" ? '<button class="mt-2 text-[11px] font-bold text-blue-600">Atualizar com Rendimentos</button>' : "") +
+            "</div></div>";
+        }).join("");
+        document.getElementById("bank-total-val").textContent = fmt(sumBRL(ACCOUNTS, "balance"), "BRL");
+        setNote(document.getElementById("bank-total-note"), totalNote);
+
+        // dashboard
+        var allBRL = sumBRL(ACCOUNTS, "balance") + INVEST_BRL;
+        document.getElementById("dash-kpi-val").textContent = fmt(allBRL, "BRL");
+        setNote(document.getElementById("dash-kpi-note"), totalNote);
+        document.getElementById("dash-footer-val").textContent = fmt(allBRL, "BRL");
+        setNote(document.getElementById("dash-footer-note"), totalNote);
+
+        var group = ACCOUNTS.filter(function (a) { return a.group === "Viagem"; });
+        var gNote = conversionNoteShort(group.map(function (a) { return a.cur; }));
+        var rowsHtml = '<div class="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-slate-200"><span class="text-sm font-bold">Nubank</span><span class="text-sm font-extrabold font-mono">R$ 10.000,00</span></div>' +
+          '<div class="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-slate-200"><span class="text-sm font-bold">XP Investimentos</span><span class="text-sm font-extrabold font-mono">R$ 50.000,00</span></div>' +
+          '<div id="account-group-row-viagem" class="p-2.5 rounded-xl bg-blue-50/60 border border-blue-200">' +
+          '<div class="flex items-center justify-between"><div><span class="text-sm font-bold">Viagem</span> <span class="text-[11px] text-slate-500">(2 contas)</span>' +
+          '<div class="text-[11px] ' + cls(gNote) + '">' + gNote.text + "</div></div>" +
+          '<span class="text-sm font-extrabold font-mono">' + fmt(sumBRL(group, "balance"), "BRL") + "</span></div>" +
+          '<div class="mt-2 pl-3 space-y-1.5 border-l-2 border-blue-200">' +
+          group.map(function (a) {
+            var c = caption("R", a.cur, a.balance);
+            return '<div class="flex items-center justify-between"><span class="text-xs font-bold">' + a.name + badge(a.cur) + "</span>" +
+              '<div class="text-right"><div class="text-xs font-extrabold font-mono">' + fmt(a.balance, a.cur) + "</div>" +
+              '<div class="text-[11px] ' + cls(c) + '">' + c.text + "</div></div></div>";
+          }).join("") + "</div></div>";
+        document.getElementById("dash-rows").innerHTML = rowsHtml;
+
+        // balances
+        document.getElementById("bal-rows").innerHTML = ACCOUNTS.map(function (a) {
+          var sub = "";
+          if (a.cur !== "BRL") {
+            var c = caption("R", a.cur, a.balance);
+            sub = '<div class="text-[10px] font-normal ' + cls(c) + '">' + c.text + "</div>";
+          }
+          return '<tr class="border-b border-slate-100"><td class="p-3 font-bold">' + a.name + badge(a.cur) + "</td>" +
+            '<td class="p-3">nov / 2026</td>' +
+            '<td class="p-3 text-right font-mono">' + fmt(a.initial, a.cur) + "</td>" +
+            '<td class="p-3 text-right font-mono text-emerald-600">' + fmt(a.income, a.cur) + "</td>" +
+            '<td class="p-3 text-right font-mono text-rose-600">' + fmt(a.expenses, a.cur) + "</td>" +
+            '<td class="p-3 text-right font-black font-mono"><div>' + fmt(a.balance, a.cur) + "</div>" + sub + "</td>" +
+            '<td class="p-3 text-right">' + (a.cur === "USD" ? '<button class="text-[11px] font-bold text-blue-600">Ajustar</button>' : "") + "</td></tr>";
+        }).join("");
+        document.getElementById("bal-tot-initial").textContent = fmt(sumBRL(ACCOUNTS, "initial"), "BRL");
+        document.getElementById("bal-tot-income").textContent = fmt(sumBRL(ACCOUNTS, "income"), "BRL");
+        document.getElementById("bal-tot-expenses").textContent = fmt(sumBRL(ACCOUNTS, "expenses"), "BRL");
+        document.getElementById("bal-tot-final").textContent = fmt(sumBRL(ACCOUNTS, "balance"), "BRL");
+        setNote(document.getElementById("bal-tot-note"), totalNote);
+
+        // month & forecast
+        document.getElementById("month-open-val").textContent = fmt(sumBRL(ACCOUNTS, "initial") + INVEST_BRL, "BRL");
+        document.getElementById("month-final-val").textContent = fmt(allBRL, "BRL");
+        document.getElementById("forecast-val").textContent = fmt(allBRL, "BRL");
+        document.querySelectorAll(".month-note").forEach(function (el) { setNote(el, totalNote); });
+
+        renderFormHint();
+      }
+
+      // account form hint — rows F1–F3, and the tag on both balance labels
+      var formSelect = document.getElementById("form-currency-select");
+      function renderFormHint() {
+        var cur = formSelect.value;
+        var hint = document.getElementById("form-currency-hint");
+        document.querySelectorAll(".form-currency-tag").forEach(function (t) { t.textContent = cur; });
+        hint.classList.remove("text-slate-500", "text-amber-700", "font-semibold");
+        if (cur === "BRL") {
+          hint.textContent = "Conta em reais. Nenhuma conversão é aplicada.";
+          hint.classList.add("text-slate-500");
+        } else if (rates[cur]) {
+          hint.textContent = "O saldo e os lançamentos ficam em " + cur + ". Os totais em R$ usam " + rateCaption(cur) + ".";
+          hint.classList.add("text-slate-500");
+        } else {
+          hint.textContent = "O saldo e os lançamentos ficam em " + cur + ". Ainda não há cotação de " + cur + " — a conta fica fora dos totais em R$.";
+          hint.classList.add("text-amber-700", "font-semibold");
+        }
+      }
+      formSelect.addEventListener("change", renderFormHint);
+
+      var txSelect = document.getElementById("tx-account-select");
+      txSelect.addEventListener("change", function () {
+        document.getElementById("tx-currency-tag").textContent = txSelect.value || "BRL";
+      });
+
+      function setState(state) {
+        rates = {};
+        if (state === "ok") { rates = { USD: ALL_RATES.USD, EUR: ALL_RATES.EUR }; }
+        if (state === "mixed") { rates = { USD: ALL_RATES.USD }; }
+        document.querySelectorAll(".state-btn").forEach(function (b) {
+          var active = b.getAttribute("data-state") === state;
+          b.className = "state-btn px-3 py-1.5 text-xs font-bold rounded-xl " +
+            (active ? (state === "ok" ? "bg-slate-900 text-white" : "bg-amber-600 text-white") : "bg-slate-100 text-slate-700 hover:bg-slate-200");
+        });
+        render();
+      }
+      document.querySelectorAll(".state-btn").forEach(function (b) {
+        b.addEventListener("click", function () { setState(b.getAttribute("data-state")); });
+      });
+
+      var TAB_ON = "tab-btn px-4 py-2 text-xs font-bold rounded-t-xl bg-white border border-b-0 border-slate-200 text-blue-600";
+      var TAB_OFF = "tab-btn px-4 py-2 text-xs font-bold rounded-t-xl text-slate-500 hover:text-slate-800";
+      var tabButtons = document.querySelectorAll(".tab-btn");
+      function showTab(target) {
+        tabButtons.forEach(function (b) { b.className = b.getAttribute("data-tab") === target ? TAB_ON : TAB_OFF; });
+        document.querySelectorAll(".tab-panel").forEach(function (p) {
+          if (p.id === "tab-" + target) { p.classList.remove("hidden"); } else { p.classList.add("hidden"); }
+        });
+      }
+      tabButtons.forEach(function (b) { b.addEventListener("click", function () { showTab(b.getAttribute("data-tab")); }); });
+
+      showTab("accounts");
+      setState("ok");
+    })();
+  </script>
+</body>
+</html>

@@ -16,6 +16,8 @@ defmodule CashLensWeb.AccountLive.FormComponent do
 
   alias CashLens.Accounting
   alias CashLens.Accounts
+  alias CashLens.Accounts.Account
+  alias CashLens.ExchangeRates
   alias CashLens.Transactions.AmountInput
 
   # pt-BR money inputs, parsed before the cast (CL-114).
@@ -78,6 +80,10 @@ defmodule CashLensWeb.AccountLive.FormComponent do
      |> assign(assigns)
      |> assign(:parser_options, @parser_options)
      |> assign(:currency_options, @currency_options)
+     |> assign(
+       :rate_details,
+       ExchangeRates.rate_details_for(assigns.current_user, Account.supported_currencies())
+     )
      |> assign(:color_presets, @color_presets)
      |> assign(:link_candidates, Accounts.link_candidates(assigns.current_user, account))
      |> assign(:current_balance_on_load, current_balance)
@@ -197,15 +203,36 @@ defmodule CashLensWeb.AccountLive.FormComponent do
               label="Moeda"
               options={@currency_options}
             />
+            <p
+              id="account-currency-hint"
+              class={[
+                "text-[11px] -mt-3 mb-4 px-1",
+                if(currency_missing_rate?(@form, @rate_details),
+                  do: "text-warning font-semibold",
+                  else: "opacity-60"
+                )
+              ]}
+            >
+              {currency_form_hint(
+                form_currency(@form),
+                Map.get(@rate_details, form_currency(@form))
+              )}
+            </p>
           </div>
 
-          <.input field={@form[:balance]} type="money" label="Saldo Inicial (Base)" />
+          <.input
+            field={@form[:balance]}
+            type="money"
+            label="Saldo Inicial (Base)"
+            currency={form_currency(@form)}
+          />
 
           <div :if={@action == :edit} class="mb-4">
             <.input
               field={@form[:current_balance]}
               type="money"
               label="Saldo Atual (Ajustar)"
+              currency={form_currency(@form)}
               value={@current_balance_value}
               phx-debounce="blur"
             />
@@ -317,6 +344,19 @@ defmodule CashLensWeb.AccountLive.FormComponent do
   defp filled?(value), do: is_binary(value) and value != ""
 
   defp credit_card?(form), do: form[:is_credit_card].value in [true, "true"]
+
+  # The currency the form currently holds (CL-113), BRL when none was picked.
+  defp form_currency(form) do
+    case form[:currency].value do
+      currency when currency in [nil, ""] -> "BRL"
+      currency -> currency
+    end
+  end
+
+  defp currency_missing_rate?(form, rate_details) do
+    currency = form_currency(form)
+    currency != "BRL" and not Map.has_key?(rate_details, currency)
+  end
 
   @impl true
   def handle_event("validate", %{"account" => account_params}, socket) do
