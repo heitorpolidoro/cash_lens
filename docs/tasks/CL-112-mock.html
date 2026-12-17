@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>CL-112 — Moeda na conta com cotação automática para BRL</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+</head>
+<body class="min-h-screen bg-slate-50 font-sans text-slate-800">
+  <div class="mx-auto max-w-4xl space-y-8 p-4 md:p-8">
+
+    <header class="space-y-2 border-b border-slate-200 pb-4">
+      <span class="rounded-lg bg-blue-100 px-2.5 py-1 text-xs font-black uppercase text-blue-800">CL-112 Mock</span>
+      <h1 class="text-2xl font-black text-slate-900">Moeda na conta (ex. USD) com cotação automática para BRL</h1>
+      <p class="text-sm text-slate-600">
+        A única mudança visível desta task é o campo <b>Moeda</b> no formulário de conta.
+        Os totais passam a somar a conta estrangeira convertida para BRL, mas cada valor
+        por conta continua exibido como hoje — a exibição em US$ e o equivalente em reais são a CL-113.
+      </p>
+    </header>
+
+    <!-- 1. Account form -->
+    <section class="space-y-3">
+      <h2 class="text-base font-bold text-slate-900">1. Formulário de conta (<code>/accounts/new</code>, <code>/accounts/:id/edit</code>)</h2>
+      <p class="text-xs text-slate-500">Campo novo: <b>Moeda</b>, logo acima de "Saldo Inicial (Base)". Sem texto de ajuda e sem etiqueta de moeda nos campos de saldo.</p>
+
+      <div class="mx-auto max-w-xl space-y-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+        <h3 class="border-b border-slate-100 pb-3 text-lg font-black text-slate-800">Nova Conta</h3>
+
+        <div>
+          <label class="mb-1 block text-sm font-semibold text-slate-700">Nome da Conta</label>
+          <input type="text" value="Wise USD" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+        </div>
+        <div>
+          <label class="mb-1 block text-sm font-semibold text-slate-700">Instituição / Banco</label>
+          <input type="text" value="Wise" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+        </div>
+
+        <div class="rounded-lg ring-2 ring-blue-300 ring-offset-4">
+          <label for="acc-currency" class="mb-1 block text-sm font-semibold text-slate-700">Moeda</label>
+          <select id="acc-currency" class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm">
+            <option value="BRL" selected>BRL — Real (R$)</option>
+            <option value="USD">USD — Dólar americano (US$)</option>
+            <option value="EUR">EUR — Euro (€)</option>
+          </select>
+        </div>
+
+        <div>
+          <label class="mb-1 block text-sm font-semibold text-slate-700">Saldo Inicial (Base)</label>
+          <input type="number" id="acc-balance" value="100.00" step="any" class="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm" />
+        </div>
+
+        <div class="flex flex-wrap gap-4 pt-1 text-sm text-slate-700">
+          <label class="flex items-center gap-1.5"><input type="checkbox" checked /> Aceita importação de extratos?</label>
+          <label class="flex items-center gap-1.5"><input type="checkbox" id="acc-investment" /> Esta conta é um investimento</label>
+        </div>
+
+        <div class="flex justify-end gap-2 border-t border-slate-100 pt-3">
+          <button type="button" class="rounded-lg px-4 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-100">Cancelar</button>
+          <button type="button" id="save-btn" class="rounded-lg bg-blue-600 px-4 py-2 text-sm font-bold text-white hover:bg-blue-700">Salvar</button>
+        </div>
+        <p id="save-result" class="hidden text-xs text-emerald-700"></p>
+      </div>
+    </section>
+
+    <!-- 2. Accounts screen totals -->
+    <section class="space-y-3">
+      <h2 class="text-base font-bold text-slate-900">2. Tela de contas (<code>/accounts</code>) — "Saldo Total" de cada seção</h2>
+      <p class="text-xs text-slate-500">
+        Exemplo: Nubank (BRL) com R$ 1.000,00 e a conta acima, cotação USD 5,00 / EUR 6,00.
+        O cartão da conta continua mostrando o número cru (como hoje); só o total da seção converte.
+      </p>
+
+      <div class="space-y-4 rounded-2xl border border-slate-200 bg-white p-5">
+        <div class="flex items-center justify-between">
+          <h3 class="text-xs font-black uppercase tracking-wider">Contas Bancárias e Carteiras (<span id="bank-count">2</span>)</h3>
+          <span class="text-xs font-bold text-slate-500">Saldo Total: <strong class="font-mono text-sm font-black text-blue-700" id="bank-total">R$ 1.000,00</strong></span>
+        </div>
+        <div class="grid grid-cols-1 gap-3 md:grid-cols-2" id="bank-cards"></div>
+
+        <div id="inv-section" class="hidden space-y-3 border-t border-slate-100 pt-4">
+          <div class="flex items-center justify-between">
+            <h3 class="text-xs font-black uppercase tracking-wider">Investimentos (1)</h3>
+            <span class="text-xs font-bold text-slate-500">Saldo Total: <strong class="font-mono text-sm font-black text-blue-700" id="inv-total"></strong></span>
+          </div>
+          <div class="grid grid-cols-1 gap-3 md:grid-cols-2" id="inv-cards"></div>
+        </div>
+
+        <label class="flex items-center gap-2 border-t border-slate-100 pt-3 text-xs text-slate-600">
+          <input type="checkbox" id="no-rate" /> Simular "sem cotação armazenada" (a conta estrangeira fica fora do total; um aviso vai para o log)
+        </label>
+      </div>
+    </section>
+
+    <!-- 3. Other totals -->
+    <section class="space-y-3">
+      <h2 class="text-base font-bold text-slate-900">3. Outros totais que convertem (sem mudança visual)</h2>
+      <ul class="list-disc space-y-1 pl-5 text-sm text-slate-700">
+        <li>Dashboard: "Saldo Atual", saldo do mês, totais de grupos de contas vinculadas e o gráfico/histórico de saldos.</li>
+        <li>Tela de saldos: totais de caixa e de cartões.</li>
+        <li>Tela do mês: saldo inicial e final consolidados.</li>
+        <li>Previsão: saldo de partida (e por isso cada projeção e o card de falência).</li>
+      </ul>
+      <p class="text-xs text-slate-500">
+        <b>Não</b> convertem nesta task: somas de receitas/despesas/categorias feitas a partir de transações
+        (resumo mensal, quebras por categoria, ritmo de gasto). Decisão do operador: só saldos nesta task.
+      </p>
+    </section>
+  </div>
+
+  <script>
+    lucide.createIcons();
+
+    const RATES = { BRL: 1, USD: 5, EUR: 6 };
+
+    function brl(n) {
+      return "R$ " + n.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+
+    function card(name, value) {
+      return '<div class="rounded-xl border border-slate-200 p-3"><div class="text-sm font-bold">' + name +
+        '</div><div class="font-mono text-sm text-slate-700">' + brl(value) + "</div></div>";
+    }
+
+    function render() {
+      const curr = document.getElementById("acc-currency").value;
+      const bal = parseFloat(document.getElementById("acc-balance").value) || 0;
+      const isInv = document.getElementById("acc-investment").checked;
+      const noRate = document.getElementById("no-rate").checked;
+
+      const known = curr === "BRL" || !noRate;
+      const converted = known ? Math.round(bal * RATES[curr] * 100) / 100 : 0;
+
+      const nubank = card("Nubank", 1000);
+      const foreign = card("Wise " + curr, bal);
+
+      document.getElementById("bank-cards").innerHTML = isInv ? nubank : nubank + foreign;
+      document.getElementById("bank-count").textContent = isInv ? "1" : "2";
+      document.getElementById("bank-total").textContent = brl(1000 + (isInv ? 0 : converted));
+
+      const inv = document.getElementById("inv-section");
+      inv.classList.toggle("hidden", !isInv);
+      document.getElementById("inv-cards").innerHTML = isInv ? foreign : "";
+      document.getElementById("inv-total").textContent = brl(isInv ? converted : 0);
+    }
+
+    ["acc-currency", "acc-balance", "acc-investment", "no-rate"].forEach(function (id) {
+      document.getElementById(id).addEventListener("input", render);
+      document.getElementById(id).addEventListener("change", render);
+    });
+
+    document.getElementById("save-btn").addEventListener("click", function () {
+      const curr = document.getElementById("acc-currency").value;
+      const out = document.getElementById("save-result");
+      out.textContent = curr === "BRL"
+        ? "(Mesma mensagem de sucesso de hoje.)"
+        : "(Mesma mensagem de sucesso de hoje. Em segundo plano, a cotação de " + curr + " é buscada; nada novo aparece na tela.)";
+      out.classList.remove("hidden");
+    });
+
+    render();
+  </script>
+</body>
+</html>

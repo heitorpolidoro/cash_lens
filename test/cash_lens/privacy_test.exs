@@ -190,6 +190,25 @@ defmodule CashLens.PrivacyTest do
       end
     end
 
+    test "exchange rates are owned data: exported and deleted with the account", %{user: user} do
+      assert CashLens.ExchangeRates.ExchangeRate in Privacy.owned_schemas()
+
+      Repo.with_user(user.id, fn ->
+        {:ok, _} =
+          CashLens.ExchangeRates.upsert_rate(user, "USD", %{
+            rate: Decimal.new("5.00"),
+            quoted_on: ~D[2026-11-27]
+          })
+      end)
+
+      assert [%{"currency" => "USD"}] = Privacy.export(user)["exchange_rates"]
+      assert {:ok, _} = Privacy.delete_account(user, valid_user_password())
+
+      Repo.with_user(user.id, fn ->
+        assert Repo.aggregate(CashLens.ExchangeRates.ExchangeRate, :count) == 0
+      end)
+    end
+
     test "export holds the user's domain rows only", %{user: user, mine: mine, theirs: theirs} do
       data = Privacy.export(user)
       ids = Enum.map(data["categories"], & &1["id"])

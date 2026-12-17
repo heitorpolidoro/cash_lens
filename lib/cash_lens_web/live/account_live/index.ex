@@ -14,6 +14,7 @@ defmodule CashLensWeb.AccountLive.Index do
   alias CashLens.Accounts
   alias CashLens.Accounts.Account
   alias CashLens.Categories
+  alias CashLens.ExchangeRates
   alias CashLens.Transactions
   alias CashLens.Transactions.AmountInput
   alias CashLensWeb.AccountLive.FormComponent
@@ -563,14 +564,21 @@ defmodule CashLensWeb.AccountLive.Index do
       |> Enum.filter(& &1.is_credit_card)
       |> visible_accounts(show_closed)
 
+    # Section totals are in BRL (CL-112); the cards keep each account's own
+    # number. No rate query when every account is in BRL. Closed accounts count
+    # in the totals too (CL-120), so their currencies need rates as well.
+    currencies = Enum.map(all_bank_accounts ++ all_investment_accounts, & &1.currency)
+    rates = ExchangeRates.rates_for(user, currencies)
+    ExchangeRates.warn_missing(currencies, rates)
+
     socket
     |> assign(:current_balances, current_balances)
     |> assign(:closed_nonzero_accounts, closed_nonzero_accounts(accounts, current_balances))
     |> assign(:bank_accounts, bank_accounts)
     |> assign(:investment_accounts, investment_accounts)
     |> assign(:credit_cards, credit_cards)
-    |> assign(:bank_total, bank_total(all_bank_accounts, current_balances))
-    |> assign(:investment_total, bank_total(all_investment_accounts, current_balances))
+    |> assign(:bank_total, bank_total(all_bank_accounts, current_balances, rates))
+    |> assign(:investment_total, bank_total(all_investment_accounts, current_balances, rates))
   end
 
   # Closed accounts still holding money, which closing now refuses (CL-119):
@@ -591,10 +599,11 @@ defmodule CashLensWeb.AccountLive.Index do
   defp visible_accounts(accounts, true), do: accounts
   defp visible_accounts(accounts, false), do: Enum.reject(accounts, & &1.is_closed)
 
-  defp bank_total(bank_accounts, current_balances) do
-    Enum.reduce(bank_accounts, Decimal.new("0"), fn account, total ->
-      Decimal.add(total, current_balance(current_balances, account) || Decimal.new("0"))
-    end)
+  # Open and closed accounts alike (CL-120), each converted to BRL (CL-112).
+  defp bank_total(bank_accounts, current_balances, rates) do
+    bank_accounts
+    |> Enum.map(&{current_balance(current_balances, &1) || Decimal.new("0"), &1.currency})
+    |> ExchangeRates.sum_in_brl(rates, warn: false)
   end
 
   @impl true

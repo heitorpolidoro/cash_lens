@@ -9,7 +9,9 @@ defmodule CashLens.Accounts do
   alias CashLens.Repo
 
   alias CashLens.Accounts.Account
+  alias CashLens.ExchangeRates
   alias CashLens.Users.User
+  alias CashLens.Workers.RefreshExchangeRatesWorker
 
   @doc """
   Returns the list of the user's accounts.
@@ -138,12 +140,33 @@ defmodule CashLens.Accounts do
   end
 
   @doc """
-  Calculates the total balance across all accounts.
+  Calculates the total balance across all accounts, in BRL: each account's
+  balance is converted at the latest stored rate of its currency, and a
+  currency without a rate is left out (`CashLens.ExchangeRates`).
   """
   def get_total_balance(%User{} = user) do
+    sums =
+      Account
+      |> Ownership.scope(user)
+      |> group_by([a], a.currency)
+      |> select([a], {sum(a.balance), a.currency})
+      |> Repo.all()
+
+    ExchangeRates.sum_in_brl(sums, ExchangeRates.rates_for(user, Enum.map(sums, &elem(&1, 1))))
+  end
+
+  @doc """
+  The distinct non-BRL currencies of the user's accounts, closed ones included,
+  sorted.
+  """
+  def foreign_currencies(%User{} = user) do
     Account
     |> Ownership.scope(user)
-    |> Repo.aggregate(:sum, :balance) || Decimal.new("0")
+    |> where([a], a.currency != "BRL")
+    |> distinct(true)
+    |> select([a], a.currency)
+    |> order_by([a], a.currency)
+    |> Repo.all()
   end
 
   @doc """
@@ -212,7 +235,18 @@ defmodule CashLens.Accounts do
     %Account{user_id: user.id}
     |> Account.changeset(attrs)
     |> Repo.insert()
+    |> refresh_rates_if_foreign()
   end
+
+  # An account saved in a currency other than BRL needs that currency's rate
+  # before any total can count it, so a refresh is queued right away.
+  defp refresh_rates_if_foreign({:ok, %Account{currency: currency}} = result)
+       when currency != "BRL" do
+    RefreshExchangeRatesWorker.enqueue()
+    result
+  end
+
+  defp refresh_rates_if_foreign(result), do: result
 
   @doc """
   Updates one of the user's accounts; `{:error, :not_found}` for anyone else's.
@@ -236,6 +270,7 @@ defmodule CashLens.Accounts do
         |> Account.changeset(attrs)
         |> validate_zero_balance_on_close(user, account)
         |> Repo.update()
+        |> refresh_rates_if_foreign()
     end
   end
 

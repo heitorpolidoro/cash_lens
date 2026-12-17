@@ -12,6 +12,7 @@ defmodule CashLens.Forecast do
   alias CashLens.Categories.Category
   alias CashLens.CreditCards
   alias CashLens.CreditCards.Statement
+  alias CashLens.ExchangeRates
   alias CashLens.Forecast.RecurringItem
   alias CashLens.Installments
   alias CashLens.Ownership
@@ -495,6 +496,10 @@ defmodule CashLens.Forecast do
   Projects the cash flow of non-credit-card accounts forward from today,
   applying every active recurring item's future occurrences within
   `horizon_days`.
+
+  The starting balance is the accounts' balance converted to BRL at the latest
+  stored rates (CL-112). `opts` may hand down `:accounts`, `:latest_balances`
+  and `:rates` the caller already holds.
   """
   def project(
         %User{} = user,
@@ -1028,12 +1033,19 @@ defmodule CashLens.Forecast do
 
     balances_by_account = Map.new(latest_balances, &{&1.account_id, &1.final_balance})
 
-    accounts
-    |> Enum.reject(&(&1.is_credit_card or &1.is_order_ledger))
-    |> Enum.reduce(Decimal.new("0"), fn account, acc ->
-      balance = Map.get(balances_by_account, account.id, account.balance)
-      Decimal.add(acc, balance)
-    end)
+    # Open and closed accounts alike (CL-120), each in its own currency,
+    # converted to BRL (CL-112).
+    entries =
+      accounts
+      |> Enum.reject(&(&1.is_credit_card or &1.is_order_ledger))
+      |> Enum.map(&{Map.get(balances_by_account, &1.id, &1.balance), &1.currency})
+
+    rates =
+      Keyword.get_lazy(opts, :rates, fn ->
+        ExchangeRates.rates_for(user, Enum.map(entries, &elem(&1, 1)))
+      end)
+
+    ExchangeRates.sum_in_brl(entries, rates)
   end
 
   defp with_running_balance(occurrences, starting_balance) do

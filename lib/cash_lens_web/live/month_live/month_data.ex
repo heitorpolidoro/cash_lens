@@ -14,6 +14,7 @@ defmodule CashLensWeb.MonthLive.MonthData do
   """
 
   alias CashLens.Accounting
+  alias CashLens.ExchangeRates
   alias CashLens.Transactions
 
   # `list_balances/3` is paginated; one month never has more rows than the number
@@ -216,15 +217,28 @@ defmodule CashLensWeb.MonthLive.MonthData do
 
   # Consolidated opening/closing cash position of the month. Credit-card and
   # order-ledger accounts are left out: their balance is not cash on hand.
+  # Each row is converted from its account's currency to BRL (CL-112).
   defp consolidated_balances(user, year, month) do
-    user
-    |> Accounting.list_balances(%{"year" => year, "month" => month}, 1, @balances_page_size)
-    |> Enum.reject(&(&1.account && (&1.account.is_credit_card or &1.account.is_order_ledger)))
-    |> Enum.reduce({Decimal.new(0), Decimal.new(0)}, fn balance, {opening, final} ->
-      {Decimal.add(opening, balance.initial_balance || Decimal.new(0)),
-       Decimal.add(final, balance.final_balance || Decimal.new(0))}
-    end)
+    balances =
+      user
+      |> Accounting.list_balances(%{"year" => year, "month" => month}, 1, @balances_page_size)
+      |> Enum.reject(&(&1.account && (&1.account.is_credit_card or &1.account.is_order_ledger)))
+
+    currencies = Enum.map(balances, &balance_currency/1)
+    rates = ExchangeRates.rates_for(user, currencies)
+    ExchangeRates.warn_missing(currencies, rates)
+
+    sum = fn field ->
+      balances
+      |> Enum.map(&{Map.fetch!(&1, field), balance_currency(&1)})
+      |> ExchangeRates.sum_in_brl(rates, warn: false)
+    end
+
+    {sum.(:initial_balance), sum.(:final_balance)}
   end
+
+  defp balance_currency(%{account: %{currency: currency}}) when is_binary(currency), do: currency
+  defp balance_currency(_balance), do: "BRL"
 
   # Which arrows would break the chronological order and must render disabled.
   defp blocked_moves(base, analysis) do

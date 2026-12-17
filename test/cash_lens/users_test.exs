@@ -14,6 +14,15 @@ defmodule CashLens.UsersTest do
     assert is_nil(user.password)
   end
 
+  test "list_enabled_users/0 returns the enabled users only" do
+    enabled = user_fixture(enabled: true)
+    disabled = user_fixture(enabled: false)
+
+    ids = Enum.map(Users.list_enabled_users(), & &1.id)
+    assert enabled.id in ids
+    refute disabled.id in ids
+  end
+
   test "enabled cannot be set through registration" do
     {:ok, user} = Users.register_user(valid_user_attributes(%{enabled: true}))
     refute user.enabled

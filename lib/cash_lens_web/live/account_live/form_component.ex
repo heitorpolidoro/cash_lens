@@ -46,6 +46,16 @@ defmodule CashLensWeb.AccountLive.FormComponent do
   """
   def parser_options, do: @parser_options
 
+  # The "Moeda" select (CL-112), one entry per `Account.supported_currencies/0`.
+  @currency_options [
+    {"BRL — Real (R$)", "BRL"},
+    {"USD — Dólar americano (US$)", "USD"},
+    {"EUR — Euro (€)", "EUR"}
+  ]
+
+  @doc "The currency choices offered by the account form, in `Account.supported_currencies/0` order."
+  def currency_options, do: @currency_options
+
   @color_presets [
     {"Nubank", "#820ad1"},
     {"Itaú", "#ec7000"},
@@ -67,6 +77,7 @@ defmodule CashLensWeb.AccountLive.FormComponent do
      socket
      |> assign(assigns)
      |> assign(:parser_options, @parser_options)
+     |> assign(:currency_options, @currency_options)
      |> assign(:color_presets, @color_presets)
      |> assign(:link_candidates, Accounts.link_candidates(assigns.current_user, account))
      |> assign(:current_balance_on_load, current_balance)
@@ -178,6 +189,15 @@ defmodule CashLensWeb.AccountLive.FormComponent do
           <p class="text-[10px] opacity-50 mb-4 px-1">
             Opcional. Cole a URL da logo da instituição; a prévia é atualizada ao digitar.
           </p>
+
+          <div id="account-currency-field">
+            <.input
+              field={@form[:currency]}
+              type="select"
+              label="Moeda"
+              options={@currency_options}
+            />
+          </div>
 
           <.input field={@form[:balance]} type="money" label="Saldo Inicial (Base)" />
 

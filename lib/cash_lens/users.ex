@@ -3,6 +3,8 @@ defmodule CashLens.Users do
   Users and their credentials. Named `Users` because `CashLens.Accounts` is the
   bank-account context.
   """
+  import Ecto.Query, only: [from: 2]
+
   alias CashLens.Repo
   alias CashLens.Users.User
   alias CashLens.Users.UserNotifier
@@ -18,6 +20,11 @@ defmodule CashLens.Users do
   def get_user(_), do: nil
 
   def get_user_by_email(email) when is_binary(email), do: Repo.get_by(User, email: email)
+
+  @doc "Every user the operator enabled, oldest first (background jobs act for each)."
+  def list_enabled_users do
+    Repo.all(from u in User, where: u.enabled == true, order_by: [asc: u.inserted_at])
+  end
 
   @doc "Returns the user when email and password match, otherwise nil."
   def get_user_by_email_and_password(email, password)

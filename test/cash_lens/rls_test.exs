@@ -13,7 +13,7 @@ defmodule CashLens.RlsTest do
     bulk_ignore_patterns transfer_rules rejected_reimbursement_pairs
     recurring_items credit_card_statements imported_files import_runs
     pending_import_rows assistant_conversations assistant_messages
-    rejected_refund_order_pairs
+    rejected_refund_order_pairs exchange_rates
   )
 
   @moduletag :no_current_user
@@ -100,6 +100,13 @@ defmodule CashLens.RlsTest do
 
       insert("imported_files", user_id, %{path: "/x-#{user_id}"})
       insert("import_runs", user_id, %{ran_at: now(), file_path: "/x-#{user_id}", status: "ok"})
+
+      insert("exchange_rates", user_id, %{
+        currency: "USD",
+        rate: Decimal.new("5.00"),
+        quoted_on: ~D[2026-11-27],
+        fetched_at: now()
+      })
 
       conversation = insert("assistant_conversations", user_id, %{})
       insert("assistant_messages", user_id, message_fields(conversation))

@@ -35,6 +35,7 @@ defmodule CashLens.Ownership do
     CashLens.Imports.ImportedFile,
     CashLens.Imports.ImportRun,
     CashLens.Installments.InstallmentGroup,
+    CashLens.ExchangeRates.ExchangeRate,
     CashLens.Accounts.Account,
     CashLens.Categories.Category
   ]

@@ -76,6 +76,13 @@ config :cash_lens, CashLens.Assistant.AnthropicClient,
   backoff_base_ms: 1,
   retry_after_cap_ms: 30_000
 
+# Exchange rates (CL-112): Frankfurter is never reached from tests, and nothing
+# is enqueued at boot.
+config :cash_lens, CashLens.ExchangeRates.Client,
+  req_options: [plug: {Req.Test, CashLens.ExchangeRates.Client}]
+
+config :cash_lens, :refresh_exchange_rates_on_boot, false
+
 # Configure Oban for testing
 config :cash_lens, Oban, testing: :manual
 

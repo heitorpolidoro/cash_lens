@@ -172,4 +172,89 @@ defmodule CashLensWeb.AccountLive.IndexTest do
       refute Repo.get_by(Transaction, account_id: account.id, description: "Rendimento")
     end
   end
+
+  describe "Moeda (CL-112)" do
+    use Oban.Testing, repo: CashLens.Repo
+
+    import CashLens.ExchangeRatesFixtures
+    import ExUnit.CaptureLog
+
+    alias CashLens.Accounts.Account
+    alias CashLens.Workers.RefreshExchangeRatesWorker
+    alias CashLensWeb.AccountLive.FormComponent
+
+    @options [
+      {"BRL", "BRL — Real (R$)"},
+      {"USD", "USD — Dólar americano (US$)"},
+      {"EUR", "EUR — Euro (€)"}
+    ]
+
+    test "the form has a Moeda select with the three currencies, BRL by default", %{conn: conn} do
+      {:ok, live, _html} = live(conn, ~p"/accounts/new")
+
+      assert has_element?(live, "#account-currency-field label", "Moeda")
+      assert has_element?(live, "#account-currency-field select#account_currency")
+
+      for {value, text} <- @options do
+        assert has_element?(live, "select#account_currency option[value='#{value}']", text)
+      end
+
+      assert has_element?(live, "select#account_currency option[value='BRL'][selected]")
+    end
+
+    test "the select offers exactly the supported currencies" do
+      assert Enum.map(FormComponent.currency_options(), &elem(&1, 1)) ==
+               Account.supported_currencies()
+    end
+
+    test "saving the form with USD persists the currency and queues a refresh", %{conn: conn} do
+      {:ok, live, _html} = live(conn, ~p"/accounts/new")
+
+      live
+      |> form("#account-form",
+        account: %{name: "Conta Dólar", bank: "Wise", balance: "100", currency: "USD"}
+      )
+      |> render_submit()
+
+      assert %Account{currency: "USD"} = Repo.get_by!(Account, name: "Conta Dólar")
+      assert_enqueued(worker: RefreshExchangeRatesWorker)
+    end
+
+    test "editing an account to USD persists it", %{conn: conn} do
+      account = account_fixture(%{name: "Conta Antiga"})
+      {:ok, live, _html} = live(conn, ~p"/accounts/#{account.id}/edit")
+
+      live |> form("#account-form", account: %{currency: "USD"}) |> render_submit()
+
+      assert Repo.get!(Account, account.id).currency == "USD"
+      assert_enqueued(worker: RefreshExchangeRatesWorker)
+    end
+
+    test "Saldo Total converts the USD account at the stored rate", %{conn: conn} do
+      brl_and_usd_accounts_fixture(rate: "5.00")
+      {:ok, live, _html} = live(conn, ~p"/accounts")
+
+      assert live |> element("#bank-accounts-total") |> render() =~ "R$ 1.500,00"
+    end
+
+    test "the investments Saldo Total converts the USD account too", %{conn: conn} do
+      brl_and_usd_accounts_fixture(rate: "5.00", usd: %{is_investment: true})
+      {:ok, live, _html} = live(conn, ~p"/accounts")
+
+      assert live |> element("#bank-accounts-total") |> render() =~ "R$ 1.000,00"
+      assert live |> element("#investment-accounts-total") |> render() =~ "R$ 500,00"
+    end
+
+    test "with no USD rate Saldo Total leaves the USD account out and warns", %{conn: conn} do
+      brl_and_usd_accounts_fixture()
+
+      log =
+        capture_log(fn ->
+          {:ok, live, _html} = live(conn, ~p"/accounts")
+          assert live |> element("#bank-accounts-total") |> render() =~ "R$ 1.000,00"
+        end)
+
+      assert log =~ "USD"
+    end
+  end
 end

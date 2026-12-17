@@ -10,6 +10,7 @@ What Cash Lens does today, one short line per observable behavior, each with a `
 - Manual mutations (transaction create/edit/delete, transfer linking, or balance adjustment) that leave a closed account with a non-zero balance open a confirmation modal to reactivate the account (`is_closed: false`) and rebuild its balances; dismissing leaves it closed. (`lib/cash_lens_web/components/reactivate_account_modal.ex`) (CL-121)
 - Another user's account is never read or changed. (`test/cash_lens/accounts_tenancy_test.exs`)
 - Closing an account requires a zero current balance, and already-closed accounts with a non-zero balance show a warning on /accounts. (`lib/cash_lens/accounts.ex`) (CL-119)
+- An account has a currency (`BRL` by default; `USD`, `EUR`), and its own balance and balance rows stay in that currency. (`lib/cash_lens/accounts/account.ex`) (CL-112)
 
 ## Transactions
 - The statement is a filterable, infinite-scroll list whose filters live in the URL query string (reloading or sharing the URL keeps them); new, detail and edit open as modals over it. (`lib/cash_lens_web/live/transaction_live/index.ex`) (CL-79)
@@ -99,7 +100,7 @@ What Cash Lens does today, one short line per observable behavior, each with a `
 - Recurring item detection sums each complete month's unlinked cash-account transactions in the category, taking the median monthly sum and the typical dominant-spend day. (`lib/cash_lens/forecast.ex`) (CL-118)
 - Recurring items are re-synced in the background after imports. (`lib/cash_lens/workers/sync_recurring_worker.ex`)
 - The recurring items screen lists items with create/edit modals. (`lib/cash_lens_web/live/recurring_item_live/index.ex`)
-- The forecast projects non-credit-card cash flow forward from today, with a daily balance curve. (`lib/cash_lens/forecast.ex`)
+- The forecast projects non-credit-card cash flow forward from today, with a daily balance curve, starting from the BRL-converted balance of the accounts. (`lib/cash_lens/forecast.ex`) (CL-112)
 - The forecast screen shows the projection, upcoming bills and the lowest balance point. (`lib/cash_lens_web/live/forecast_live/index.ex`)
 - A flash message tells the user when a recurring sync has run. (`lib/cash_lens_web/live/hooks/recurring_sync_flash.ex`)
 - Another user's recurring items are never read or changed. (`test/cash_lens/forecast_tenancy_test.exs`)
@@ -114,6 +115,8 @@ What Cash Lens does today, one short line per observable behavior, each with a `
 - The month screen's Despesas show card-bill payments opened into their purchase categories (counted in the month of the payment), with the part the purchases do not explain in a "Cartão de Crédito (não detalhado)" row; a Pix line or card charge with linked Mercado Livre orders is opened again into its orders' categories, with what they do not explain in a "Mercado Livre (não detalhado)" row. (`lib/cash_lens/transactions.ex`) (CL-89)
 - In the month screen's comparison, a category row with an amount expands, in both panels at once, into each compared month's transactions behind it, and changing the compared months collapses every row. (`lib/cash_lens_web/live/month_live/show.ex`) (CL-95)
 - Closing an account only hides it from active lists; dashboard totals, forecast starting balance, account totals, balance rebuilds, and balance healing include closed non-card, non-order-ledger accounts identically to open ones. (`test/cash_lens/closed_account_neutrality_test.exs`) (CL-120)
+- Every balance total (total balance, dashboard "Saldo Atual" and history, balances-screen totals, accounts-screen section totals, month-screen opening/final balance, forecast starting balance) converts non-BRL accounts to BRL at the latest stored rate, and leaves out a currency with no stored rate. (`lib/cash_lens/exchange_rates.ex`) (CL-112)
+- The latest exchange rate per currency is fetched from Frankfurter at boot, daily and when a non-BRL account is saved, and a failed fetch keeps the last known rate. (`lib/cash_lens/workers/refresh_exchange_rates_worker.ex`) (CL-112)
 
 ## Automation Center
 - The Automation Center at `/automation` has a transfers tab (default) and an exclusions tab, chosen by the `tab` query param. (`lib/cash_lens_web/live/automation_live/index.ex`)

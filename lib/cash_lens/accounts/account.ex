@@ -4,11 +4,17 @@ defmodule CashLens.Accounts.Account do
 
   @primary_key {:id, :binary_id, autogenerate: true}
   @foreign_key_type :binary_id
+  @supported_currencies ~w(BRL USD EUR)
+
+  @doc "Currency codes an account may hold."
+  def supported_currencies, do: @supported_currencies
+
   schema "accounts" do
     belongs_to :user, CashLens.Users.User
     field :name, :string
     field :bank, :string
     field :balance, :decimal, default: 0
+    field :currency, :string, default: "BRL"
     field :color, :string
     field :icon, :string
     field :accepts_import, :boolean, default: true
@@ -39,6 +45,7 @@ defmodule CashLens.Accounts.Account do
       :name,
       :bank,
       :balance,
+      :currency,
       :color,
       :icon,
       :accepts_import,
@@ -53,7 +60,8 @@ defmodule CashLens.Accounts.Account do
       :linked_to_account_id,
       :group_name
     ])
-    |> validate_required([:name, :bank, :balance, :accepts_import, :is_closed])
+    |> validate_required([:name, :bank, :balance, :currency, :accepts_import, :is_closed])
+    |> validate_inclusion(:currency, @supported_currencies)
     |> validate_inclusion(:closing_day, 1..31)
     |> validate_inclusion(:due_day, 1..31)
     |> validate_link()

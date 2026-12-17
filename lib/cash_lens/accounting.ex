@@ -10,6 +10,7 @@ defmodule CashLens.Accounting do
   alias CashLens.Accounting.Balance
   alias CashLens.Accounts.Account
   alias CashLens.Categories.Category
+  alias CashLens.ExchangeRates
   alias CashLens.Ownership
   alias CashLens.Transactions.Transaction
   alias CashLens.Users.User
@@ -433,14 +434,20 @@ defmodule CashLens.Accounting do
     # excludes credit card accounts (their balance is a debt, not cash on hand) —
     # so its sum zeroes out credit card rows while every other aggregate keeps
     # summing all accounts.
-    query =
-      from b in Ownership.scope(Balance, user),
+    #
+    # Summed per currency, then converted to BRL and added up per month in
+    # Elixir (CL-112): a USD account's rows must be converted before they meet
+    # the BRL ones.
+    rows =
+      from(b in Ownership.scope(Balance, user),
         join: a in ^Ownership.scope(Account, user),
         on: a.id == b.account_id,
-        group_by: [b.year, b.month],
+        group_by: [b.year, b.month, a.currency],
+        order_by: [asc: b.year, asc: b.month],
         select: %{
           year: b.year,
           month: b.month,
+          currency: a.currency,
           income: sum(b.income),
           expenses: sum(b.expenses),
           transfers_in: sum(b.transfers_in),
@@ -449,24 +456,38 @@ defmodule CashLens.Accounting do
           final_balance:
             sum(fragment("CASE WHEN ? THEN 0 ELSE ? END", a.is_credit_card, b.final_balance))
         }
+      )
+      |> Repo.all()
 
-    query =
-      if limit do
-        query
-        |> order_by([b], desc: b.year, desc: b.month)
-        |> limit(^limit)
-      else
-        query
-        |> order_by([b], asc: b.year, asc: b.month)
-      end
+    currencies = Enum.map(rows, & &1.currency)
+    rates = ExchangeRates.rates_for(user, currencies)
+    ExchangeRates.warn_missing(currencies, rates)
 
-    res = Repo.all(query)
+    history =
+      rows
+      |> Enum.chunk_by(&{&1.year, &1.month})
+      |> Enum.map(&converted_period(&1, rates))
 
-    if limit do
-      Enum.sort_by(res, &{&1.year, &1.month})
-    else
-      res
-    end
+    if limit, do: Enum.take(history, -limit), else: history
+  end
+
+  @historical_columns [
+    :income,
+    :expenses,
+    :transfers_in,
+    :transfers_out,
+    :balance,
+    :final_balance
+  ]
+
+  defp converted_period([%{year: year, month: month} | _] = rows, rates) do
+    Map.new(@historical_columns, fn column ->
+      {column,
+       rows
+       |> Enum.map(&{Map.fetch!(&1, column), &1.currency})
+       |> ExchangeRates.sum_in_brl(rates, warn: false)}
+    end)
+    |> Map.merge(%{year: year, month: month})
   end
 
   @doc "Gets one of the user's balances; raises `Ecto.NoResultsError` for anyone else's."

@@ -384,8 +384,46 @@ defmodule CashLens.AccountsTest do
       assert Decimal.equal?(account.balance, Decimal.new("5000.00"))
     end
 
-    test "defaults to false", %{user: user} do
+    test "defaults to false", %{user: _user} do
       refute account_fixture().is_investment
+    end
+  end
+
+  describe "currency" do
+    alias CashLens.Accounts.Account
+
+    import CashLens.AccountsFixtures
+
+    test "defaults to BRL on schema and persisted accounts", %{user: user} do
+      assert %Account{}.currency == "BRL"
+      account = account_fixture()
+      assert account.currency == "BRL"
+      assert Accounts.get_account!(user, account.id).currency == "BRL"
+    end
+
+    test "accepts BRL, USD and EUR and rejects unsupported codes", %{user: user} do
+      for code <- ~w(BRL USD EUR) do
+        changeset =
+          Account.changeset(%Account{user_id: user.id}, %{
+            name: "Conta #{code}",
+            bank: "Banco",
+            balance: "0",
+            currency: code
+          })
+
+        assert changeset.valid?, "expected #{code} to be valid"
+      end
+
+      invalid =
+        Account.changeset(%Account{user_id: user.id}, %{
+          name: "Conta XYZ",
+          bank: "Banco",
+          balance: "0",
+          currency: "XYZ"
+        })
+
+      refute invalid.valid?
+      assert %{currency: [_]} = errors_on(invalid)
     end
   end
 end

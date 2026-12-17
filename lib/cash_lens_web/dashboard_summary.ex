@@ -11,6 +11,7 @@ defmodule CashLensWeb.DashboardSummary do
   alias CashLens.Accounting
   alias CashLens.Accounts
   alias CashLens.CreditCards
+  alias CashLens.ExchangeRates
   alias CashLens.Forecast
   alias CashLens.Transactions
   alias CashLensWeb.BankruptcyCard
@@ -32,13 +33,18 @@ defmodule CashLensWeb.DashboardSummary do
     all_accounts = Accounts.list_accounts(user)
     latest_balances = Accounting.list_latest_balances(user, accounts: all_accounts)
 
+    # Exchange rates (CL-112), read once for every converted total below; no
+    # query at all when every account is in BRL.
+    rates = ExchangeRates.rates_for(user, Enum.map(all_accounts, & &1.currency))
+
     # One projection serves both the bill list and the bankruptcy card: a
     # 30-day slice of a 365-day projection is the same slice, so building two
     # would only cost twice.
     projection =
       Forecast.project(user, @forecast_horizon_days, today,
         accounts: all_accounts,
-        latest_balances: latest_balances
+        latest_balances: latest_balances,
+        rates: rates
       )
 
     # Resolved once and handed to every summary read: the answer is the same
@@ -76,11 +82,13 @@ defmodule CashLensWeb.DashboardSummary do
 
     accounts_with_data = Enum.reject(cash_accounts, & &1.account.is_closed)
 
-    # "Saldo Atual" includes all non-credit-card, non-order-ledger accounts (open and closed).
+    # "Saldo Atual" includes all non-credit-card, non-order-ledger accounts
+    # (open and closed); each account is converted to BRL first (CL-112). Only
+    # this total warns about a missing rate: the ones below read the same accounts.
     total_balance =
-      Enum.reduce(cash_accounts, Decimal.new("0"), fn a, acc ->
-        Decimal.add(acc, a.display_balance)
-      end)
+      cash_accounts
+      |> Enum.map(&{&1.display_balance, &1.account.currency})
+      |> ExchangeRates.sum_in_brl(rates)
 
     summary = Transactions.get_monthly_summary(user, nil, %{}, summary_opts)
 
@@ -96,7 +104,7 @@ defmodule CashLensWeb.DashboardSummary do
       # (e.g. a redemption from a closed account) as result.
       monthly_balance: Decimal.sub(summary.income, summary.expenses),
       accounts: accounts_with_data,
-      account_entries: account_entries(accounts_with_data),
+      account_entries: account_entries(accounts_with_data, rates),
       summary_month: Formatters.month_name(summary.month.month),
       chart_data: Jason.encode!(historical),
       historical: historical,
@@ -109,9 +117,9 @@ defmodule CashLensWeb.DashboardSummary do
   end
 
   # Display-only grouping: linked accounts collapse into one row with their
-  # summed balance. `total_balance` is computed from the flat list above, so
-  # nothing is counted twice.
-  defp account_entries(accounts) do
+  # summed balance, in BRL. `total_balance` is computed from the flat list
+  # above, so nothing is counted twice.
+  defp account_entries(accounts, rates) do
     accounts
     |> Accounts.group_rows(& &1.account)
     |> Enum.map(fn
@@ -120,7 +128,9 @@ defmodule CashLensWeb.DashboardSummary do
 
       {:group, group} ->
         total =
-          Enum.reduce(group.members, Decimal.new("0"), &Decimal.add(&2, &1.display_balance))
+          group.members
+          |> Enum.map(&{&1.display_balance, &1.account.currency})
+          |> ExchangeRates.sum_in_brl(rates, warn: false)
 
         {:group, Map.put(group, :total, total)}
     end)

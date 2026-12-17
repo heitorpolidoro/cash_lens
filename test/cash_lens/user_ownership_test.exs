@@ -151,8 +151,9 @@ defmodule CashLens.UserOwnershipTest do
       assert Repo.current_user_id() == before
     end
 
-    test "domain_schemas lists the 17 owned schemas" do
-      assert length(Ownership.domain_schemas()) == 17
+    test "domain_schemas lists the 18 owned schemas" do
+      assert length(Ownership.domain_schemas()) == 18
+      assert CashLens.ExchangeRates.ExchangeRate in Ownership.domain_schemas()
       assert CashLens.MercadoLivre.RejectedRefundOrderPair in Ownership.domain_schemas()
       assert CashLens.Transactions.Transaction in Ownership.domain_schemas()
       assert CashLens.Transactions.TransactionItem in Ownership.domain_schemas()

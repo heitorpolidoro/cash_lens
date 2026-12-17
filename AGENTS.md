@@ -53,7 +53,7 @@ Phoenix Endpoint (Bandit adapter)
         ▼
 Context layer (lib/cash_lens/*.ex — Phoenix "contexts")
    Accounts · Transactions · Categories · Accounting · CreditCards ·
-   Installments · Forecast · Pluggy · Parsers · Settings
+   Installments · Forecast · ExchangeRates · Pluggy · Parsers · Settings
         │
         ▼
 Ecto schemas + Repo → PostgreSQL
@@ -211,7 +211,12 @@ Mix aliases worth knowing (`mix.exs`):
 
 ```
 lib/cash_lens/                     Business logic ("contexts") — framework-agnostic
-  accounts.ex / accounts/          Bank/credit-card accounts (Account schema)
+  accounts.ex / accounts/          Bank/credit-card accounts (Account schema; `currency` BRL/USD/EUR)
+  exchange_rates.ex / exchange_rates/ Latest BRL rate per user and currency (ExchangeRate, user-owned,
+                                      RLS); `sum_in_brl/3` converts every balance total, leaving out
+                                      a currency with no rate; Client fetches Frankfurter (Req).
+                                      Refreshed by `RefreshExchangeRatesWorker` at boot, daily (Oban
+                                      Cron) and after a non-BRL account is saved (CL-112)
   users.ex / users/                Login users (User schema; `enabled` defaults to false;
                                       `confirmed_at` set by the emailed link), UserToken (hashed
                                       confirm/reset tokens), UserNotifier (Swoosh emails)

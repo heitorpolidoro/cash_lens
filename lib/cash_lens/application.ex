@@ -5,6 +5,8 @@ defmodule CashLens.Application do
 
   use Application
 
+  alias CashLens.Workers.RefreshExchangeRatesWorker
+
   @impl true
   def start(_type, _args) do
     # Reports logged errors to Sentry; a no-op while no DSN is configured.
@@ -38,7 +40,23 @@ defmodule CashLens.Application do
     # See https://hexdocs.pm/elixir/Supervisor.html
     # for other strategies and supported options
     opts = [strategy: :one_for_one, name: CashLens.Supervisor]
-    Supervisor.start_link(children, opts)
+
+    with {:ok, _pid} = started <- Supervisor.start_link(children, opts) do
+      enqueue_boot_jobs()
+      started
+    end
+  end
+
+  @doc """
+  Jobs queued once the tree is up: an exchange-rate refresh (CL-112) when
+  `:refresh_exchange_rates_on_boot` is true (false in test).
+  """
+  def enqueue_boot_jobs do
+    if Application.get_env(:cash_lens, :refresh_exchange_rates_on_boot, false) do
+      RefreshExchangeRatesWorker.enqueue()
+    end
+
+    :ok
   end
 
   # The owner repo is only needed at runtime by the schema tests.

@@ -15,6 +15,7 @@ defmodule CashLensWeb.BalanceLive.BalanceData do
   """
 
   alias CashLens.Accounting
+  alias CashLens.ExchangeRates
   alias CashLens.Users.User
 
   # The keys a URL may set, in alphabetical order so `to_query/2` writes them
@@ -74,44 +75,49 @@ defmodule CashLensWeb.BalanceLive.BalanceData do
       |> Accounting.list_balances(filters)
       |> Enum.split_with(&credit_card?/1)
 
+    rates = ExchangeRates.rates_for(user, Enum.map(cash_balances ++ card_balances, &currency/1))
+
     %{
       cash_balances: cash_balances,
       card_balances: card_balances,
-      totals: %{cash: totals(cash_balances), cards: totals(card_balances)}
+      totals: %{cash: totals(cash_balances, rates), cards: totals(card_balances, rates)}
     }
   end
+
+  @columns [:initial_balance, :income, :expenses, :transfers_in, :transfers_out, :final_balance]
 
   @doc """
-  Each column of `balances` summed, with how many rows there are.
+  Each column of `balances` summed in BRL, with how many rows there are.
+
+  A row is in its account's currency and is converted at `rates` before
+  summing (CL-112); a currency without a rate is left out, with a warning.
+  Without `rates`, the owner's latest rates are read when some row is not in
+  BRL. The rows themselves are not changed.
   """
-  @spec totals([map()]) :: map()
-  def totals(balances) do
-    Enum.reduce(balances, empty_totals(), fn balance, totals ->
-      %{
-        count: totals.count + 1,
-        initial_balance: Decimal.add(totals.initial_balance, balance.initial_balance),
-        income: Decimal.add(totals.income, balance.income),
-        expenses: Decimal.add(totals.expenses, balance.expenses),
-        transfers_in: Decimal.add(totals.transfers_in, balance.transfers_in),
-        transfers_out: Decimal.add(totals.transfers_out, balance.transfers_out),
-        final_balance: Decimal.add(totals.final_balance, balance.final_balance)
-      }
+  @spec totals([map()], ExchangeRates.rates() | nil) :: map()
+  def totals(balances, rates \\ nil) do
+    currencies = Enum.map(balances, &currency/1)
+    rates = rates || rates_of_owner(balances, currencies)
+    ExchangeRates.warn_missing(currencies, rates)
+
+    @columns
+    |> Map.new(fn column ->
+      {column,
+       balances
+       |> Enum.map(&{Map.fetch!(&1, column), currency(&1)})
+       |> ExchangeRates.sum_in_brl(rates, warn: false)}
     end)
+    |> Map.put(:count, length(balances))
   end
 
-  defp empty_totals do
-    zero = Decimal.new(0)
+  defp rates_of_owner([%{user_id: user_id} | _], currencies) when is_binary(user_id),
+    do: ExchangeRates.rates_for(%User{id: user_id}, currencies)
 
-    %{
-      count: 0,
-      initial_balance: zero,
-      income: zero,
-      expenses: zero,
-      transfers_in: zero,
-      transfers_out: zero,
-      final_balance: zero
-    }
-  end
+  defp rates_of_owner(_balances, _currencies), do: %{"BRL" => Decimal.new(1)}
+
+  # A balance whose account was deleted is read as BRL, as before CL-112.
+  defp currency(%{account: %{currency: currency}}) when is_binary(currency), do: currency
+  defp currency(_balance), do: "BRL"
 
   # A balance whose account was deleted is listed with the cash accounts: there
   # is no evidence it ever belonged to a credit card.

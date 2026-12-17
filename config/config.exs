@@ -119,11 +119,23 @@ config :mime, :types, %{
   "application/x-ofx" => ["ofx"]
 }
 
-# Configure Oban
+# Configure Oban. The exchange rates (CL-112) are refreshed daily at 12:00 UTC,
+# after the ECB publishes its reference rates.
 config :cash_lens, Oban,
   repo: CashLens.Repo,
-  plugins: [Oban.Plugins.Pruner],
+  plugins: [
+    Oban.Plugins.Pruner,
+    {Oban.Plugins.Cron, crontab: [{"0 12 * * *", CashLens.Workers.RefreshExchangeRatesWorker}]}
+  ],
   queues: [default: 10, accounting: 5]
+
+# Exchange rates (CL-112): one refresh is enqueued at boot (off in test). The
+# Frankfurter base URL defaults inside CashLens.ExchangeRates.Client.
+config :cash_lens, :refresh_exchange_rates_on_boot, true
+
+config :cash_lens, CashLens.ExchangeRates.Client,
+  receive_timeout: 15_000,
+  req_options: []
 
 # Import environment specific config. This must remain at the bottom
 # of this file so it overrides the configuration defined above.
