@@ -221,7 +221,12 @@ defmodule CashLens.Parsers.PDFParser do
   # "Pagamentos e créditos devolvidos R$ 1.118,77" is exactly their sum.
   # Accent-insensitive on "credito" because pdftotext output is not guaranteed
   # to preserve the composed form.
-  @mercado_pago_credit_prefixes ["pagamento", "crédito", "credito"]
+  #
+  # "Reembolso" joined the set with the fatura de dezembro/2026, whose section
+  # lists "Reembolso MERCADOLIVRE*MERCADOLIVRE R$ 31,38" as a credit next to the
+  # previous fatura's payment: a refund credited back to the card. Charging it
+  # would count the refunded purchase twice.
+  @mercado_pago_credit_prefixes ["pagamento", "crédito", "credito", "reembolso"]
 
   defp mercado_pago_amount(amount_str, :payment, description) do
     if mercado_pago_credit?(description) do

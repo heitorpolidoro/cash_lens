@@ -699,6 +699,32 @@ defmodule CashLens.PDFParserTest do
       assert Enum.count(credits, &(&1.description == "Crédito concedido")) == 2
     end
 
+    test "keeps a 'Reembolso' row in 'Movimentações na fatura' a credit" do
+      # From the real fatura de dezembro/2026: a Mercado Livre refund credited
+      # back to the card is listed next to the previous fatura's payment, and
+      # the statement prints both as credits. Charging it would count the
+      # refunded purchase twice.
+      text = """
+      Movimentações na fatura
+
+      Data      Movimentações                                              Valor em R$
+
+      16/11     Pagamento da fatura de novembro/2026                        R$ 1.889,50
+
+      28/11     Reembolso MERCADOLIVRE*MERCADOLIVRE                            R$ 31,38
+
+      Cartão Visa [****8978]
+      Data      Movimentações                                              Valor em R$
+      12/10     MERCADOLIVRE*TOTALMOBI                       Parcela 2 de 9   R$ 41,51
+      """
+
+      transactions = PDFParser.parse(text, :mercado_pago_card)
+
+      refund = Enum.find(transactions, &(&1.description == "Reembolso MERCADOLIVRE*MERCADOLIVRE"))
+
+      assert refund.amount == Decimal.new("31.38")
+    end
+
     test "defaults an unrecognised row in 'Movimentações na fatura' to a charge" do
       # The charge side of that section is open-ended, so a fee Mercado Pago has
       # not billed before must land as a charge rather than silently crediting
