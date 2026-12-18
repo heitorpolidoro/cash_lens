@@ -1333,6 +1333,7 @@ defmodule CashLensWeb.TransactionLive.Index do
       Transactions.list_transactions(socket.assigns.current_user, %{"amount" => target_amount})
       |> Enum.filter(fn t ->
         is_nil(t.transfer_key) and
+          not t.external_transfer and
           t.id != origin_tx.id and
           t.account_id != origin_tx.account_id and
           (is_nil(t.category_id) or t.category_id == transfer_cat_id)

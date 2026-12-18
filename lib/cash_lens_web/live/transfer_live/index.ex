@@ -150,6 +150,16 @@ defmodule CashLensWeb.TransferLive.Index do
   end
 
   @impl true
+  def handle_event("mark_external", %{"id" => id}, socket) do
+    set_external(socket, id, true, "Marcada como transferência externa.")
+  end
+
+  @impl true
+  def handle_event("unmark_external", %{"id" => id}, socket) do
+    set_external(socket, id, false, "Transferência voltou para os pendentes.")
+  end
+
+  @impl true
   def handle_event("close_modal", _params, socket) do
     {:noreply, close_modals(socket)}
   end
@@ -207,6 +217,16 @@ defmodule CashLensWeb.TransferLive.Index do
 
   defp mirror_error_message(_), do: "Não foi possível criar a transação espelho."
 
+  defp set_external(socket, id, external?, message) do
+    case Transactions.set_external_transfer(socket.assigns.current_user, id, external?) do
+      {:ok, _} ->
+        {:noreply, socket |> put_flash(:success, message) |> load_data()}
+
+      {:error, :not_found} ->
+        {:noreply, put_flash(socket, :error, "Transação não encontrada.")}
+    end
+  end
+
   defp close_modals(socket) do
     socket
     |> assign(:link_origin, nil)
@@ -223,6 +243,7 @@ defmodule CashLensWeb.TransferLive.Index do
     |> assign(:suggestions, suggestions)
     |> assign(:unmatched, unmatched)
     |> assign(:linked, Transactions.list_linked_transfer_pairs(user))
+    |> assign(:external, Transactions.list_external_transfers(user))
     |> assign(:pending_count, length(suggestions) * 2 + length(unmatched))
   end
 
@@ -398,6 +419,15 @@ defmodule CashLensWeb.TransferLive.Index do
                     >
                       + Criar Espelho
                     </button>
+                    <button
+                      id={"mark-external-#{tx.id}"}
+                      class="btn btn-ghost btn-xs"
+                      phx-click="mark_external"
+                      phx-value-id={tx.id}
+                      title="A outra ponta está numa conta fora do Cash Lens"
+                    >
+                      Transferência Externa
+                    </button>
                   </div>
                 </td>
               </tr>
@@ -445,6 +475,32 @@ defmodule CashLensWeb.TransferLive.Index do
               </tr>
             </tbody>
           </table>
+
+          <div :if={@external != []} class="mt-6">
+            <h3 class="px-2 pb-2 text-xs font-bold uppercase opacity-60">
+              Transferências Externas
+            </h3>
+            <table id="external-transfers" class="table table-sm w-full text-xs">
+              <tbody>
+                <tr :for={tx <- @external} id={"external-#{tx.id}"} class="hover">
+                  <td class="font-mono opacity-60 whitespace-nowrap">{format_date(tx.date)}</td>
+                  <td class="font-bold">{account_name(tx.account)}</td>
+                  <td class="truncate max-w-xs">{tx.description}</td>
+                  <td class="text-right font-mono font-black">{format_currency(tx.amount)}</td>
+                  <td class="text-right">
+                    <button
+                      id={"unmark-external-#{tx.id}"}
+                      class="btn btn-ghost btn-xs"
+                      phx-click="unmark_external"
+                      phx-value-id={tx.id}
+                    >
+                      Voltar para Pendentes
+                    </button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>
 

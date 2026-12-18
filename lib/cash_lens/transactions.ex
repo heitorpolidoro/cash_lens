@@ -2097,6 +2097,7 @@ defmodule CashLens.Transactions do
       join: c in ^categories,
       on: c.id == t.category_id,
       where: is_nil(t.transfer_key),
+      where: not t.external_transfer,
       where: c.slug == "transfer"
     )
     |> Repo.aggregate(:count)
@@ -2141,6 +2142,7 @@ defmodule CashLens.Transactions do
       on: acct_b.id == b.account_id,
       as: :acct_b,
       where: is_nil(a.transfer_key) and is_nil(b.transfer_key),
+      where: not a.external_transfer and not b.external_transfer,
       where:
         (is_nil(a.category_id) or a.category_id in ^transfer_ids) and
           (is_nil(b.category_id) or b.category_id in ^transfer_ids),
@@ -2206,6 +2208,7 @@ defmodule CashLens.Transactions do
 
       from(t in Ownership.scope(Transaction, user),
         where: is_nil(t.transfer_key),
+        where: not t.external_transfer,
         where: t.category_id == ^transfer_cat.id,
         where: t.id not in ^suggested_ids,
         order_by: [desc: t.date],
@@ -2214,6 +2217,35 @@ defmodule CashLens.Transactions do
       |> Scopes.cash_accounts_only(user)
       |> Repo.all()
     end
+  end
+
+  @doc """
+  Marks (or unmarks) one of the user's transactions as an external transfer:
+  a transfer whose other leg lives in an account the user does not track in
+  Cash Lens. A marked transaction keeps its category but leaves the pending
+  pairing list, the transfer suggestions and the unmatched-transfers count.
+  `{:error, :not_found}` for anyone else's transaction.
+  """
+  def set_external_transfer(%User{} = user, id, external?) when is_boolean(external?) do
+    case fetch_owned(Transaction, user, id) do
+      nil ->
+        {:error, :not_found}
+
+      tx ->
+        tx
+        |> Ecto.Changeset.change(external_transfer: external?)
+        |> Repo.update()
+    end
+  end
+
+  @doc "The user's transactions marked as external transfers, newest first."
+  def list_external_transfers(%User{} = user) do
+    from(t in Ownership.scope(Transaction, user),
+      where: t.external_transfer,
+      order_by: [desc: t.date],
+      preload: ^owned_preloads(user, [:account, :category])
+    )
+    |> Repo.all()
   end
 
   @doc """

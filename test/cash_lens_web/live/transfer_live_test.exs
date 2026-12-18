@@ -122,6 +122,54 @@ defmodule CashLensWeb.TransferLiveTest do
     end
   end
 
+  describe "external transfers" do
+    test "marking a pending transfer as external removes it from the pending list", %{
+      conn: conn,
+      transfer_cat: cat,
+      acc_a: a
+    } do
+      tx =
+        unmatched_transaction(%{
+          account_id: a.id,
+          category_id: cat.id,
+          amount: "-77.00",
+          date: ~D[2026-03-10]
+        })
+
+      {:ok, live, _html} = live(conn, ~p"/transfers")
+
+      live |> element("#mark-external-#{tx.id}") |> render_click()
+
+      refute has_element?(live, "#pending-#{tx.id}")
+      assert Repo.get!(Transaction, tx.id).external_transfer
+    end
+
+    test "the history tab lists external transfers and can unmark them", %{
+      conn: conn,
+      transfer_cat: cat,
+      acc_a: a
+    } do
+      tx =
+        unmatched_transaction(%{
+          account_id: a.id,
+          category_id: cat.id,
+          amount: "-77.00",
+          date: ~D[2026-03-10]
+        })
+
+      {:ok, _} = Transactions.set_external_transfer(user(), tx.id, true)
+
+      {:ok, live, _html} = live(conn, ~p"/transfers?tab=history")
+
+      assert has_element?(live, "#external-#{tx.id}")
+
+      live |> element("#unmark-external-#{tx.id}") |> render_click()
+
+      refute has_element?(live, "#external-#{tx.id}")
+      refute Repo.get!(Transaction, tx.id).external_transfer
+    end
+  end
+
   describe "tabs" do
     test "defaults to the pending tab", %{conn: conn, transfer_cat: cat, acc_a: a, acc_b: b} do
       unmatched_transaction(%{

@@ -43,6 +43,10 @@ defmodule CashLens.Transactions.Transaction do
     # The Mercado Livre order (a row on an order-ledger account) this credit
     # reverses. Managed by CashLens.MercadoLivre.Refunds (CL-86).
     field :refunded_order_id, :binary_id
+    # A transfer whose other leg is in an account the user does not track in
+    # Cash Lens: it stays a transfer but leaves the pending-pairing list. Set
+    # only through CashLens.Transactions.set_external_transfer/3.
+    field :external_transfer, :boolean, default: false
     field :import_batch_id, :binary_id
     belongs_to :account, CashLens.Accounts.Account
     belongs_to :category, CashLens.Categories.Category

@@ -155,6 +155,83 @@ defmodule CashLens.TransactionsTransferPairingTest do
     end
   end
 
+  describe "set_external_transfer/3" do
+    test "an external transfer leaves the pending list and the health count", %{
+      transfer_cat: cat,
+      acc_a: a
+    } do
+      tx =
+        unmatched_transaction(%{
+          account_id: a.id,
+          category_id: cat.id,
+          amount: "-30.00",
+          date: ~D[2026-03-10]
+        })
+
+      assert Transactions.statement_health(user()).unmatched_transfers_count == 1
+
+      assert {:ok, %Transaction{external_transfer: true}} =
+               Transactions.set_external_transfer(user(), tx.id, true)
+
+      assert Transactions.list_unmatched_transfers_without_suggestion(user()) == []
+      assert Transactions.statement_health(user()).unmatched_transfers_count == 0
+      assert [%Transaction{id: id}] = Transactions.list_external_transfers(user())
+      assert id == tx.id
+    end
+
+    test "unmarking puts the transaction back in the pending list", %{
+      transfer_cat: cat,
+      acc_a: a
+    } do
+      tx =
+        unmatched_transaction(%{
+          account_id: a.id,
+          category_id: cat.id,
+          amount: "-30.00",
+          date: ~D[2026-03-10]
+        })
+
+      {:ok, _} = Transactions.set_external_transfer(user(), tx.id, true)
+      {:ok, _} = Transactions.set_external_transfer(user(), tx.id, false)
+
+      assert [%Transaction{id: id}] =
+               Transactions.list_unmatched_transfers_without_suggestion(user())
+
+      assert id == tx.id
+      assert Transactions.list_external_transfers(user()) == []
+    end
+
+    test "an external transfer is never suggested as half of a pair", %{
+      transfer_cat: cat,
+      acc_a: a,
+      acc_b: b
+    } do
+      out =
+        unmatched_transaction(%{
+          account_id: a.id,
+          category_id: cat.id,
+          amount: "-100.00",
+          date: ~D[2026-03-01]
+        })
+
+      unmatched_transaction(%{
+        account_id: b.id,
+        category_id: cat.id,
+        amount: "100.00",
+        date: ~D[2026-03-02]
+      })
+
+      {:ok, _} = Transactions.set_external_transfer(user(), out.id, true)
+
+      assert Transactions.list_transfer_suggestions(user()) == []
+    end
+
+    test "returns :not_found for an unknown id" do
+      assert {:error, :not_found} =
+               Transactions.set_external_transfer(user(), Ecto.UUID.generate(), true)
+    end
+  end
+
   describe "list_transfer_link_candidates/1" do
     test "returns opposite-sign candidates with amount and day differences", %{
       transfer_cat: cat,
